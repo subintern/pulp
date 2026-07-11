@@ -1,0 +1,131 @@
+"use client";
+
+import { useState } from "react";
+import { Dropzone } from "@/components/Dropzone";
+import { download, formatSize, isPdf, loadPdfLib, parseRanges, tick } from "@/lib/pdf";
+
+type Mode = "ranges" | "all" | "stitch";
+
+export function SplitTool() {
+  const [file, setFile] = useState<File | null>(null);
+  const [pageCount, setPageCount] = useState(0);
+  const [mode, setMode] = useState<Mode>("ranges");
+  const [expr, setExpr] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState("");
+
+  const load = async (f: File) => {
+    if (!isPdf(f)) return setMsg("that's not a PDF");
+    try {
+      const { PDFDocument } = await loadPdfLib();
+      const doc = await PDFDocument.load(await f.arrayBuffer(), { ignoreEncryption: false });
+      setFile(f);
+      setPageCount(doc.getPageCount());
+      setMsg(`loaded — ${doc.getPageCount()} pages`);
+    } catch {
+      setMsg("couldn't read this PDF. is it password-protected?");
+    }
+  };
+
+  const { valid, errors } = parseRanges(expr, pageCount);
+  const ready =
+    file && (mode === "all" || (valid.length > 0 && errors.length === 0));
+
+  const run = async () => {
+    if (!file || !ready) return;
+    setBusy(true);
+    try {
+      const { PDFDocument } = await loadPdfLib();
+      const src = await PDFDocument.load(await file.arrayBuffer());
+      const total = src.getPageCount();
+
+      if (mode === "all") {
+        // one file per page: page_01.pdf, page_02.pdf, …
+        const width = String(total).length;
+        for (let i = 0; i < total; i++) {
+          const out = await PDFDocument.create();
+          const [p] = await out.copyPages(src, [i]);
+          out.addPage(p);
+          download(await out.save(), `page_${String(i + 1).padStart(width, "0")}.pdf`, "application/pdf");
+          await tick(40);
+        }
+        setMsg(`${total} files downloaded ✓`);
+      } else if (mode === "stitch") {
+        // merge the selected ranges into one new document
+        const out = await PDFDocument.create();
+        for (const [start, end] of valid) {
+          const idx = [];
+          for (let i = start - 1; i <= end - 1 && i < total; i++) idx.push(i);
+          (await out.copyPages(src, idx)).forEach((p) => out.addPage(p));
+        }
+        const bytes = await out.save();
+        download(bytes, `${file.name.replace(/\.pdf$/i, "")}_stitched.pdf`, "application/pdf");
+        setMsg(`1 stitched PDF (${formatSize(bytes.length)}) ✓`);
+      } else {
+        // one file per range: pages_2-5.pdf / page_7.pdf
+        for (const [start, end] of valid) {
+          const out = await PDFDocument.create();
+          const idx = [];
+          for (let i = start - 1; i <= end - 1 && i < total; i++) idx.push(i);
+          (await out.copyPages(src, idx)).forEach((p) => out.addPage(p));
+          const name = start === end ? `page_${start}.pdf` : `pages_${start}-${end}.pdf`;
+          download(await out.save(), name, "application/pdf");
+          await tick(valid.length > 20 ? 80 : 40);
+        }
+        setMsg(`${valid.length} file${valid.length !== 1 ? "s" : ""} downloaded ✓`);
+      }
+    } catch (e) {
+      setMsg(`split failed: ${(e as Error).message}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      <Dropzone accept="application/pdf" label="add a PDF to split" onFiles={(fs) => load(fs[0])} />
+      {file && (
+        <>
+          <div className="flex gap-px bg-border border border-border text-xs">
+            {(
+              [
+                ["ranges", "extract ranges"],
+                ["all", "every page"],
+                ["stitch", "stitch ranges"],
+              ] as [Mode, string][]
+            ).map(([m, label]) => (
+              <button
+                key={m}
+                onClick={() => setMode(m)}
+                className={`flex-1 px-4 py-2 ${mode === m ? "bg-primary text-primary-foreground" : "bg-card hover:bg-secondary"}`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          {mode !== "all" && (
+            <div>
+              <input
+                value={expr}
+                onChange={(e) => setExpr(e.target.value)}
+                placeholder={`e.g. 1-3, 7, 9-${pageCount}`}
+                className="w-full bg-card border border-border px-4 py-2 text-sm placeholder:text-muted-foreground focus:border-accent outline-none"
+              />
+              {errors.length > 0 && (
+                <p className="text-xs text-destructive mt-2">{errors.join(" · ")}</p>
+              )}
+            </div>
+          )}
+          <button
+            onClick={run}
+            disabled={!ready || busy}
+            className="bg-primary text-primary-foreground px-6 py-2 text-sm disabled:opacity-40"
+          >
+            {busy ? "splitting…" : "split"}
+          </button>
+        </>
+      )}
+      {msg && <p className="text-xs text-muted-foreground">{msg}</p>}
+    </div>
+  );
+}

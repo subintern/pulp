@@ -1,0 +1,582 @@
+@import "tailwindcss";
+
+/* class-based dark variant (next-themes toggles `.dark` on <html>) */
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* ============================================================================
+   subintern — terminal / TUI design language.
+   Two axes: mode (.dark, owned by next-themes) x family (data-palette, owned by
+   the theme picker). The base family is "subintern" (cream/ink + blue accent,
+   cohesive with subtext) and sets NO data-palette — it's the :root / .dark here.
+   The other 8 families override these shadcn HSL vars per [data-palette] block.
+   ============================================================================ */
+
+:root {
+  color-scheme: light;
+
+  /* --- subintern base, light (warm cream / ink) --- */
+  --background: 48 30% 96%;
+  --foreground: 30 8% 10%;
+  --card: 45 25% 93%;
+  --card-foreground: 30 8% 10%;
+  --popover: 48 30% 96%;
+  --popover-foreground: 30 8% 10%;
+  --primary: 30 8% 10%;
+  --primary-foreground: 48 30% 96%;
+  --secondary: 45 22% 90%;
+  --secondary-foreground: 30 8% 10%;
+  --muted: 45 22% 90%;
+  --muted-foreground: 40 6% 42%;
+  --accent: 217 84% 52%;
+  --accent-foreground: 0 0% 98%;
+  --destructive: 4 70% 47%;
+  --destructive-foreground: 0 0% 98%;
+  --border: 45 18% 85%;
+  --input: 45 18% 85%;
+  --ring: 217 84% 52%;
+  --radius: 0;
+
+  /* legacy --color-* aliases the existing components read (var(--color-fg) …).
+     Defined once here; they reference the reactive HSL vars above, so they flip
+     correctly across .dark and every [data-palette]. */
+  --color-bg: hsl(var(--background));
+  --color-fg: hsl(var(--foreground));
+  --color-ink: hsl(var(--foreground));
+  --color-muted: hsl(var(--muted-foreground));
+  --color-soft: hsl(var(--muted-foreground));
+  --color-border: hsl(var(--border));
+  --color-line: hsl(var(--border));
+  --color-tile: hsl(var(--card));
+}
+
+.dark {
+  color-scheme: dark;
+
+  /* --- subintern base, dark (warm ink / cream text) --- */
+  --background: 30 8% 8%;
+  --foreground: 45 25% 90%;
+  --card: 30 7% 11%;
+  --card-foreground: 45 25% 90%;
+  --popover: 30 8% 8%;
+  --popover-foreground: 45 25% 90%;
+  --primary: 45 25% 90%;
+  --primary-foreground: 30 8% 8%;
+  --secondary: 30 6% 15%;
+  --secondary-foreground: 45 25% 90%;
+  --muted: 30 6% 15%;
+  --muted-foreground: 40 8% 55%;
+  --accent: 213 90% 64%;
+  --accent-foreground: 30 8% 8%;
+  --destructive: 4 75% 60%;
+  --destructive-foreground: 30 8% 8%;
+  --border: 34 7% 20%;
+  --input: 34 7% 20%;
+  --ring: 213 90% 64%;
+}
+
+/* === stolen palettes (family x mode) — herdr.dev -> shadcn HSL ==============
+   Family set on <html> via data-palette by the picker; .dark owned by next-themes.
+   subintern = no data-palette (the :root / .dark defaults above).
+   ============================================================================ */
+
+html:not(.dark)[data-palette="tokyo"] {
+  --background: 230 11% 89%; --foreground: 226 53% 26%;
+  --card: 232 11% 86%; --card-foreground: 226 53% 26%;
+  --popover: 232 11% 86%; --popover-foreground: 226 53% 26%;
+  --primary: 226 53% 26%; --primary-foreground: 230 11% 89%;
+  --secondary: 232 11% 86%; --secondary-foreground: 226 53% 26%;
+  --muted: 232 11% 86%; --muted-foreground: 230 20% 51%;
+  --accent: 215 81% 55%; --accent-foreground: 230 11% 89%;
+  --destructive: 343 91% 56%; --destructive-foreground: 230 11% 89%;
+  --border: 229 23% 77%; --input: 229 23% 77%; --ring: 215 81% 55%;
+}
+html.dark[data-palette="tokyo"] {
+  --background: 235 19% 13%; --foreground: 230 100% 92%;
+  --card: 229 21% 16%; --card-foreground: 230 100% 92%;
+  --popover: 229 21% 16%; --popover-foreground: 230 100% 92%;
+  --primary: 230 100% 92%; --primary-foreground: 235 19% 13%;
+  --secondary: 229 21% 16%; --secondary-foreground: 230 100% 92%;
+  --muted: 229 21% 16%; --muted-foreground: 231 20% 54%;
+  --accent: 221 89% 72%; --accent-foreground: 235 19% 13%;
+  --destructive: 349 89% 72%; --destructive-foreground: 235 19% 13%;
+  --border: 226 22% 24%; --input: 226 22% 24%; --ring: 221 89% 72%;
+}
+
+html:not(.dark)[data-palette="catppuccin"] {
+  --background: 220 23% 95%; --foreground: 240 21% 15%;
+  --card: 220 22% 92%; --card-foreground: 240 21% 15%;
+  --popover: 220 22% 92%; --popover-foreground: 240 21% 15%;
+  --primary: 240 21% 15%; --primary-foreground: 220 23% 95%;
+  --secondary: 220 22% 92%; --secondary-foreground: 240 21% 15%;
+  --muted: 220 22% 92%; --muted-foreground: 233 10% 47%;
+  --accent: 220 91% 54%; --accent-foreground: 220 23% 95%;
+  --destructive: 347 87% 44%; --destructive-foreground: 220 23% 95%;
+  --border: 223 16% 83%; --input: 223 16% 83%; --ring: 220 91% 54%;
+}
+html.dark[data-palette="catppuccin"] {
+  --background: 240 23% 9%; --foreground: 10 56% 91%;
+  --card: 240 21% 12%; --card-foreground: 10 56% 91%;
+  --popover: 240 21% 12%; --popover-foreground: 10 56% 91%;
+  --primary: 10 56% 91%; --primary-foreground: 240 23% 9%;
+  --secondary: 240 21% 12%; --secondary-foreground: 10 56% 91%;
+  --muted: 240 21% 12%; --muted-foreground: 228 17% 64%;
+  --accent: 217 92% 76%; --accent-foreground: 240 23% 9%;
+  --destructive: 343 81% 75%; --destructive-foreground: 240 23% 9%;
+  --border: 237 16% 23%; --input: 237 16% 23%; --ring: 217 92% 76%;
+}
+
+html:not(.dark)[data-palette="gruvbox"] {
+  --background: 48 87% 88%; --foreground: 0 0% 16%;
+  --card: 46 67% 84%; --card-foreground: 0 0% 16%;
+  --popover: 46 67% 84%; --popover-foreground: 0 0% 16%;
+  --primary: 0 0% 16%; --primary-foreground: 48 87% 88%;
+  --secondary: 46 67% 84%; --secondary-foreground: 0 0% 16%;
+  --muted: 46 67% 84%; --muted-foreground: 27 10% 36%;
+  --accent: 190 89% 25%; --accent-foreground: 48 87% 88%;
+  --destructive: 358 100% 31%; --destructive-foreground: 48 87% 88%;
+  --border: 40 38% 73%; --input: 40 38% 73%; --ring: 190 89% 25%;
+}
+html.dark[data-palette="gruvbox"] {
+  --background: 0 0% 16%; --foreground: 48 87% 88%;
+  --card: 20 3% 19%; --card-foreground: 48 87% 88%;
+  --popover: 20 3% 19%; --popover-foreground: 48 87% 88%;
+  --primary: 48 87% 88%; --primary-foreground: 0 0% 16%;
+  --secondary: 20 3% 19%; --secondary-foreground: 48 87% 88%;
+  --muted: 20 3% 19%; --muted-foreground: 35 17% 59%;
+  --accent: 40 73% 49%; --accent-foreground: 0 0% 16%;
+  --destructive: 6 96% 59%; --destructive-foreground: 0 0% 16%;
+  --border: 22 7% 29%; --input: 22 7% 29%; --ring: 40 73% 49%;
+}
+
+html:not(.dark)[data-palette="rose-pine"] {
+  --background: 32 57% 95%; --foreground: 249 22% 12%;
+  --card: 28 40% 92%; --card-foreground: 249 22% 12%;
+  --popover: 28 40% 92%; --popover-foreground: 249 22% 12%;
+  --primary: 249 22% 12%; --primary-foreground: 32 57% 95%;
+  --secondary: 28 40% 92%; --secondary-foreground: 249 22% 12%;
+  --muted: 28 40% 92%; --muted-foreground: 248 12% 52%;
+  --accent: 268 21% 57%; --accent-foreground: 32 57% 95%;
+  --destructive: 343 35% 55%; --destructive-foreground: 32 57% 95%;
+  --border: 28 23% 87%; --input: 28 23% 87%; --ring: 268 21% 57%;
+}
+html.dark[data-palette="rose-pine"] {
+  --background: 249 22% 12%; --foreground: 256 100% 97%;
+  --card: 247 23% 15%; --card-foreground: 256 100% 97%;
+  --popover: 247 23% 15%; --popover-foreground: 256 100% 97%;
+  --primary: 256 100% 97%; --primary-foreground: 249 22% 12%;
+  --secondary: 247 23% 15%; --secondary-foreground: 256 100% 97%;
+  --muted: 247 23% 15%; --muted-foreground: 248 15% 61%;
+  --accent: 267 57% 78%; --accent-foreground: 249 22% 12%;
+  --destructive: 343 76% 68%; --destructive-foreground: 249 22% 12%;
+  --border: 245 19% 23%; --input: 245 19% 23%; --ring: 267 57% 78%;
+}
+
+html:not(.dark)[data-palette="nord"] {
+  --background: 218 27% 94%; --foreground: 220 16% 22%;
+  --card: 218 27% 92%; --card-foreground: 220 16% 22%;
+  --popover: 218 27% 92%; --popover-foreground: 220 16% 22%;
+  --primary: 220 16% 22%; --primary-foreground: 218 27% 94%;
+  --secondary: 218 27% 92%; --secondary-foreground: 220 16% 22%;
+  --muted: 218 27% 92%; --muted-foreground: 220 16% 36%;
+  --accent: 213 32% 52%; --accent-foreground: 218 27% 94%;
+  --destructive: 354 42% 56%; --destructive-foreground: 218 27% 94%;
+  --border: 219 28% 88%; --input: 219 28% 88%; --ring: 213 32% 52%;
+}
+html.dark[data-palette="nord"] {
+  --background: 220 16% 22%; --foreground: 0 0% 100%;
+  --card: 220 17% 25%; --card-foreground: 0 0% 100%;
+  --popover: 220 17% 25%; --popover-foreground: 0 0% 100%;
+  --primary: 0 0% 100%; --primary-foreground: 220 16% 22%;
+  --secondary: 220 17% 25%; --secondary-foreground: 0 0% 100%;
+  --muted: 220 17% 25%; --muted-foreground: 220 16% 59%;
+  --accent: 193 43% 67%; --accent-foreground: 220 16% 22%;
+  --destructive: 354 42% 56%; --destructive-foreground: 220 16% 22%;
+  --border: 220 17% 32%; --input: 220 17% 32%; --ring: 193 43% 67%;
+}
+
+html:not(.dark)[data-palette="dracula"] {
+  --background: 60 30% 96%; --foreground: 0 0% 12%;
+  --card: 60 23% 91%; --card-foreground: 0 0% 12%;
+  --popover: 60 23% 91%; --popover-foreground: 0 0% 12%;
+  --primary: 0 0% 12%; --primary-foreground: 60 30% 96%;
+  --secondary: 60 23% 91%; --secondary-foreground: 0 0% 12%;
+  --muted: 60 23% 91%; --muted-foreground: 246 24% 48%;
+  --accent: 252 54% 54%; --accent-foreground: 60 30% 96%;
+  --destructive: 6 66% 48%; --destructive-foreground: 60 30% 96%;
+  --border: 60 13% 85%; --input: 60 13% 85%; --ring: 252 54% 54%;
+}
+html.dark[data-palette="dracula"] {
+  --background: 231 15% 18%; --foreground: 0 0% 100%;
+  --card: 233 15% 22%; --card-foreground: 0 0% 100%;
+  --popover: 233 15% 22%; --popover-foreground: 0 0% 100%;
+  --primary: 0 0% 100%; --primary-foreground: 231 15% 18%;
+  --secondary: 233 15% 22%; --secondary-foreground: 0 0% 100%;
+  --muted: 233 15% 22%; --muted-foreground: 230 22% 62%;
+  --accent: 265 89% 78%; --accent-foreground: 231 15% 18%;
+  --destructive: 0 100% 67%; --destructive-foreground: 231 15% 18%;
+  --border: 232 14% 31%; --input: 232 14% 31%; --ring: 265 89% 78%;
+}
+
+html:not(.dark)[data-palette="solarized"] {
+  --background: 44 87% 94%; --foreground: 192 81% 14%;
+  --card: 46 42% 88%; --card-foreground: 192 81% 14%;
+  --popover: 46 42% 88%; --popover-foreground: 192 81% 14%;
+  --primary: 192 81% 14%; --primary-foreground: 44 87% 94%;
+  --secondary: 46 42% 88%; --secondary-foreground: 192 81% 14%;
+  --muted: 46 42% 88%; --muted-foreground: 194 14% 40%;
+  --accent: 205 69% 49%; --accent-foreground: 44 87% 94%;
+  --destructive: 1 71% 52%; --destructive-foreground: 44 87% 94%;
+  --border: 44 27% 78%; --input: 44 27% 78%; --ring: 205 69% 49%;
+}
+html.dark[data-palette="solarized"] {
+  --background: 192 100% 11%; --foreground: 46 42% 88%;
+  --card: 192 81% 14%; --card-foreground: 46 42% 88%;
+  --popover: 192 81% 14%; --popover-foreground: 46 42% 88%;
+  --primary: 46 42% 88%; --primary-foreground: 192 100% 11%;
+  --secondary: 192 81% 14%; --secondary-foreground: 46 42% 88%;
+  --muted: 192 81% 14%; --muted-foreground: 186 8% 55%;
+  --accent: 205 69% 49%; --accent-foreground: 192 100% 11%;
+  --destructive: 1 71% 52%; --destructive-foreground: 192 100% 11%;
+  --border: 192 60% 21%; --input: 192 60% 21%; --ring: 205 69% 49%;
+}
+
+html:not(.dark)[data-palette="kanagawa"] {
+  --background: 53 67% 84%; --foreground: 240 13% 19%;
+  --card: 51 50% 79%; --card-foreground: 240 13% 19%;
+  --popover: 51 50% 79%; --popover-foreground: 240 13% 19%;
+  --primary: 240 13% 19%; --primary-foreground: 53 67% 84%;
+  --secondary: 51 50% 79%; --secondary-foreground: 240 13% 19%;
+  --muted: 51 50% 79%; --muted-foreground: 42 6% 44%;
+  --accent: 218 34% 45%; --accent-foreground: 53 67% 84%;
+  --destructive: 352 55% 52%; --destructive-foreground: 53 67% 84%;
+  --border: 240 6% 81%; --input: 240 6% 81%; --ring: 218 34% 45%;
+}
+html.dark[data-palette="kanagawa"] {
+  --background: 240 13% 14%; --foreground: 43 57% 89%;
+  --card: 240 15% 17%; --card-foreground: 43 57% 89%;
+  --popover: 240 15% 17%; --popover-foreground: 43 57% 89%;
+  --primary: 43 57% 89%; --primary-foreground: 240 13% 14%;
+  --secondary: 240 15% 17%; --secondary-foreground: 43 57% 89%;
+  --muted: 240 15% 17%; --muted-foreground: 52 6% 53%;
+  --accent: 220 54% 67%; --accent-foreground: 240 13% 14%;
+  --destructive: 359 52% 51%; --destructive-foreground: 240 13% 14%;
+  --border: 240 13% 24%; --input: 240 13% 24%; --ring: 220 54% 67%;
+}
+
+/* --- map the runtime HSL vars to Tailwind v4 color/font utilities -----------
+   `inline` keeps utilities pointed at the live vars, so bg-card / text-accent /
+   border-border etc. stay reactive to .dark + data-palette. */
+@theme inline {
+  --color-background: hsl(var(--background));
+  --color-foreground: hsl(var(--foreground));
+  --color-card: hsl(var(--card));
+  --color-card-foreground: hsl(var(--card-foreground));
+  --color-popover: hsl(var(--popover));
+  --color-popover-foreground: hsl(var(--popover-foreground));
+  --color-primary: hsl(var(--primary));
+  --color-primary-foreground: hsl(var(--primary-foreground));
+  --color-secondary: hsl(var(--secondary));
+  --color-secondary-foreground: hsl(var(--secondary-foreground));
+  --color-muted: hsl(var(--muted));
+  --color-muted-foreground: hsl(var(--muted-foreground));
+  --color-accent: hsl(var(--accent));
+  --color-accent-foreground: hsl(var(--accent-foreground));
+  --color-destructive: hsl(var(--destructive));
+  --color-destructive-foreground: hsl(var(--destructive-foreground));
+  --color-border: hsl(var(--border));
+  --color-input: hsl(var(--input));
+  --color-ring: hsl(var(--ring));
+
+  --font-sans: var(--font-jb), ui-monospace, "SF Mono", Menlo, monospace;
+  --font-mono: var(--font-jb), ui-monospace, "SF Mono", Menlo, monospace;
+  --font-display: var(--font-space), system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+
+@layer base {
+  *,
+  *::before,
+  *::after {
+    border-radius: 0 !important; /* square, ever — terminal */
+  }
+
+  html {
+    background: hsl(var(--background));
+    color: hsl(var(--foreground));
+    font-family: var(--font-jb), ui-monospace, "SF Mono", Menlo, monospace;
+    scroll-behavior: smooth;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+  }
+
+  body {
+    background: hsl(var(--background));
+    color: hsl(var(--foreground));
+    min-height: 100dvh;
+  }
+
+  ::selection {
+    background: hsl(var(--accent));
+    color: hsl(var(--accent-foreground));
+  }
+
+  a,
+  button {
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  :focus {
+    outline: none;
+  }
+
+  :focus-visible {
+    outline: 2px solid hsl(var(--ring));
+    outline-offset: 3px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    html {
+      scroll-behavior: auto;
+    }
+
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.001ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.001ms !important;
+    }
+  }
+}
+
+/* circular dark/light reveal: kill the default crossfade so only the JS-driven
+   clip-path animation plays (see components/theme/ThemeToggle.tsx). */
+@supports (view-transition-name: root) {
+  ::view-transition-old(root),
+  ::view-transition-new(root) {
+    animation: none;
+    mix-blend-mode: normal;
+    display: block;
+  }
+  ::view-transition-image-pair(root) {
+    isolation: auto;
+  }
+}
+
+@layer utilities {
+  .container-page {
+    width: 100%;
+    max-width: 1200px;
+    margin-inline: auto;
+    padding-inline: 1.5rem;
+  }
+
+  @media (min-width: 640px) {
+    .container-page { padding-inline: 2.5rem; }
+  }
+
+  @media (min-width: 1024px) {
+    .container-page { padding-inline: 3.5rem; }
+  }
+
+  .font-display { font-family: var(--font-space), system-ui, -apple-system, "Segoe UI", sans-serif; }
+  .font-mono-data { font-family: var(--font-jb), ui-monospace, "SF Mono", Menlo, monospace; }
+
+  .hero-headline {
+    font-family: var(--font-space), system-ui, -apple-system, "Segoe UI", sans-serif;
+    font-size: clamp(2.25rem, 7.6vw, 5.25rem);
+    line-height: 1.04;
+    letter-spacing: -0.02em;
+    font-weight: 700;
+  }
+
+  .section-heading {
+    font-family: var(--font-space), system-ui, -apple-system, "Segoe UI", sans-serif;
+    font-size: clamp(1.35rem, 2.2vw, 1.7rem);
+    letter-spacing: -0.01em;
+    font-weight: 700;
+  }
+  .section-heading::before {
+    content: "■ ";
+    color: hsl(var(--accent));
+    font-weight: 400;
+  }
+
+  /* blinking terminal caret */
+  .cursor-blink::after {
+    content: "▋";
+    margin-left: 0.12em;
+    color: hsl(var(--accent));
+    animation: sx-blink 1s step-end infinite;
+  }
+  @keyframes sx-blink {
+    0%, 50% { opacity: 1; }
+    50.01%, 100% { opacity: 0; }
+  }
+
+  /* sun <-> moon crossfade for the theme toggle (no framer-motion) */
+  .sx-themeicon {
+    position: relative;
+    display: inline-grid;
+    place-items: center;
+    width: 16px;
+    height: 16px;
+  }
+  .sx-themeicon > svg {
+    grid-area: 1 / 1;
+    transition: opacity 0.3s ease, transform 0.3s ease, filter 0.3s ease;
+  }
+  .sx-themeicon[data-show="sun"] .sx-moon,
+  .sx-themeicon[data-show="moon"] .sx-sun {
+    opacity: 0;
+    transform: scale(0.25);
+    filter: blur(4px);
+  }
+
+  .page-transition {
+    animation: page-enter 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+  @keyframes page-enter {
+    from { opacity: 0; transform: translateY(10px); filter: blur(6px); }
+    to   { opacity: 1; transform: translateY(0); filter: blur(0); }
+  }
+}
+
+/* horizon "sun" dot shimmer (Hero.tsx): slow, stepped, low-fps twinkle.
+   unlayered so the bundler never drops it; per-dot duration/delay set inline.
+   reduced-motion users get a static sun via the base-layer guard above. */
+.sun-dot {
+  opacity: 0.22;
+  animation: sx-sun-twinkle 3s steps(6, end) infinite;
+}
+@keyframes sx-sun-twinkle {
+  0%, 100% { opacity: 0.22; }
+  50% { opacity: 1; }
+}
+
+/* springface wordmark (components/LogoType.tsx). The hook writes a per-letter
+   `--text-shadow`; a transparent ::before clone renders it as a chromatic trail
+   behind each glyph. Reduced-motion users keep the static wght with no trail. */
+.logo-letter {
+  display: inline-block;
+  position: relative;
+}
+.logo-letter::before {
+  content: attr(data-letter);
+  position: absolute;
+  left: 0;
+  top: 0;
+  color: transparent;
+  text-shadow: var(--text-shadow, none);
+  font-variation-settings: inherit;
+  pointer-events: none;
+  z-index: -1;
+}
+@media (prefers-reduced-motion: reduce) {
+  .logo-letter::before { text-shadow: none; }
+}
+
+/* Keep markdown markers inside the transcript's visual gutter. */
+.assistant-markdown [data-streamdown="unordered-list"],
+.assistant-markdown [data-streamdown="ordered-list"] {
+  padding-inline-start: 1.35rem;
+  list-style-position: outside;
+}
+
+/* iOS web haptic (technique from m1ckc3s/project-fathom): an invisible native
+   switch laid over the sun. iOS plays a real system haptic tick on a direct tap
+   of a native control — the only web haptic iOS allows. Kept transparent (NOT
+   appearance:none — stripping the native look disables the haptic). Our particle
+   burst + audio still fire via pointer events bubbling to the wrapper. */
+.haptic-switch {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  touch-action: none;
+  cursor: pointer;
+}
+
+/* Journal typography: long-form editorial rhythm inside the terminal system. */
+.journal-prose > p {
+  margin-block: 1.4rem;
+}
+
+.journal-prose > p:first-child {
+  margin-top: 0;
+  font-size: 1.08em;
+  line-height: 1.9;
+}
+
+.journal-prose > h2 {
+  margin-top: 3.5rem;
+  margin-bottom: 1rem;
+  font-family: var(--font-space), system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-size: clamp(1.45rem, 3vw, 1.9rem);
+  font-weight: 700;
+  line-height: 1.12;
+  letter-spacing: -0.025em;
+}
+
+.journal-prose > h2::before {
+  content: "■ ";
+  color: hsl(var(--accent));
+  font-size: 0.62em;
+  vertical-align: 0.16em;
+}
+
+.journal-prose > ul {
+  margin-block: 1.5rem;
+  border-left: 1px solid hsl(var(--border));
+  padding-left: 1.35rem;
+}
+
+.journal-prose > ul > li {
+  position: relative;
+  margin-block: 0.65rem;
+}
+
+.journal-prose > ul > li::before {
+  content: "—";
+  position: absolute;
+  right: calc(100% + 0.45rem);
+  color: hsl(var(--accent));
+}
+
+.journal-prose > blockquote {
+  margin-block: 2.25rem;
+  border-block: 1px solid hsl(var(--border));
+  padding-block: 1.4rem;
+  font-family: var(--font-space), system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-size: clamp(1.25rem, 3vw, 1.65rem);
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: -0.02em;
+}
+
+/* Contextual follow-ups arrive one-by-one, matching the answer's stream. */
+.ask-next-enter {
+  opacity: 0;
+  transform: translateX(-10px);
+  filter: blur(2px);
+  animation: ask-next-enter 360ms cubic-bezier(0.2, 0, 0, 1) forwards;
+}
+
+@keyframes ask-next-enter {
+  to {
+    opacity: 1;
+    transform: translateX(0);
+    filter: blur(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ask-next-enter {
+    opacity: 1;
+    transform: none;
+    filter: none;
+    animation: none;
+  }
+}

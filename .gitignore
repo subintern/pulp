@@ -1,0 +1,6 @@
+node_modules/
+.next/
+.playwright-cli/
+public/pdf.worker.min.mjs
+*.tsbuildinfo
+.env*.local
