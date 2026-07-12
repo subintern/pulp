@@ -2,7 +2,8 @@
 
 import { useState } from "react";
 import { Dropzone } from "@/components/Dropzone";
-import { download, loadPdfLib } from "@/lib/pdf";
+import { download } from "@/lib/pdf";
+import { rowsToPdf } from "@/lib/table-pdf";
 
 // minimal RFC-4180-ish CSV parser (handles quotes, escaped quotes, newlines in fields)
 function parseCsv(text: string): string[][] {
@@ -60,55 +61,9 @@ export function CsvToPdfTool() {
     if (!rows) return;
     setBusy(true);
     try {
-      const { PDFDocument, StandardFonts, rgb } = await loadPdfLib();
-      const doc = await PDFDocument.create();
-      const font = await doc.embedFont(StandardFonts.Helvetica);
-      const bold = await doc.embedFont(StandardFonts.HelveticaBold);
-
-      const [W, H] = [841.89, 595.28]; // A4 landscape
-      const margin = 36;
-      const size = 9;
-      const rowH = 18;
-      const cols = Math.max(...rows.map((r) => r.length));
-      const colW = (W - margin * 2) / cols;
-      const ink = rgb(0.12, 0.12, 0.12);
-      const line = rgb(0.8, 0.8, 0.8);
-
-      let page = doc.addPage([W, H]);
-      let y = H - margin;
-
-      const clip = (t: string, f: typeof font) => {
-        const max = colW - 8;
-        if (f.widthOfTextAtSize(t, size) <= max) return t;
-        let s = t;
-        while (s.length > 1 && f.widthOfTextAtSize(s + "…", size) > max) s = s.slice(0, -1);
-        return s + "…";
-      };
-
-      const drawRow = (cells: string[], header: boolean) => {
-        const f = header ? bold : font;
-        for (let c = 0; c < cols; c++) {
-          const x = margin + c * colW;
-          page.drawText(clip(cells[c] ?? "", f), { x: x + 4, y: y - size - 4, size, font: f, color: ink });
-        }
-        page.drawLine({ start: { x: margin, y: y - rowH }, end: { x: W - margin, y: y - rowH }, thickness: 0.5, color: line });
-        y -= rowH;
-      };
-
-      const header = rows[0];
-      drawRow(header, true);
-      for (let i = 1; i < rows.length; i++) {
-        if (y - rowH < margin) {
-          page = doc.addPage([W, H]);
-          y = H - margin;
-          drawRow(header, true); // repeat header on each page
-        }
-        drawRow(rows[i], false);
-      }
-
-      const bytes = await doc.save();
+      const bytes = await rowsToPdf(rows);
       download(bytes, `${name}.pdf`, "application/pdf");
-      setMsg(`${rows.length} rows → ${doc.getPageCount()}-page PDF ✓`);
+      setMsg(`${rows.length} rows → table PDF ✓`);
     } catch (e) {
       setMsg(`failed: ${(e as Error).message}`);
     } finally {
