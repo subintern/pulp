@@ -44,9 +44,8 @@ export default function Home() {
 
         <footer className="mt-16 text-xs text-muted-foreground leading-relaxed">
           <p>
-            built by an agent in one session as a capability demo — reverse-engineered
-            from a shipped product&apos;s bundles, ported to the subintern stack.
-            compression is real ghostscript compiled to webassembly, running locally.
+            every tool runs entirely in your browser — your files never leave your
+            device, nothing is uploaded, and there are no accounts or limits.
           </p>
           <p className="mt-2">
             a <a href="https://subintern.com" className="text-accent hover:underline">subintern</a> product.
