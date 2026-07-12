@@ -1,0 +1,61 @@
+// pulp service worker — offline shell + faster repeat loads.
+// Everything pulp does is client-side, so once the app shell, JS/CSS, fonts,
+// and the Ghostscript/pdf.js workers are cached, the tools keep working with
+// no network at all. No file bytes are ever cached or uploaded — only assets.
+
+const VERSION = "pulp-v1";
+const CORE = ["/", "/manifest.webmanifest", "/icon-192.png", "/icon-512.png"];
+
+self.addEventListener("install", (event) => {
+  event.waitUntil(
+    caches.open(VERSION).then((cache) => cache.addAll(CORE)).then(() => self.skipWaiting())
+  );
+});
+
+self.addEventListener("activate", (event) => {
+  event.waitUntil(
+    caches
+      .keys()
+      .then((keys) => Promise.all(keys.filter((k) => k !== VERSION).map((k) => caches.delete(k))))
+      .then(() => self.clients.claim())
+  );
+});
+
+// cache-first for the heavy static assets that make the tools work offline
+const STATIC = /\/_next\/static\/|\.(?:js|mjs|css|woff2?|wasm)$|\/(?:gs-worker|pdf\.worker|background-worker)/;
+
+self.addEventListener("fetch", (event) => {
+  const { request } = event;
+  if (request.method !== "GET") return;
+  const url = new URL(request.url);
+  if (url.origin !== self.location.origin) return; // never touch cross-origin
+
+  // page navigations: network-first, fall back to cache, then to the shell
+  if (request.mode === "navigate") {
+    event.respondWith(
+      fetch(request)
+        .then((res) => {
+          const copy = res.clone();
+          caches.open(VERSION).then((c) => c.put(request, copy));
+          return res;
+        })
+        .catch(async () => (await caches.match(request)) || (await caches.match("/")))
+    );
+    return;
+  }
+
+  // static assets: cache-first, populate on miss
+  if (STATIC.test(url.pathname)) {
+    event.respondWith(
+      caches.match(request).then(
+        (hit) =>
+          hit ||
+          fetch(request).then((res) => {
+            const copy = res.clone();
+            caches.open(VERSION).then((c) => c.put(request, copy));
+            return res;
+          })
+      )
+    );
+  }
+});

@@ -1,0 +1,30 @@
+<svg width="512" height="512" viewBox="0 0 512 512" xmlns="http://www.w3.org/2000/svg">
+  <!-- brand blue field (full-bleed so it doubles as a maskable icon) -->
+  <rect width="512" height="512" fill="#1D6DEB"/>
+
+  <!-- soft drop shadow under the sheet -->
+  <g transform="translate(6 12)">
+    <path d="M150 110 H306 L362 166 V402 H150 Z" fill="#0B3E9C" opacity="0.35"/>
+  </g>
+
+  <!-- paper sheet with a folded top-right corner -->
+  <path d="M150 110 H306 L362 166 V402 H150 Z" fill="#F4EFE3"/>
+  <!-- underside of the fold -->
+  <path d="M306 110 L362 166 H306 Z" fill="#D9D2BE"/>
+
+  <!-- text lines (the last one is the accent “active” line + cursor) -->
+  <g fill="#2A2621">
+    <rect x="182" y="176" width="120" height="18" rx="3"/>
+    <rect x="182" y="214" width="148" height="12" rx="3" opacity="0.55"/>
+    <rect x="182" y="240" width="126" height="12" rx="3" opacity="0.55"/>
+    <rect x="182" y="266" width="140" height="12" rx="3" opacity="0.55"/>
+  </g>
+  <!-- accent line being “pulped” + blinking cursor -->
+  <rect x="182" y="308" width="86" height="13" rx="3" fill="#1D6DEB"/>
+  <rect x="276" y="304" width="15" height="21" rx="2" fill="#1D6DEB"/>
+
+  <!-- pulped bottom edge: a torn/wavy strip hinting “paper, pulped” -->
+  <path d="M150 372
+           q13 -14 26 0 t26 0 t26 0 t26 0 t26 0 t26 0 t26 0
+           V402 H150 Z" fill="#1D6DEB" opacity="0.16"/>
+</svg>

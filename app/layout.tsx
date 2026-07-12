@@ -2,8 +2,10 @@ import type { Metadata } from "next";
 import { JetBrains_Mono } from "next/font/google";
 import localFont from "next/font/local";
 import "./globals.css";
+import type { Viewport } from "next";
 import { ThemeProvider } from "@/components/theme/ThemeProvider";
 import { ThemePicker } from "@/components/theme/ThemePicker";
+import { PWARegister } from "@/components/PWARegister";
 import { PALETTE_INIT_SCRIPT } from "@/lib/themes";
 
 const spaceGrotesk = localFont({
@@ -30,6 +32,11 @@ export const metadata: Metadata = {
   description,
   applicationName: "pulp",
   openGraph: { title, description, siteName: "pulp", type: "website" },
+  appleWebApp: { capable: true, title: "pulp", statusBarStyle: "black-translucent" },
+};
+
+export const viewport: Viewport = {
+  themeColor: "#1d6deb",
 };
 
 export default function RootLayout({
@@ -48,6 +55,7 @@ export default function RootLayout({
         <ThemeProvider attribute="class" defaultTheme="dark" enableSystem={false}>
           {children}
           <ThemePicker />
+          <PWARegister />
         </ThemeProvider>
       </body>
     </html>
