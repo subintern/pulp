@@ -10,6 +10,7 @@ export const TOOLS: ToolMeta[] = [
   { slug: "merge", name: "merge", blurb: "combine PDFs into one, in order" },
   { slug: "split", name: "split", blurb: "extract ranges, explode to pages, or re-stitch" },
   { slug: "organize", name: "organize", blurb: "reorder, rotate, delete pages visually" },
+  { slug: "edit-text", name: "edit text", blurb: "edit the existing text in place", status: "extra" },
   { slug: "compress", name: "compress", blurb: "real ghostscript, compiled to wasm" },
   { slug: "images-to-pdf", name: "images → pdf", blurb: "jpg/png/webp into one document" },
   { slug: "scan", name: "scan", blurb: "photos of documents → clean scanned PDF", status: "extra" },
