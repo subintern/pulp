@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Dropzone } from "@/components/Dropzone";
 import { download } from "@/lib/pdf";
 import { rowsToPdf } from "@/lib/table-pdf";
+import { useSrcParam } from "@/lib/src-param";
 
 // minimal RFC-4180-ish CSV parser (handles quotes, escaped quotes, newlines in fields)
 function parseCsv(text: string): string[][] {
@@ -56,6 +57,8 @@ export function CsvToPdfTool() {
       setMsg(`couldn't read CSV: ${(e as Error).message}`);
     }
   };
+
+  useSrcParam(load);
 
   const run = async () => {
     if (!rows) return;

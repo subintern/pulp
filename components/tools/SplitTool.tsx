@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { Dropzone } from "@/components/Dropzone";
 import { download, formatSize, isPdf, loadPdfLib, parseRanges, tick } from "@/lib/pdf";
+import { useSrcParam } from "@/lib/src-param";
 
 type Mode = "ranges" | "all" | "stitch";
 
@@ -26,6 +27,8 @@ export function SplitTool() {
       setMsg("couldn't read this PDF. is it password-protected?");
     }
   };
+
+  useSrcParam(load);
 
   const { valid, errors } = parseRanges(expr, pageCount);
   const ready =

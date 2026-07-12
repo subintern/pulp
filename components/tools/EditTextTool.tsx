@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import type { PDFDocumentProxy } from "pdfjs-dist";
 import { Dropzone } from "@/components/Dropzone";
 import { download, isPdf, loadPdfLib, loadPdfjs } from "@/lib/pdf";
+import { useSrcParam } from "@/lib/src-param";
 
 interface Item {
   id: string; // `${page}:${idx}`
@@ -52,6 +53,8 @@ export function EditTextTool() {
       setBusy(false);
     }
   };
+
+  useSrcParam(load);
 
   // render current page + extract editable text runs with positions
   useEffect(() => {

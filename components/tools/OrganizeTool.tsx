@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import type { PDFDocumentProxy } from "pdfjs-dist";
 import { Dropzone } from "@/components/Dropzone";
 import { download, isPdf, loadPdfLib, loadPdfjs } from "@/lib/pdf";
+import { useSrcParam } from "@/lib/src-param";
 
 interface PageState {
   srcIndex: number;
@@ -53,6 +54,8 @@ export function OrganizeTool() {
       setBusy(false);
     }
   };
+
+  useSrcParam(load);
 
   const onDrop = (target: number) => {
     if (dragging === null || dragging === target) return;

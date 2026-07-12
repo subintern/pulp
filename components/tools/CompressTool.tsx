@@ -3,6 +3,7 @@
 import { useRef, useState } from "react";
 import { Dropzone } from "@/components/Dropzone";
 import { download, formatSize, isPdf } from "@/lib/pdf";
+import { useSrcParam } from "@/lib/src-param";
 
 // Presets + target-size ladder ported from the reference implementation.
 const PRESETS = {
@@ -52,6 +53,13 @@ export function CompressTool() {
   const [progress, setProgress] = useState("");
   const [msg, setMsg] = useState("");
   const workerRef = useRef<Worker | null>(null);
+
+  useSrcParam((f) => {
+    if (isPdf(f)) {
+      setFile(f);
+      setMsg(`loaded — ${formatSize(f.size)}`);
+    }
+  });
 
   const runGs = (
     bytes: ArrayBuffer,
