@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import type { PDFDocumentProxy } from "pdfjs-dist";
 import { Dropzone } from "@/components/Dropzone";
 import { download, isPdf, loadPdfLib, loadPdfjs } from "@/lib/pdf";
 
@@ -17,6 +18,9 @@ export function OrganizeTool() {
   const [dragging, setDragging] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");
+  const [preview, setPreview] = useState<number | null>(null);
+  const [previewSrc, setPreviewSrc] = useState("");
+  const docRef = useRef<PDFDocumentProxy | null>(null);
 
   const load = async (f: File) => {
     if (!isPdf(f)) return setMsg("that's not a PDF");
@@ -25,6 +29,7 @@ export function OrganizeTool() {
     try {
       const pdfjs = await loadPdfjs();
       const doc = await pdfjs.getDocument({ data: await f.arrayBuffer() }).promise;
+      docRef.current = doc; // reused for hi-res fullscreen previews
       const next: PageState[] = [];
       for (let i = 1; i <= doc.numPages; i++) {
         const page = await doc.getPage(i);
@@ -85,6 +90,54 @@ export function OrganizeTool() {
     }
   };
 
+  // render the previewed page at high resolution on demand
+  useEffect(() => {
+    if (preview === null) {
+      setPreviewSrc("");
+      return;
+    }
+    let cancelled = false;
+    const page = pages[preview];
+    const doc = docRef.current;
+    if (!page || !doc) return;
+    (async () => {
+      try {
+        const pg = await doc.getPage(page.srcIndex + 1);
+        const base = pg.getViewport({ scale: 1 });
+        const fit = Math.min(
+          (window.innerWidth * 0.9) / base.width,
+          (window.innerHeight * 0.9) / base.height
+        );
+        const vp = pg.getViewport({ scale: Math.max(1, Math.min(fit, 3)) * (window.devicePixelRatio || 1) });
+        const canvas = document.createElement("canvas");
+        canvas.width = vp.width;
+        canvas.height = vp.height;
+        await pg.render({
+          canvasContext: canvas.getContext("2d")!,
+          viewport: vp,
+        } as Parameters<typeof pg.render>[0]).promise;
+        if (!cancelled) setPreviewSrc(canvas.toDataURL());
+      } catch {
+        if (!cancelled) setPreviewSrc("");
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [preview, pages]);
+
+  // keyboard: Esc closes, ← / → step through pages
+  useEffect(() => {
+    if (preview === null) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setPreview(null);
+      else if (e.key === "ArrowRight") setPreview((p) => (p === null ? p : Math.min(pages.length - 1, p + 1)));
+      else if (e.key === "ArrowLeft") setPreview((p) => (p === null ? p : Math.max(0, p - 1)));
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [preview, pages.length]);
+
   return (
     <div className="space-y-6">
       {!file && (
@@ -108,13 +161,22 @@ export function OrganizeTool() {
                       : "border-border hover:border-accent cursor-move"
                 }`}
               >
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src={p.thumb}
-                  alt={`page ${i + 1}`}
-                  className="w-full mb-2"
-                  style={{ transform: `rotate(${p.rotation}deg)` }}
-                />
+                <div className="group relative mb-2">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={p.thumb}
+                    alt={`page ${i + 1}`}
+                    className="w-full cursor-zoom-in"
+                    style={{ transform: `rotate(${p.rotation}deg)` }}
+                    onClick={() => !p.deleted && setPreview(i)}
+                    title="click to view fullscreen"
+                  />
+                  {!p.deleted && (
+                    <span className="pointer-events-none absolute top-1 right-1 bg-background/80 text-accent px-1 text-[10px] opacity-0 group-hover:opacity-100 transition-opacity">
+                      ⤢
+                    </span>
+                  )}
+                </div>
                 <div className="text-[10px] text-muted-foreground mb-1">
                   {i + 1}
                   {p.rotation ? ` · ${p.rotation}°` : ""}
@@ -166,6 +228,60 @@ export function OrganizeTool() {
         </>
       )}
       {msg && <p className="text-xs text-muted-foreground">{msg}</p>}
+
+      {preview !== null && pages[preview] && (
+        <div
+          className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-background/95 p-6"
+          onClick={() => setPreview(null)}
+        >
+          <div className="absolute top-4 right-4 flex items-center gap-4 text-sm text-muted-foreground">
+            <span>
+              page {preview + 1} / {pages.length}
+            </span>
+            <button onClick={() => setPreview(null)} className="hover:text-accent" title="close (Esc)">
+              ✕
+            </button>
+          </div>
+
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              setPreview((p) => (p === null ? p : Math.max(0, p - 1)));
+            }}
+            disabled={preview === 0}
+            className="absolute left-4 top-1/2 -translate-y-1/2 text-2xl text-muted-foreground hover:text-accent disabled:opacity-20"
+            title="previous (←)"
+          >
+            ‹
+          </button>
+
+          <div className="max-h-full max-w-full overflow-auto" onClick={(e) => e.stopPropagation()}>
+            {previewSrc ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={previewSrc}
+                alt={`page ${preview + 1} fullscreen`}
+                className="max-h-[88vh] w-auto border border-border bg-white"
+                style={{ transform: `rotate(${pages[preview].rotation}deg)` }}
+              />
+            ) : (
+              <p className="text-sm text-muted-foreground">rendering page…</p>
+            )}
+          </div>
+
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              setPreview((p) => (p === null ? p : Math.min(pages.length - 1, p + 1)));
+            }}
+            disabled={preview === pages.length - 1}
+            className="absolute right-4 top-1/2 -translate-y-1/2 text-2xl text-muted-foreground hover:text-accent disabled:opacity-20"
+            title="next (→)"
+          >
+            ›
+          </button>
+        </div>
+      )}
     </div>
   );
 }

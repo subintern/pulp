@@ -24,8 +24,13 @@ export function PdfToImagesTool() {
     setBusy(true);
     try {
       const pdfjs = await loadPdfjs();
+      const { zipSync } = await import("fflate");
       const doc = await pdfjs.getDocument({ data: await file.arrayBuffer() }).promise;
       const width = String(doc.numPages).length;
+      const ext = format === "png" ? "png" : "jpg";
+      const mime = format === "png" ? "image/png" : "image/jpeg";
+      const base = file.name.replace(/\.pdf$/i, "");
+      const files: Record<string, Uint8Array> = {};
       for (let i = 1; i <= doc.numPages; i++) {
         setMsg(`rendering page ${i} / ${doc.numPages}…`);
         const page = await doc.getPage(i);
@@ -38,14 +43,24 @@ export function PdfToImagesTool() {
           viewport: vp,
         } as Parameters<typeof page.render>[0]).promise;
         const blob = await new Promise<Blob>((res, rej) =>
-          format === "png"
-            ? canvas.toBlob((b) => (b ? res(b) : rej(new Error("encode failed"))), "image/png")
-            : canvas.toBlob((b) => (b ? res(b) : rej(new Error("encode failed"))), "image/jpeg", 0.92)
+          canvas.toBlob((b) => (b ? res(b) : rej(new Error("encode failed"))), mime, 0.92)
         );
-        download(blob, `page_${String(i).padStart(width, "0")}.${format === "png" ? "png" : "jpg"}`, blob.type);
-        await tick(60);
+        files[`page_${String(i).padStart(width, "0")}.${ext}`] = new Uint8Array(await blob.arrayBuffer());
+        await tick(0);
       }
-      setMsg(`${doc.numPages} images downloaded ✓`);
+
+      if (doc.numPages === 1) {
+        // a one-page PDF doesn't need a zip — hand back the image directly
+        const only = Object.entries(files)[0];
+        download(only[1], only[0], mime);
+        setMsg(`1 image downloaded ✓`);
+      } else {
+        setMsg(`zipping ${doc.numPages} images…`);
+        // store-only (level 0): PNG/JPEG are already compressed, so this is instant
+        const zip = zipSync(files, { level: 0 });
+        download(zip, `${base}_images.zip`, "application/zip");
+        setMsg(`${doc.numPages} images zipped ✓`);
+      }
     } catch (e) {
       setMsg(`failed: ${(e as Error).message}`);
     } finally {

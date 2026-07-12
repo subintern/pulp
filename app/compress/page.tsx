@@ -4,12 +4,12 @@ import { CompressTool } from "@/components/tools/CompressTool";
 
 export const metadata: Metadata = {
   title: "compress — pulp",
-  description: "real ghostscript compiled to webassembly, running in your browser \u2014 quality presets or a target file size. runs entirely in your browser \u2014 nothing uploads.",
+  description: "real ghostscript compiled to webassembly, running in your browser — quality presets or a target file size. runs entirely in your browser — nothing uploads.",
 };
 
 export default function Page() {
   return (
-    <ToolShell name="compress" blurb="real ghostscript compiled to webassembly, running in your browser \u2014 quality presets or a target file size. runs entirely in your browser \u2014 nothing uploads.">
+    <ToolShell name="compress" blurb="real ghostscript compiled to webassembly, running in your browser — quality presets or a target file size. runs entirely in your browser — nothing uploads.">
       <CompressTool />
     </ToolShell>
   );

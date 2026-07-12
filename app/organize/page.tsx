@@ -4,12 +4,12 @@ import { OrganizeTool } from "@/components/tools/OrganizeTool";
 
 export const metadata: Metadata = {
   title: "organize — pulp",
-  description: "drag to reorder, rotate, and delete pages with live thumbnails. runs entirely in your browser \u2014 nothing uploads.",
+  description: "drag to reorder, rotate, and delete pages with live thumbnails. runs entirely in your browser — nothing uploads.",
 };
 
 export default function Page() {
   return (
-    <ToolShell name="organize" blurb="drag to reorder, rotate, and delete pages with live thumbnails. runs entirely in your browser \u2014 nothing uploads.">
+    <ToolShell name="organize" blurb="drag to reorder, rotate, and delete pages with live thumbnails. runs entirely in your browser — nothing uploads.">
       <OrganizeTool />
     </ToolShell>
   );

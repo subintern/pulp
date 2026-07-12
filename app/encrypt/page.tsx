@@ -4,12 +4,12 @@ import { EncryptTool } from "@/components/tools/EncryptTool";
 
 export const metadata: Metadata = {
   title: "encrypt — pulp",
-  description: "password-protect a PDF with the standard security handler (RC4-128). runs entirely in your browser \u2014 nothing uploads.",
+  description: "password-protect a PDF with the standard security handler (RC4-128). runs entirely in your browser — nothing uploads.",
 };
 
 export default function Page() {
   return (
-    <ToolShell name="encrypt" blurb="password-protect a PDF with the standard security handler (RC4-128). runs entirely in your browser \u2014 nothing uploads.">
+    <ToolShell name="encrypt" blurb="password-protect a PDF with the standard security handler (RC4-128). runs entirely in your browser — nothing uploads.">
       <EncryptTool />
     </ToolShell>
   );

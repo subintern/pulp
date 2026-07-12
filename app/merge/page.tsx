@@ -4,12 +4,12 @@ import { MergeTool } from "@/components/tools/MergeTool";
 
 export const metadata: Metadata = {
   title: "merge — pulp",
-  description: "combine multiple PDFs into one document, in the order you set. runs entirely in your browser \u2014 nothing uploads.",
+  description: "combine multiple PDFs into one document, in the order you set. runs entirely in your browser — nothing uploads.",
 };
 
 export default function Page() {
   return (
-    <ToolShell name="merge" blurb="combine multiple PDFs into one document, in the order you set. runs entirely in your browser \u2014 nothing uploads.">
+    <ToolShell name="merge" blurb="combine multiple PDFs into one document, in the order you set. runs entirely in your browser — nothing uploads.">
       <MergeTool />
     </ToolShell>
   );

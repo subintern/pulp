@@ -4,12 +4,12 @@ import { ImagesToPdfTool } from "@/components/tools/ImagesToPdfTool";
 
 export const metadata: Metadata = {
   title: "images → pdf — pulp",
-  description: "turn jpg / png / webp images into a single PDF, one page per image. runs entirely in your browser \u2014 nothing uploads.",
+  description: "turn jpg / png / webp images into a single PDF, one page per image. runs entirely in your browser — nothing uploads.",
 };
 
 export default function Page() {
   return (
-    <ToolShell name="images → pdf" blurb="turn jpg / png / webp images into a single PDF, one page per image. runs entirely in your browser \u2014 nothing uploads.">
+    <ToolShell name="images → pdf" blurb="turn jpg / png / webp images into a single PDF, one page per image. runs entirely in your browser — nothing uploads.">
       <ImagesToPdfTool />
     </ToolShell>
   );
