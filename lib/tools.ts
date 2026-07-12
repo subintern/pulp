@@ -28,4 +28,5 @@ export const TOOLS: ToolMeta[] = [
   { slug: "redact", name: "redact", blurb: "black out text permanently, not just hidden", status: "extra" },
   { slug: "encrypt", name: "encrypt", blurb: "password-protect (RC4-128 standard handler)" },
   { slug: "unlock", name: "unlock", blurb: "remove a password you know", status: "extra" },
+  { slug: "share", name: "share", blurb: "send a file device-to-device, no server", status: "extra" },
 ];
