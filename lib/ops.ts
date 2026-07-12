@@ -222,6 +222,60 @@ export const OPS: Record<string, Op> = {
     },
   },
 
+  headerFooter: {
+    id: "headerFooter",
+    label: "header / footer",
+    desc: "add a header and/or footer — tokens: {page} {total} {date}",
+    defaults: { header: "", footer: "{page} / {total}", size: 10 },
+    run: async (bytes, params) => {
+      const { PDFDocument, StandardFonts, rgb } = await loadPdfLib();
+      const doc = await PDFDocument.load(bytes, { ignoreEncryption: true });
+      const font = await doc.embedFont(StandardFonts.Helvetica);
+      const size = clamp(Number(params.size ?? 10), 6, 24);
+      const today = new Date().toISOString().slice(0, 10);
+      const pages = doc.getPages();
+      const fill = (tpl: string, i: number) =>
+        tpl
+          .replace(/\{total\}/g, String(pages.length))
+          .replace(/\{page\}/g, String(i + 1))
+          .replace(/\{date\}/g, today);
+      pages.forEach((page, i) => {
+        const { width, height } = page.getSize();
+        const draw = (raw: string, y: number) => {
+          const text = fill(raw, i);
+          if (!text) return;
+          const w = font.widthOfTextAtSize(text, size);
+          page.drawText(text, { x: width / 2 - w / 2, y, size, font, color: rgb(0.35, 0.35, 0.35) });
+        };
+        draw((params.header as string) || "", height - 24 - size);
+        draw((params.footer as string) || "", 24);
+      });
+      return doc.save();
+    },
+  },
+
+  crop: {
+    id: "crop",
+    label: "crop margins",
+    desc: "trim points off each edge of every page",
+    defaults: { top: 0, right: 0, bottom: 0, left: 0 },
+    run: async (bytes, params) => {
+      const { PDFDocument } = await loadPdfLib();
+      const doc = await PDFDocument.load(bytes, { ignoreEncryption: true });
+      const top = Math.max(0, Number(params.top ?? 0));
+      const right = Math.max(0, Number(params.right ?? 0));
+      const bottom = Math.max(0, Number(params.bottom ?? 0));
+      const left = Math.max(0, Number(params.left ?? 0));
+      for (const page of doc.getPages()) {
+        const { x, y, width, height } = page.getCropBox();
+        const w = Math.max(1, width - left - right);
+        const h = Math.max(1, height - top - bottom);
+        page.setCropBox(x + left, y + bottom, w, h);
+      }
+      return doc.save();
+    },
+  },
+
   resizeA4: {
     id: "resizeA4",
     label: "resize to A4",
