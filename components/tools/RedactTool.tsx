@@ -67,6 +67,19 @@ export function RedactTool() {
     };
   }, [file, current]);
 
+  // ← / → step through pages (ignore while typing in a field)
+  useEffect(() => {
+    if (!file) return;
+    const onKey = (e: KeyboardEvent) => {
+      const el = document.activeElement;
+      if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA")) return;
+      if (e.key === "ArrowRight") setCurrent((c) => Math.min(numPages - 1, c + 1));
+      else if (e.key === "ArrowLeft") setCurrent((c) => Math.max(0, c - 1));
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [file, numPages]);
+
   const rel = (e: React.MouseEvent) => {
     const r = surfaceRef.current!.getBoundingClientRect();
     return { x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height };

@@ -1,5 +1,5 @@
-import Link from "next/link";
 import { TOOLS } from "@/lib/tools";
+import { ToolGrid } from "@/components/ToolGrid";
 
 export default function Home() {
   return (
@@ -23,23 +23,7 @@ export default function Home() {
           <h2 className="font-display text-lg mb-6">
             <span className="text-accent">■</span> tools
           </h2>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-px bg-border border border-border">
-            {TOOLS.map((t) => (
-              <Link
-                key={t.slug}
-                href={`/${t.slug}`}
-                className="group bg-card p-5 hover:bg-secondary transition-colors"
-              >
-                <div className="text-sm font-semibold mb-1">
-                  <span className="text-muted-foreground group-hover:text-accent transition-colors">
-                    ./
-                  </span>
-                  {t.name}
-                </div>
-                <div className="text-xs text-muted-foreground">{t.blurb}</div>
-              </Link>
-            ))}
-          </div>
+          <ToolGrid tools={TOOLS} />
         </section>
 
         <footer className="mt-16 text-xs text-muted-foreground leading-relaxed">

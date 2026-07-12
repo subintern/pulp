@@ -98,6 +98,19 @@ export function EditTextTool() {
     };
   }, [file, page]);
 
+  // ← / → step through pages (ignore while editing a text run)
+  useEffect(() => {
+    if (!file) return;
+    const onKey = (e: KeyboardEvent) => {
+      const el = document.activeElement;
+      if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA")) return;
+      if (e.key === "ArrowRight") setPage((p) => Math.min(numPages - 1, p + 1));
+      else if (e.key === "ArrowLeft") setPage((p) => Math.max(0, p - 1));
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [file, numPages]);
+
   const editedCount = Object.keys(edits).length;
 
   const save = async () => {
