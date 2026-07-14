@@ -62,7 +62,21 @@ Compress therefore needs Ghostscript (`brew install ghostscript` / `pacman -S gh
 - `--target` is **best-effort**: it walks a 6-rung ladder and, if nothing fits, writes the smallest result it managed and prints `target not reached` on stderr (exit 0). Each rung is a full Ghostscript pass (~20s on a 10MB scan), so a miss can take a couple of minutes.
 - `compress` **never returns a bigger file** — on an already-compressed PDF it keeps the original and says so.
 
-The agent-facing skill doc lives at `~/.agents/skills/pulp/SKILL.md`.
+## The skill
+
+The agent-facing skill doc is **`skills/pulp/SKILL.md` in this repo** — that's the source
+of truth. Machine installs point at it rather than holding their own copy:
+
+```bash
+# local (Mac): symlink, so edits can't drift from what's committed
+ln -sfn "$PWD/skills/pulp" ~/.agents/skills/pulp        # ~/.claude/skills/pulp → ~/.agents/skills/pulp
+
+# remote (server-pc, for the openclaw/ace agent): copy, since it's another box
+fleet cp skills/pulp/SKILL.md server-pc:/home/cheaty/.openclaw/skills/pulp/SKILL.md
+```
+
+Keep it honest about the gaps below — an agent that thinks `pulp ocr` exists will improvise
+something worse.
 
 ## Standalone binary
 
