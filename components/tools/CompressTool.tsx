@@ -3,6 +3,7 @@
 import { useRef, useState } from "react";
 import { Dropzone } from "@/components/Dropzone";
 import { download, formatSize, isPdf } from "@/lib/pdf";
+import { TARGET_LADDER as SHARED_LADDER } from "@/lib/ops";
 import { useSrcParam } from "@/lib/src-param";
 
 // Presets + target-size ladder ported from the reference implementation.
@@ -12,14 +13,14 @@ const PRESETS = {
   heavy: { label: "heavy", hint: "~60–70% smaller · 72 DPI smallest size", preset: "/screen", color: 72, gray: 72, jpeg: 40 },
 } as const;
 
-const TARGET_LADDER = [
-  { preset: "/ebook", color: 150, gray: 150, jpeg: 60 },
-  { preset: "/screen", color: 110, gray: 110, jpeg: 55 },
-  { preset: "/screen", color: 90, gray: 90, jpeg: 45 },
-  { preset: "/screen", color: 72, gray: 72, jpeg: 38 },
-  { preset: "/screen", color: 60, gray: 60, jpeg: 30 },
-  { preset: "/screen", color: 50, gray: 50, jpeg: 22 },
-];
+// The ladder itself lives in lib/ops.ts so the CLI's `compress --target` walks
+// the exact same rungs as this tool does.
+const TARGET_LADDER: GsConfig[] = SHARED_LADDER.map((rung) => ({
+  preset: rung.quality,
+  color: rung.dpi,
+  gray: rung.dpi,
+  jpeg: rung.jpeg,
+}));
 
 type PresetKey = keyof typeof PRESETS;
 

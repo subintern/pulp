@@ -44,6 +44,34 @@ const COMPRESS_LEVELS: Record<string, GsConfig> = {
   heavy: gs("/screen", 72, 40),
 };
 
+/** One rung of a compression ladder, independent of how Ghostscript is driven. */
+export interface CompressRung {
+  quality: string;
+  dpi: number;
+  jpeg: number;
+}
+
+/**
+ * Target-size ladder: try each rung in order, stop at the first output that
+ * fits under the requested size. Shared by the web CompressTool (WASM worker)
+ * and the CLI's `--target` flag (gs binary), so the two can't drift.
+ */
+export const TARGET_LADDER: CompressRung[] = [
+  { quality: "/ebook", dpi: 150, jpeg: 60 },
+  { quality: "/screen", dpi: 110, jpeg: 55 },
+  { quality: "/screen", dpi: 90, jpeg: 45 },
+  { quality: "/screen", dpi: 72, jpeg: 38 },
+  { quality: "/screen", dpi: 60, jpeg: 30 },
+  { quality: "/screen", dpi: 50, jpeg: 22 },
+];
+
+/** The three named levels, as ladder rungs (same numbers as COMPRESS_LEVELS). */
+export const COMPRESS_PRESETS: Record<string, CompressRung> = {
+  light: { quality: "/printer", dpi: 300, jpeg: 80 },
+  medium: { quality: "/ebook", dpi: 150, jpeg: 60 },
+  heavy: { quality: "/screen", dpi: 72, jpeg: 40 },
+};
+
 function gs(quality: string, dpi: number, jpeg: number): GsConfig {
   return {
     quality,

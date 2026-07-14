@@ -17,6 +17,9 @@ capability demo). Read `specs/00-overview.md` first.
 
 - **No file bytes ever leave the browser.** No API routes that accept files,
   no telemetry on file contents. This is the product's one claim.
+  (The `cli/` runs locally on the user's machine, so it keeps the *spirit* —
+  nothing is uploaded — but it does touch bytes outside a browser. Don't let
+  that leak back into the web app.)
 - One tool = one client component in `components/tools/` + one thin
   `app/<tool>/page.tsx` (server component with metadata). Shared plumbing goes
   in `lib/pdf.ts`, `components/Dropzone.tsx`, `components/ToolShell.tsx`.
@@ -32,8 +35,25 @@ npm run dev
 npm run typecheck && npm run build   # gate before committing
 ```
 
+## cli (`cli/`)
+
+A headless frontend over the *same* engine — see `cli/README.md`. Bun + TypeScript,
+no build step, built on the fleet template (`core.ts` = silent engine, `cli.ts` =
+presentation). It **imports `lib/ops.ts` and `lib/scanner.ts` directly**, so a fix to
+an op or the PII ruleset lands on both surfaces at once.
+
+- **Keep shared logic in `lib/`, not in a component.** The compression ladder used to
+  live inside `CompressTool.tsx`; it moved to `lib/ops.ts` (`TARGET_LADDER`) precisely
+  so `pulp compress --target` couldn't drift from the web tool. Do the same for anything
+  else both surfaces need.
+- `cli/` is excluded from the web `tsconfig.json` (it's Bun code) — typecheck it with
+  `cd cli && bunx tsc --noEmit`.
+- Two ops can't cross the runtime boundary and are re-implemented in `cli/src/core.ts`:
+  compress (system `gs` binary, not the WASM worker) and text extraction (pdfjs legacy
+  build, no canvas).
+
 ## deploy
 
-Not deployed yet. When it goes live: Vercel under `subinterns-projects`,
-`pulp.subintern.com`, CNAME → `cname.vercel-dns.com` DNS-only (grey cloud) —
-same pattern as resume/subtext.
+**Live at `pulp.subintern.com`** — Vercel under `subinterns-projects`, git-connected,
+push to `main` auto-deploys. CNAME → `cname.vercel-dns.com`, DNS-only (grey cloud) —
+same pattern as resume/subtext. The `cli/` is not part of the Vercel build.
