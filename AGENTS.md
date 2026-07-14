@@ -1,7 +1,7 @@
 # pulp — agent instructions
 
-Client-side PDF toolkit (subintern's take on ihatepdf.cv, built as an agent
-capability demo). Read `specs/00-overview.md` first.
+Client-side PDF toolkit — every operation runs in the visitor's browser, no
+uploads. Read `specs/00-overview.md` first.
 
 ## stack
 

@@ -12,12 +12,12 @@ export function ToolShell({
   return (
     <main className="min-h-screen bg-background text-foreground">
       <div className="mx-auto max-w-3xl px-6 py-12">
-        <p className="text-xs text-muted-foreground mb-8">
-          <Link href="/" className="hover:text-accent transition-colors">
-            pulp
-          </Link>{" "}
-          <span className="text-accent">/</span> {name}
-        </p>
+        <Link
+          href="/"
+          className="mb-8 inline-flex items-center gap-2 border border-border px-3 py-2 text-xs text-muted-foreground transition-colors hover:border-accent hover:text-accent"
+        >
+          <span aria-hidden>←</span> all tools
+        </Link>
         <h1 className="font-display text-3xl font-medium tracking-tight mb-2">
           <span className="text-accent">■</span> {name}
         </h1>
