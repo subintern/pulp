@@ -1,7 +1,6 @@
 // pulp compress worker — drives the Ghostscript WASM build (gs-worker.js/.wasm).
-// Ported from ihatepdf.cv's public /background-worker.js (unminified) with the
-// logging trimmed. Protocol: postMessage({ target: "wasm", data: { psDataURL,
-// config } }) → { type:"progress", page, total } events, then a final
+// Protocol: postMessage({ target: "wasm", data: { psDataURL, config } }) →
+// { type:"progress", page, total } events, then a final
 // { pdfDataURL, wasFallback, originalSize, compressedSize } (or { error }).
 
 var Module;

@@ -52,9 +52,9 @@ It's designed to be **agent-legible**: `--help` is the entire contract, read com
 
 `skills/pulp/SKILL.md` is the agent-facing doc — the versioned source of truth that machine installs symlink or copy from.
 
-## Origin
+## Licensing
 
-ihatepdf.cv, reverse-engineered from its shipped Vite bundles and re-expressed on the subintern stack — built as a demonstration of what an agent can rebuild from a compiled artifact. The Ghostscript WASM build is AGPL; the RC4-128 PDF encryption handler and the PII scanner were hand-ported to TypeScript.
+Compression is backed by a Ghostscript WASM build, which is AGPL-licensed. The RC4-128 PDF encryption handler and the PII scanner are hand-written TypeScript.
 
 ## Known gaps
 
