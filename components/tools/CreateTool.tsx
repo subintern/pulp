@@ -4,6 +4,7 @@ import { useState } from "react";
 import { download, loadPdfLib } from "@/lib/pdf";
 
 type Mode = "markdown" | "text";
+type Theme = "light" | "dark";
 type Word = { text: string; bold: boolean };
 
 // split a line into words carrying a bold flag from **inline** markers
@@ -32,6 +33,7 @@ Regular paragraphs wrap automatically across the page, and **bold** runs inline.
 
 export function CreateTool() {
   const [mode, setMode] = useState<Mode>("markdown");
+  const [theme, setTheme] = useState<Theme>("light");
   const [src, setSrc] = useState(SAMPLE);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");
@@ -48,13 +50,24 @@ export function CreateTool() {
       const [W, H] = [595.28, 841.89];
       const margin = 56;
       const maxW = W - margin * 2;
-      let page = doc.addPage([W, H]);
+      const dark = theme === "dark";
+      const ink = dark ? rgb(0.88, 0.88, 0.86) : rgb(0.1, 0.1, 0.1);
+      const paper = dark ? rgb(0.07, 0.07, 0.07) : null;
+
+      // a transparent page renders white in every viewer, so light mode needs no
+      // fill — dark mode must paint the sheet itself.
+      const addPage = () => {
+        const p = doc.addPage([W, H]);
+        if (paper) p.drawRectangle({ x: 0, y: 0, width: W, height: H, color: paper });
+        return p;
+      };
+
+      let page = addPage();
       let y = H - margin;
-      const ink = rgb(0.1, 0.1, 0.1);
 
       const newPageIfNeeded = (lh: number) => {
         if (y - lh < margin) {
-          page = doc.addPage([W, H]);
+          page = addPage();
           y = H - margin;
         }
       };
@@ -123,17 +136,31 @@ export function CreateTool() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center gap-3 text-xs">
-        <span className="text-muted-foreground">mode:</span>
-        {(["markdown", "text"] as const).map((m) => (
-          <button
-            key={m}
-            onClick={() => setMode(m)}
-            className={`px-4 py-1 border ${mode === m ? "border-accent text-accent" : "border-border hover:border-accent"}`}
-          >
-            {m}
-          </button>
-        ))}
+      <div className="flex flex-wrap items-center gap-x-6 gap-y-3 text-xs">
+        <div className="flex items-center gap-3">
+          <span className="text-muted-foreground">mode:</span>
+          {(["markdown", "text"] as const).map((m) => (
+            <button
+              key={m}
+              onClick={() => setMode(m)}
+              className={`px-4 py-1 border ${mode === m ? "border-accent text-accent" : "border-border hover:border-accent"}`}
+            >
+              {m}
+            </button>
+          ))}
+        </div>
+        <div className="flex items-center gap-3">
+          <span className="text-muted-foreground">paper:</span>
+          {(["light", "dark"] as const).map((t) => (
+            <button
+              key={t}
+              onClick={() => setTheme(t)}
+              className={`px-4 py-1 border ${theme === t ? "border-accent text-accent" : "border-border hover:border-accent"}`}
+            >
+              {t}
+            </button>
+          ))}
+        </div>
       </div>
       <textarea
         value={src}
@@ -150,8 +177,12 @@ export function CreateTool() {
       </div>
       <p className="text-xs text-muted-foreground">
         {mode === "markdown"
-          ? "supports # / ## / ### headings, - bullets, and **bold**. built entirely in your browser."
-          : "renders your text verbatim with word wrap. built entirely in your browser."}
+          ? "supports # / ## / ### headings, - bullets, and **bold**."
+          : "renders your text verbatim with word wrap."}{" "}
+        {theme === "dark"
+          ? "dark paper is baked into the file — every page is filled, so it stays dark anywhere it opens (and will print that way)."
+          : "light paper leaves the page unfilled, as normal."}{" "}
+        built entirely in your browser.
       </p>
     </div>
   );
