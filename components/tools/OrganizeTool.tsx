@@ -129,13 +129,20 @@ export function OrganizeTool() {
     };
   }, [preview, pages]);
 
-  // keyboard: Esc closes, ← / → step through pages
+  const rotatePage = (i: number) =>
+    setPages((ps) => ps.map((q, j) => (j === i ? { ...q, rotation: (q.rotation + 90) % 360 } : q)));
+  const toggleDelete = (i: number) =>
+    setPages((ps) => ps.map((q, j) => (j === i ? { ...q, deleted: !q.deleted } : q)));
+
+  // keyboard: Esc closes, ← / → step through pages, r rotates, d/x toggles delete
   useEffect(() => {
     if (preview === null) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") setPreview(null);
       else if (e.key === "ArrowRight") setPreview((p) => (p === null ? p : Math.min(pages.length - 1, p + 1)));
       else if (e.key === "ArrowLeft") setPreview((p) => (p === null ? p : Math.max(0, p - 1)));
+      else if (e.key === "r" && !e.repeat) rotatePage(preview);
+      else if ((e.key === "d" || e.key === "x") && !e.repeat) toggleDelete(preview);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -171,7 +178,7 @@ export function OrganizeTool() {
                     alt={`page ${i + 1}`}
                     className="w-full cursor-zoom-in"
                     style={{ transform: `rotate(${p.rotation}deg)` }}
-                    onClick={() => !p.deleted && setPreview(i)}
+                    onClick={() => setPreview(i)}
                     title="click to view fullscreen"
                   />
                   {!p.deleted && (
@@ -237,10 +244,24 @@ export function OrganizeTool() {
           className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-background/95 p-6"
           onClick={() => setPreview(null)}
         >
-          <div className="absolute top-4 right-4 flex items-center gap-4 text-sm text-muted-foreground">
+          <div
+            className="absolute top-4 right-4 flex items-center gap-4 text-sm text-muted-foreground"
+            onClick={(e) => e.stopPropagation()}
+          >
             <span>
               page {preview + 1} / {pages.length}
+              {pages[preview].rotation ? ` · ${pages[preview].rotation}°` : ""}
             </span>
+            <button onClick={() => rotatePage(preview)} className="hover:text-accent" title="rotate 90° (r)">
+              ↻
+            </button>
+            <button
+              onClick={() => toggleDelete(preview)}
+              className={pages[preview].deleted ? "text-accent" : "hover:text-destructive"}
+              title={pages[preview].deleted ? "restore (d)" : "delete (d)"}
+            >
+              {pages[preview].deleted ? "undo" : "×"}
+            </button>
             <button onClick={() => setPreview(null)} className="hover:text-accent" title="close (Esc)">
               ✕
             </button>
@@ -258,17 +279,25 @@ export function OrganizeTool() {
             ‹
           </button>
 
-          <div className="max-h-full max-w-full overflow-auto" onClick={(e) => e.stopPropagation()}>
+          <div
+            className="relative max-h-full max-w-full overflow-auto"
+            onClick={(e) => e.stopPropagation()}
+          >
             {previewSrc ? (
               // eslint-disable-next-line @next/next/no-img-element
               <img
                 src={previewSrc}
                 alt={`page ${preview + 1} fullscreen`}
-                className="max-h-[88vh] w-auto border border-border bg-white"
+                className={`max-h-[88vh] w-auto border border-border bg-white ${pages[preview].deleted ? "opacity-30" : ""}`}
                 style={{ transform: `rotate(${pages[preview].rotation}deg)` }}
               />
             ) : (
               <p className="text-sm text-muted-foreground">rendering page…</p>
+            )}
+            {pages[preview].deleted && (
+              <span className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 border border-destructive text-destructive px-3 py-1 text-xs bg-background/90">
+                deleted — press d to restore
+              </span>
             )}
           </div>
 

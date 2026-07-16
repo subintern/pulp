@@ -7,8 +7,8 @@ export interface ToolMeta {
 
 export const TOOLS: ToolMeta[] = [
   { slug: "workflow", name: "workflow", blurb: "chain tools into one pipeline", status: "core" },
-  { slug: "merge", name: "merge", blurb: "combine PDFs into one, in order" },
-  { slug: "split", name: "split", blurb: "extract ranges, explode to pages, or re-stitch" },
+  { slug: "merge", name: "merge", blurb: "combine PDFs — reorder whole files or individual pages" },
+  { slug: "split", name: "split", blurb: "cut visually between pages, extract ranges, or re-stitch" },
   { slug: "organize", name: "organize", blurb: "reorder, rotate, delete pages visually" },
   { slug: "edit-text", name: "edit text", blurb: "edit the existing text in place", status: "extra" },
   { slug: "compress", name: "compress", blurb: "real ghostscript, compiled to wasm" },

@@ -47,6 +47,27 @@ export function tick(ms = 0) {
   return new Promise((r) => setTimeout(r, ms));
 }
 
+/** Render every page of a PDF to low-res data-URL thumbnails. */
+export async function renderThumbs(data: ArrayBuffer, scale = 0.35): Promise<string[]> {
+  const pdfjs = await loadPdfjs();
+  const doc = await pdfjs.getDocument({ data }).promise;
+  const thumbs: string[] = [];
+  for (let i = 1; i <= doc.numPages; i++) {
+    const page = await doc.getPage(i);
+    const vp = page.getViewport({ scale });
+    const canvas = document.createElement("canvas");
+    canvas.width = vp.width;
+    canvas.height = vp.height;
+    await page.render({
+      canvasContext: canvas.getContext("2d")!,
+      viewport: vp,
+    } as Parameters<typeof page.render>[0]).promise;
+    thumbs.push(canvas.toDataURL());
+  }
+  doc.destroy();
+  return thumbs;
+}
+
 export function isPdf(f: File) {
   return f.type === "application/pdf" || /\.pdf$/i.test(f.name);
 }
