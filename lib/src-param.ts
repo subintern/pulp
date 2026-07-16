@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
+import { takeHandoff } from "./handoff";
 
 /**
  * Auto-load a file from a `?src=<https url>` query param — the seam that lets
@@ -11,6 +12,12 @@ import { useEffect } from "react";
  */
 export function useSrcParam(load: (file: File) => void) {
   useEffect(() => {
+    // a file handed over from another tool ("continue in →") wins over ?src=
+    const handed = takeHandoff();
+    if (handed) {
+      load(handed);
+      return;
+    }
     const src = new URLSearchParams(window.location.search).get("src");
     if (!src || !/^https:\/\//i.test(src)) return;
     let cancelled = false;

@@ -3,8 +3,11 @@
 import { useEffect, useRef, useState } from "react";
 import type { PDFDocumentProxy } from "pdfjs-dist";
 import { Dropzone } from "@/components/Dropzone";
+import { SendTo } from "@/components/SendTo";
+import { Toast, type ToastState } from "@/components/Toast";
 import { download, isPdf, loadPdfLib, loadPdfjs } from "@/lib/pdf";
 import { useSrcParam } from "@/lib/src-param";
+import { useTouchReorder } from "@/lib/use-touch-reorder";
 
 interface PageState {
   srcIndex: number;
@@ -17,10 +20,13 @@ export function OrganizeTool() {
   const [file, setFile] = useState<File | null>(null);
   const [pages, setPages] = useState<PageState[]>([]);
   const [dragging, setDragging] = useState<number | null>(null);
+  const [selected, setSelected] = useState<Set<number>>(new Set());
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");
   const [preview, setPreview] = useState<number | null>(null);
   const [previewSrc, setPreviewSrc] = useState("");
+  const [toast, setToast] = useState<ToastState | null>(null);
+  const [result, setResult] = useState<{ bytes: Uint8Array; name: string } | null>(null);
   const docRef = useRef<PDFDocumentProxy | null>(null);
 
   const load = async (f: File) => {
@@ -47,6 +53,8 @@ export function OrganizeTool() {
       }
       setFile(f);
       setPages(next);
+      setSelected(new Set());
+      setResult(null);
       setMsg(`${doc.numPages} pages`);
     } catch (e) {
       setMsg(`couldn't read this PDF: ${(e as Error).message}`);
@@ -57,15 +65,69 @@ export function OrganizeTool() {
 
   useSrcParam(load);
 
-  const onDrop = (target: number) => {
-    if (dragging === null || dragging === target) return;
+  const movePage = (from: number, to: number) => {
+    if (from === to) return;
     setPages((ps) => {
       const next = [...ps];
-      const [moved] = next.splice(dragging, 1);
-      next.splice(target, 0, moved);
+      const [moved] = next.splice(from, 1);
+      next.splice(to, 0, moved);
       return next;
     });
+    setSelected(new Set());
+  };
+
+  const onDrop = (target: number) => {
+    if (dragging === null || dragging === target) return;
+    // dragging a selected card moves the whole selection as a block
+    if (selected.has(dragging) && selected.size > 1) {
+      setPages((ps) => {
+        const block = ps.filter((_, i) => selected.has(i));
+        const rest = ps.filter((_, i) => !selected.has(i));
+        const before = ps.filter((_, i) => !selected.has(i) && i < target).length;
+        rest.splice(before, 0, ...block);
+        return rest;
+      });
+      setSelected(new Set());
+    } else {
+      movePage(dragging, target);
+    }
     setDragging(null);
+  };
+
+  const { bind, lifted } = useTouchReorder(movePage);
+
+  const toggleSelect = (i: number) =>
+    setSelected((s) => {
+      const next = new Set(s);
+      if (next.has(i)) next.delete(i);
+      else next.add(i);
+      return next;
+    });
+
+  const rotatePage = (i: number) =>
+    setPages((ps) => ps.map((q, j) => (j === i ? { ...q, rotation: (q.rotation + 90) % 360 } : q)));
+
+  const rotateSelected = () =>
+    setPages((ps) =>
+      ps.map((q, j) => (selected.has(j) ? { ...q, rotation: (q.rotation + 90) % 360 } : q))
+    );
+
+  const deleteWithUndo = (indices: number[]) => {
+    const before = pages;
+    setPages((ps) => ps.map((q, j) => (indices.includes(j) ? { ...q, deleted: true } : q)));
+    setToast({
+      msg: `${indices.length} page${indices.length !== 1 ? "s" : ""} deleted`,
+      actionLabel: "undo",
+      onAction: () => setPages(before),
+    });
+  };
+
+  const toggleDelete = (i: number) => {
+    if (pages[i].deleted) {
+      setPages((ps) => ps.map((q, j) => (j === i ? { ...q, deleted: false } : q)));
+    } else {
+      deleteWithUndo([i]);
+    }
   };
 
   const save = async () => {
@@ -84,7 +146,9 @@ export function OrganizeTool() {
         out.addPage(page);
       }
       const bytes = await out.save();
-      download(bytes, `${file.name.replace(/\.pdf$/i, "")}_organized.pdf`, "application/pdf");
+      const name = `${file.name.replace(/\.pdf$/i, "")}_organized.pdf`;
+      download(bytes, name, "application/pdf");
+      setResult({ bytes, name });
       setMsg(`saved ${kept.length} pages ✓`);
     } catch (e) {
       setMsg(`save failed: ${(e as Error).message}`);
@@ -129,11 +193,6 @@ export function OrganizeTool() {
     };
   }, [preview, pages]);
 
-  const rotatePage = (i: number) =>
-    setPages((ps) => ps.map((q, j) => (j === i ? { ...q, rotation: (q.rotation + 90) % 360 } : q)));
-  const toggleDelete = (i: number) =>
-    setPages((ps) => ps.map((q, j) => (j === i ? { ...q, deleted: !q.deleted } : q)));
-
   // keyboard: Esc closes, ← / → step through pages, r rotates, d/x toggles delete
   useEffect(() => {
     if (preview === null) return;
@@ -146,7 +205,7 @@ export function OrganizeTool() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [preview, pages.length]);
+  }, [preview, pages.length, pages]);
 
   return (
     <div className="space-y-6">
@@ -155,6 +214,29 @@ export function OrganizeTool() {
       )}
       {pages.length > 0 && (
         <>
+          <p className="text-xs text-muted-foreground">
+            click pages to select · drag to reorder (long-press on touch) · ⤢ for fullscreen
+          </p>
+          {selected.size > 0 && (
+            <div className="flex items-center gap-4 border border-border bg-card px-4 py-2 text-xs">
+              <span className="text-accent">{selected.size} selected</span>
+              <button onClick={rotateSelected} className="hover:text-accent">
+                rotate ↻
+              </button>
+              <button
+                onClick={() => {
+                  deleteWithUndo([...selected].filter((i) => !pages[i].deleted));
+                  setSelected(new Set());
+                }}
+                className="hover:text-destructive"
+              >
+                delete ×
+              </button>
+              <button onClick={() => setSelected(new Set())} className="text-muted-foreground hover:text-accent">
+                clear
+              </button>
+            </div>
+          )}
           <div className="grid grid-cols-3 sm:grid-cols-4 gap-3">
             {pages.map((p, i) => (
               <div
@@ -163,12 +245,16 @@ export function OrganizeTool() {
                 onDragStart={() => setDragging(i)}
                 onDragOver={(e) => e.preventDefault()}
                 onDrop={() => onDrop(i)}
-                className={`border p-2 bg-card text-center ${
+                onClick={() => toggleSelect(i)}
+                {...bind(i)}
+                className={`border p-2 bg-card text-center cursor-pointer ${
                   p.deleted
                     ? "border-border opacity-40"
-                    : dragging === i
-                      ? "border-accent"
-                      : "border-border hover:border-accent cursor-move"
+                    : selected.has(i)
+                      ? "border-accent bg-secondary"
+                      : dragging === i || lifted === i
+                        ? "border-accent"
+                        : "border-border hover:border-accent"
                 }`}
               >
                 <div className="group relative mb-2">
@@ -176,16 +262,24 @@ export function OrganizeTool() {
                   <img
                     src={p.thumb}
                     alt={`page ${i + 1}`}
-                    className="w-full cursor-zoom-in"
+                    className="w-full"
                     style={{ transform: `rotate(${p.rotation}deg)` }}
-                    onClick={() => setPreview(i)}
-                    title="click to view fullscreen"
                   />
-                  {!p.deleted && (
-                    <span className="pointer-events-none absolute top-1 right-1 bg-background/80 text-accent px-1 text-[10px] opacity-0 group-hover:opacity-100 transition-opacity">
-                      ⤢
+                  {selected.has(i) && (
+                    <span className="pointer-events-none absolute top-1 left-1 bg-accent text-accent-foreground px-1 text-[10px]">
+                      ✓
                     </span>
                   )}
+                  <button
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setPreview(i);
+                    }}
+                    className="absolute top-1 right-1 bg-background/80 text-accent px-1 text-[10px] opacity-0 group-hover:opacity-100 transition-opacity"
+                    title="view fullscreen"
+                  >
+                    ⤢
+                  </button>
                 </div>
                 <div className="text-[10px] text-muted-foreground mb-1">
                   {i + 1}
@@ -193,20 +287,20 @@ export function OrganizeTool() {
                 </div>
                 <div className="flex justify-center gap-2 text-xs">
                   <button
-                    onClick={() =>
-                      setPages((ps) =>
-                        ps.map((q, j) => (j === i ? { ...q, rotation: (q.rotation + 90) % 360 } : q))
-                      )
-                    }
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      rotatePage(i);
+                    }}
                     className="hover:text-accent"
                     title="rotate 90°"
                   >
                     ↻
                   </button>
                   <button
-                    onClick={() =>
-                      setPages((ps) => ps.map((q, j) => (j === i ? { ...q, deleted: !q.deleted } : q)))
-                    }
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      toggleDelete(i);
+                    }}
                     className={p.deleted ? "text-accent" : "hover:text-destructive"}
                     title={p.deleted ? "restore" : "delete"}
                   >
@@ -228,6 +322,8 @@ export function OrganizeTool() {
               onClick={() => {
                 setFile(null);
                 setPages([]);
+                setSelected(new Set());
+                setResult(null);
                 setMsg("");
               }}
               className="border border-border px-6 py-2 text-sm hover:border-accent"
@@ -235,9 +331,11 @@ export function OrganizeTool() {
               start over
             </button>
           </div>
+          {result && <SendTo bytes={result.bytes} name={result.name} exclude="organize" />}
         </>
       )}
       {msg && <p className="text-xs text-muted-foreground">{msg}</p>}
+      <Toast toast={toast} onClose={() => setToast(null)} />
 
       {preview !== null && pages[preview] && (
         <div

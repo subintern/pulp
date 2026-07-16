@@ -39,6 +39,44 @@ export function Dropzone({
     return () => document.removeEventListener("paste", onPaste);
   }, [onFiles]);
 
+  // Drop a file anywhere on the page, not just on the box. Same ambiguity
+  // rule as paste: only when this is the page's sole dropzone.
+  useEffect(() => {
+    let depth = 0;
+    const sole = () => document.querySelectorAll("[data-dropzone]").length === 1;
+    const onDragEnter = (e: DragEvent) => {
+      if (!sole() || !e.dataTransfer?.types.includes("Files")) return;
+      depth++;
+      setOver(true);
+    };
+    const onDragLeave = () => {
+      if (--depth <= 0) {
+        depth = 0;
+        setOver(false);
+      }
+    };
+    const onDragOver = (e: DragEvent) => {
+      if (sole()) e.preventDefault();
+    };
+    const onDrop = (e: DragEvent) => {
+      depth = 0;
+      setOver(false);
+      if (!sole()) return;
+      e.preventDefault();
+      if (e.dataTransfer?.files?.length) onFiles(Array.from(e.dataTransfer.files));
+    };
+    document.addEventListener("dragenter", onDragEnter);
+    document.addEventListener("dragleave", onDragLeave);
+    document.addEventListener("dragover", onDragOver);
+    document.addEventListener("drop", onDrop);
+    return () => {
+      document.removeEventListener("dragenter", onDragEnter);
+      document.removeEventListener("dragleave", onDragLeave);
+      document.removeEventListener("dragover", onDragOver);
+      document.removeEventListener("drop", onDrop);
+    };
+  }, [onFiles]);
+
   return (
     <div
       ref={rootRef}
@@ -52,6 +90,7 @@ export function Dropzone({
       onDragLeave={() => setOver(false)}
       onDrop={(e) => {
         e.preventDefault();
+        e.stopPropagation(); // keep the document-level fallback from double-firing
         setOver(false);
         if (e.dataTransfer.files?.length) onFiles(Array.from(e.dataTransfer.files));
       }}

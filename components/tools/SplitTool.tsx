@@ -33,6 +33,7 @@ export function SplitTool() {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");
   const [thumbs, setThumbs] = useState<string[]>([]);
+  const [asZip, setAsZip] = useState(true);
   // cuts[i] = true means "cut after page i+1" (0-based gap index, gaps = pageCount-1)
   const [cuts, setCuts] = useState<Set<number>>(new Set());
 
@@ -87,19 +88,39 @@ export function SplitTool() {
       const total = src.getPageCount();
       const base = file.name.replace(/\.pdf$/i, "");
 
+      // multi-file outputs go through here: either one .zip or N downloads
+      const emit = async (parts: [string, Uint8Array][]) => {
+        if (asZip && parts.length > 1) {
+          const { zipSync } = await import("fflate");
+          const entries: Record<string, Uint8Array> = {};
+          for (const [name, bytes] of parts) entries[name] = bytes;
+          const zipped = zipSync(entries, { level: 0 }); // PDFs don't recompress
+          download(zipped, `${base}_split.zip`, "application/zip");
+          setMsg(`${parts.length} files in one zip (${formatSize(zipped.length)}) ✓`);
+        } else {
+          for (const [name, bytes] of parts) {
+            download(bytes, name, "application/pdf");
+            await tick(parts.length > 20 ? 80 : 40);
+          }
+          setMsg(`${parts.length} file${parts.length !== 1 ? "s" : ""} downloaded ✓`);
+        }
+      };
+
       if (mode === "all") {
         // one file per page: page_01.pdf, page_02.pdf, …
         const width = String(total).length;
+        const parts: [string, Uint8Array][] = [];
         for (let i = 0; i < total; i++) {
           const out = await PDFDocument.create();
           const [p] = await out.copyPages(src, [i]);
           out.addPage(p);
-          download(await out.save(), `page_${String(i + 1).padStart(width, "0")}.pdf`, "application/pdf");
-          await tick(40);
+          parts.push([`page_${String(i + 1).padStart(width, "0")}.pdf`, await out.save()]);
+          await tick(0);
         }
-        setMsg(`${total} files downloaded ✓`);
+        await emit(parts);
       } else if (mode === "visual") {
         // one file per segment between cut points
+        const parts: [string, Uint8Array][] = [];
         for (let s = 0; s < segments.length; s++) {
           const [start, end] = segments[s];
           const out = await PDFDocument.create();
@@ -107,10 +128,10 @@ export function SplitTool() {
           for (let i = start; i <= end; i++) idx.push(i);
           (await out.copyPages(src, idx)).forEach((p) => out.addPage(p));
           const label = start === end ? `p${start + 1}` : `p${start + 1}-${end + 1}`;
-          download(await out.save(), `${base}_part${s + 1}_${label}.pdf`, "application/pdf");
-          await tick(segments.length > 20 ? 80 : 40);
+          parts.push([`${base}_part${s + 1}_${label}.pdf`, await out.save()]);
+          await tick(0);
         }
-        setMsg(`${segments.length} files downloaded ✓`);
+        await emit(parts);
       } else if (mode === "stitch") {
         // merge the selected ranges into one new document
         const out = await PDFDocument.create();
@@ -124,16 +145,17 @@ export function SplitTool() {
         setMsg(`1 stitched PDF (${formatSize(bytes.length)}) ✓`);
       } else {
         // one file per range: pages_2-5.pdf / page_7.pdf
+        const parts: [string, Uint8Array][] = [];
         for (const [start, end] of valid) {
           const out = await PDFDocument.create();
           const idx = [];
           for (let i = start - 1; i <= end - 1 && i < total; i++) idx.push(i);
           (await out.copyPages(src, idx)).forEach((p) => out.addPage(p));
           const name = start === end ? `page_${start}.pdf` : `pages_${start}-${end}.pdf`;
-          download(await out.save(), name, "application/pdf");
-          await tick(valid.length > 20 ? 80 : 40);
+          parts.push([name, await out.save()]);
+          await tick(0);
         }
-        setMsg(`${valid.length} file${valid.length !== 1 ? "s" : ""} downloaded ✓`);
+        await emit(parts);
       }
     } catch (e) {
       setMsg(`split failed: ${(e as Error).message}`);
@@ -252,6 +274,17 @@ export function SplitTool() {
                 <p className="text-xs text-destructive mt-2">{errors.join(" · ")}</p>
               )}
             </div>
+          )}
+          {mode !== "stitch" && (
+            <label className="flex items-center gap-2 text-xs text-muted-foreground cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={asZip}
+                onChange={(e) => setAsZip(e.target.checked)}
+                className="accent-[hsl(var(--accent))]"
+              />
+              download as one .zip
+            </label>
           )}
           <button
             onClick={run}

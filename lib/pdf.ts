@@ -47,10 +47,11 @@ export function tick(ms = 0) {
   return new Promise((r) => setTimeout(r, ms));
 }
 
-/** Render every page of a PDF to low-res data-URL thumbnails. */
-export async function renderThumbs(data: ArrayBuffer, scale = 0.35): Promise<string[]> {
-  const pdfjs = await loadPdfjs();
-  const doc = await pdfjs.getDocument({ data }).promise;
+/** Render every page of an open pdfjs document to low-res data-URL thumbnails. */
+export async function docThumbs(
+  doc: import("pdfjs-dist").PDFDocumentProxy,
+  scale = 0.35
+): Promise<string[]> {
   const thumbs: string[] = [];
   for (let i = 1; i <= doc.numPages; i++) {
     const page = await doc.getPage(i);
@@ -64,6 +65,14 @@ export async function renderThumbs(data: ArrayBuffer, scale = 0.35): Promise<str
     } as Parameters<typeof page.render>[0]).promise;
     thumbs.push(canvas.toDataURL());
   }
+  return thumbs;
+}
+
+/** Render every page of a PDF to low-res data-URL thumbnails. */
+export async function renderThumbs(data: ArrayBuffer, scale = 0.35): Promise<string[]> {
+  const pdfjs = await loadPdfjs();
+  const doc = await pdfjs.getDocument({ data }).promise;
+  const thumbs = await docThumbs(doc, scale);
   doc.destroy();
   return thumbs;
 }
