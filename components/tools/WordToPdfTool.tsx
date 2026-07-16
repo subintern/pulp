@@ -64,9 +64,9 @@ export function WordToPdfTool() {
         {msg && <span className="text-xs text-muted-foreground">{msg}</span>}
       </div>
       <p className="text-xs text-muted-foreground">
-        renders the document with its real page layout — headers, footers, fonts, margins — to a PDF.
-        the converter library loads once from a CDN; your file is read and converted on your device —
-        nothing is uploaded.
+        renders the document with its real page layout — headers, footers, fonts, margins — and the
+        PDF text stays selectable and searchable. the converter library loads once from a CDN; your
+        file is read and converted on your device — nothing is uploaded.
       </p>
     </div>
   );

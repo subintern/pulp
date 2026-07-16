@@ -56,10 +56,62 @@ export function loadDocxPreview(): Promise<any> {
   return docxPreviewPromise;
 }
 
+interface TextRun {
+  text: string;
+  x: number; // px, relative to the page element
+  y: number;
+  w: number;
+  h: number;
+}
+
+/**
+ * Collect the visible text of a page element as positioned line fragments,
+ * using the live DOM layout (Range.getClientRects), so an invisible PDF text
+ * layer can be placed exactly where the rasterized pixels are.
+ */
+function collectTextRuns(pageEl: HTMLElement): TextRun[] {
+  const pageRect = pageEl.getBoundingClientRect();
+  const walker = document.createTreeWalker(pageEl, NodeFilter.SHOW_TEXT);
+  const range = document.createRange();
+  const runs: TextRun[] = [];
+  const oneLine = (node: Text, start: number, end: number) => {
+    range.setStart(node, start);
+    range.setEnd(node, end);
+    return range.getClientRects().length <= 1;
+  };
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    const node = n as Text;
+    const text = node.textContent ?? "";
+    if (!text.trim()) continue;
+    let start = 0;
+    while (start < text.length) {
+      // binary-search the longest prefix from `start` that stays on one line
+      let lo = start + 1;
+      let hi = text.length;
+      while (lo < hi) {
+        const mid = Math.ceil((lo + hi) / 2);
+        if (oneLine(node, start, mid)) lo = mid;
+        else hi = mid - 1;
+      }
+      range.setStart(node, start);
+      range.setEnd(node, lo);
+      const r = range.getBoundingClientRect();
+      const line = text.slice(start, lo);
+      if (line.trim() && r.width > 0 && r.height > 0) {
+        runs.push({ text: line, x: r.left - pageRect.left, y: r.top - pageRect.top, w: r.width, h: r.height });
+      }
+      start = lo;
+    }
+  }
+  return runs;
+}
+
 /**
  * Rasterize a list of already-paginated page elements (e.g. docx-preview's
  * per-page <section>s) into a PDF, one PDF page per element, each sized to
- * the element's real dimensions (CSS px → pt at 0.75).
+ * the element's real dimensions (CSS px → pt at 0.75). Each page also gets
+ * an invisible text layer (PDF text rendering mode 3) built from the same
+ * DOM layout, so the output is selectable, searchable, and copyable.
  */
 export async function pagesToPdf(pages: HTMLElement[]): Promise<Uint8Array> {
   if (!pages.length) throw new Error("nothing to render");
@@ -73,8 +125,22 @@ export async function pagesToPdf(pages: HTMLElement[]): Promise<Uint8Array> {
     const orientation = wPt > hPt ? "landscape" : "portrait";
     if (!pdf) pdf = new jspdf.jsPDF({ unit: "pt", format: [wPt, hPt], orientation });
     else pdf.addPage([wPt, hPt], orientation);
+    const runs = collectTextRuns(el);
     const canvas = await html2canvas(el, { scale: 2, backgroundColor: "#ffffff", useCORS: true });
     pdf.addImage(canvas.toDataURL("image/jpeg", 0.92), "JPEG", 0, 0, wPt, hPt);
+    for (const run of runs) {
+      // font size from the line-box height; baseline ≈ 80% down the box
+      const size = Math.max(4, run.h * PX_TO_PT * 0.85);
+      pdf.setFontSize(size);
+      // stretch glyphs to span the measured width so selection tracks the pixels
+      const natural = pdf.getTextWidth(run.text);
+      const targetW = run.w * PX_TO_PT;
+      const horizontalScale = natural > 0 ? targetW / natural : 1;
+      pdf.text(run.text, run.x * PX_TO_PT, (run.y + run.h * 0.8) * PX_TO_PT, {
+        renderingMode: "invisible",
+        horizontalScale,
+      });
+    }
   }
   return new Uint8Array(pdf.output("arraybuffer"));
 }
