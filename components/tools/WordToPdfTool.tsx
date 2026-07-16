@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { Dropzone } from "@/components/Dropzone";
 import { download } from "@/lib/pdf";
-import { loadMammoth, elementToPdf } from "@/lib/office";
+import { loadDocxPreview, pagesToPdf } from "@/lib/office";
 
 const isDocx = (f: File) => /\.docx?$/i.test(f.name);
 
@@ -18,16 +18,28 @@ export function WordToPdfTool() {
     setMsg("loading converter…");
     let holder: HTMLDivElement | null = null;
     try {
-      const mammoth = await loadMammoth();
+      const preview = await loadDocxPreview();
       setMsg("converting…");
-      const { value: html } = await mammoth.convertToHtml({ arrayBuffer: await file.arrayBuffer() });
-      // lay the HTML out at A4 width, offscreen, then rasterize to a PDF
+      // docx-preview lays the document out with its real page geometry —
+      // headers, footers, fonts, margins — one <section> per page. It sizes
+      // pages itself; the holder just parks it offscreen.
       holder = document.createElement("div");
-      holder.style.cssText =
-        "position:fixed;left:-9999px;top:0;width:794px;padding:48px;background:#fff;color:#111;font-family:Georgia,serif;font-size:15px;line-height:1.5;";
-      holder.innerHTML = html;
+      holder.style.cssText = "position:fixed;left:-9999px;top:0;background:#fff;";
       document.body.appendChild(holder);
-      const bytes = await elementToPdf(holder);
+      await preview.renderAsync(await file.arrayBuffer(), holder, undefined, {
+        inWrapper: false,
+        breakPages: true,
+        renderHeaders: true,
+        renderFooters: true,
+        renderFootnotes: true,
+        renderEndnotes: true,
+        ignoreLastRenderedPageBreak: false,
+      });
+      // wait for any embedded/document fonts to be ready before rasterizing
+      await document.fonts.ready;
+      const pages = Array.from(holder.querySelectorAll<HTMLElement>("section.docx"));
+      setMsg("rendering pages…");
+      const bytes = await pagesToPdf(pages.length ? pages : [holder]);
       download(bytes, file.name.replace(/\.docx?$/i, "") + ".pdf", "application/pdf");
       setMsg("converted to PDF ✓");
     } catch (e) {
@@ -52,8 +64,9 @@ export function WordToPdfTool() {
         {msg && <span className="text-xs text-muted-foreground">{msg}</span>}
       </div>
       <p className="text-xs text-muted-foreground">
-        renders the document&rsquo;s text, headings, lists, and tables to a PDF. the converter library loads
-        once from a CDN; your file is read and converted on your device — nothing is uploaded.
+        renders the document with its real page layout — headers, footers, fonts, margins — to a PDF.
+        the converter library loads once from a CDN; your file is read and converted on your device —
+        nothing is uploaded.
       </p>
     </div>
   );
