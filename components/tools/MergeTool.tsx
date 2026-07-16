@@ -34,6 +34,7 @@ export function MergeTool() {
   const [cards, setCards] = useState<PageCard[]>([]);
   const [view, setView] = useState<"files" | "pages">("files");
   const [dragging, setDragging] = useState<number | null>(null);
+  const [fileDragging, setFileDragging] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");
 
@@ -79,6 +80,15 @@ export function MergeTool() {
 
   const removeFile = (i: number) => {
     rebuild(files.filter((_, j) => j !== i));
+  };
+
+  const onDropFile = (target: number) => {
+    if (fileDragging === null || fileDragging === target) return;
+    const next = [...files];
+    const [moved] = next.splice(fileDragging, 1);
+    next.splice(target, 0, moved);
+    rebuild(next);
+    setFileDragging(null);
   };
 
   const onDropCard = (target: number) => {
@@ -154,7 +164,23 @@ export function MergeTool() {
           {view === "files" && (
             <ul className="border border-border divide-y divide-border">
               {files.map((f, i) => (
-                <li key={f.file.name + i} className="flex items-center gap-3 bg-card px-4 py-2 text-xs">
+                <li
+                  key={f.file.name + i}
+                  draggable
+                  onDragStart={() => setFileDragging(i)}
+                  onDragEnd={() => setFileDragging(null)}
+                  onDragOver={(e) => e.preventDefault()}
+                  onDrop={() => onDropFile(i)}
+                  className={`flex items-center gap-3 px-4 py-2 text-xs ${
+                    fileDragging === i ? "bg-secondary" : "bg-card"
+                  }`}
+                >
+                  <span
+                    className="cursor-grab select-none text-muted-foreground tracking-tighter"
+                    title="drag to reorder"
+                  >
+                    ⋮⋮
+                  </span>
                   <span
                     className="w-5 text-center font-bold"
                     style={{ color: FILE_COLORS[i % FILE_COLORS.length] }}
