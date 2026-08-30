@@ -3,6 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { PDFDocument } from "pdf-lib";
+import { createPdf } from "./document-ops.ts";
 
 const temporaryDirectories: string[] = [];
 
@@ -20,13 +21,18 @@ afterEach(async () => {
   );
 });
 
-async function runCli(args: string[]) {
+async function runCli(args: string[], stdin?: string) {
   const child = Bun.spawn(["bun", "run", "src/cli.ts", ...args], {
     cwd: import.meta.dir.replace(/\/src$/, ""),
-    stdin: "ignore",
+    stdin: stdin === undefined ? "ignore" : "pipe",
     stdout: "pipe",
     stderr: "pipe",
   });
+  if (stdin !== undefined) {
+    if (!child.stdin) throw new Error("child stdin was not created");
+    child.stdin.write(stdin);
+    child.stdin.end();
+  }
   const [exitCode, stdout, stderr] = await Promise.all([
     child.exited,
     new Response(child.stdout).text(),
@@ -35,18 +41,55 @@ async function runCli(args: string[]) {
   return { exitCode, stdout, stderr };
 }
 
-describe("CLI concurrency contract", () => {
-  test("--help advertises the worker bound", async () => {
+describe("CLI contract", () => {
+  test("--help advertises parity commands", async () => {
     const result = await runCli(["--help"]);
     expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain("pdf-to-images");
+    expect(result.stdout).toContain("redact");
+    expect(result.stdout).toContain("word-to-pdf");
     expect(result.stdout).toContain("--max-parallel");
   });
 
   test("rejects an invalid worker bound without a stack trace", async () => {
-    const result = await runCli(["inspect", "missing", "--max-parallel", "0"]);
+    const result = await runCli(["fingerprint", "missing", "--max-parallel", "0"]);
     expect(result.exitCode).toBe(1);
     expect(result.stderr).toContain("--max-parallel must be a positive integer");
     expect(result.stderr).not.toContain("at ");
+  });
+
+  test("fingerprint JSON leaves stdout machine-readable", async () => {
+    const directory = await temporaryDirectory();
+    const path = join(directory, "sample.txt");
+    await Bun.write(path, "abc");
+    const result = await runCli(["fingerprint", path, "--json"]);
+    expect(result.exitCode).toBe(0);
+    expect(JSON.parse(result.stdout).sha256).toBe(
+      "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    );
+  });
+
+  test("create accepts stdin and writes a valid PDF", async () => {
+    const directory = await temporaryDirectory();
+    const output = join(directory, "created.pdf");
+    const result = await runCli(["create", "-", "-o", output], "# Pulp\n\nCLI parity");
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain(output);
+    expect((await PDFDocument.load(await Bun.file(output).arrayBuffer())).getPageCount()).toBe(1);
+  });
+
+  test("parallel compare keeps JSON on stdout", async () => {
+    const directory = await temporaryDirectory();
+    const left = join(directory, "left.pdf");
+    const right = join(directory, "right.pdf");
+    await Promise.all([
+      Bun.write(left, await createPdf("Old sentence.")),
+      Bun.write(right, await createPdf("New sentence.")),
+    ]);
+    const result = await runCli(["compare", left, right, "--json", "--quiet"]);
+    expect(result.exitCode).toBe(0);
+    expect(JSON.parse(result.stdout).changed).toBe(1);
+    expect(result.stderr).toBe("");
   });
 
   test("parallel split writes and reports files in page order", async () => {

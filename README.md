@@ -1,6 +1,6 @@
 # pulp
 
-**Paper, pulped.** A PDF toolkit that runs entirely on your machine — 32 tools in the browser at **[pulp.subintern.com](https://pulp.subintern.com)**, and the same engine as a CLI your shell (or your agent) can drive.
+**Paper, pulped.** A PDF toolkit that runs entirely on your machine — 32 tools in the browser at **[pulp.subintern.com](https://pulp.subintern.com)**, and useful headless equivalents for 31 of them in a CLI your shell (or your agent) can drive. The remaining tool, interactive WebRTC sharing, has no meaningful single-process CLI equivalent.
 
 The one claim the whole project is built around: **no file bytes ever leave the device.** No upload, no API route that accepts a file, no telemetry on file contents. Everything below happens in your browser tab or on your own machine.
 
@@ -9,9 +9,9 @@ The one claim the whole project is built around: **no file bytes ever leave the 
 |  | what it is |
 |---|---|
 | **web** (`app/`, `components/`) | 32 tools at [pulp.subintern.com](https://pulp.subintern.com). Next.js 16, installable as a PWA, works offline. |
-| **cli** (`cli/`) | The same ops as a shell command. Built for humans *and* for agents with a bash tool. See [`cli/README.md`](cli/README.md). |
+| **cli** (`cli/`) | The same operations as shell commands. Built for humans *and* for agents with a bash tool. See [`cli/README.md`](cli/README.md). |
 
-The ops themselves live in **`lib/`** — written as `bytes in → bytes out`, with no React and no DOM, precisely so both surfaces can import them. The CLI doesn't reimplement anything: fix an op or the PII ruleset once, and both the website and the CLI get it. Only two things genuinely couldn't cross the runtime boundary (compress, and text extraction), and they're adapted in `cli/src/core.ts`.
+Portable ops and the PII ruleset live in **`lib/`**, written as `bytes in → bytes out` so both surfaces import the same behavior. Headless runtime adapters live under `cli/src/`: pdf.js for text and page geometry, `@napi-rs/canvas` for browser-canvas equivalents, and local executables for Ghostscript compression, Tesseract OCR, and faithful LibreOffice conversion.
 
 ## The web app
 
@@ -43,6 +43,8 @@ pulp text report.pdf                       # extract the text layer
 pulp scan report.pdf --json | jq           # PII, metadata leaks, hidden text
 pulp compress big.pdf --target 5MB         # shrink until it fits
 pulp merge a.pdf b.pdf -o out.pdf
+pulp redact report.pdf --match "4111 1111 1111 1111"
+pulp ocr scan.pdf -o scan.txt
 pulp workflow in.pdf --steps "compress:level=heavy,watermark:text=DRAFT,strip-metadata"
 ```
 
@@ -56,14 +58,15 @@ It's designed to be **agent-legible**: `--help` is the entire contract, read com
 
 Compression is backed by a Ghostscript WASM build, which is AGPL-licensed. The RC4-128 PDF encryption handler and the PII scanner are hand-written TypeScript.
 
-## Known gaps
+## Limits
 
 Worth knowing before you trust it with something important:
 
-- **The CLI can detect PII but not remove it.** There's no `redact` in the CLI yet, so `pulp scan` will find an Aadhaar number and leave you with no next move. The web app has redaction; the CLI doesn't.
-- **A credit-card number written with spaces** (`4111 1111 1111 1111`) is missed as a card *and* misreported as a CRITICAL Aadhaar number — the card regex only matches contiguous digits, and the Aadhaar pattern eats the first 12. Affects both surfaces.
+- **A credit-card number written with spaces** (`4111 1111 1111 1111`) is missed as a card and may be misreported as an Aadhaar number. The card regex currently matches only contiguous digits.
 - **`encrypt` is RC4-128** (the PDF spec's standard r3 handler). It deters casual opening; it is not protection against a determined attacker.
-- **No OCR in the CLI** — the canvas-backed ops (`ocr`, `pdf-to-images`, `invert`, raster redaction) are web-only until `@napi-rs/canvas` is wired in.
+- **Three CLI commands need local executables:** `compress` needs Ghostscript, `ocr` needs Tesseract, and `word-to-pdf` needs LibreOffice. Every other command ships in the Bun package/binary.
+- **`edit-text` is an overlay edit**, matching the web tool: it works best on white backgrounds and standard fonts. `redact`, by contrast, rasterizes touched pages so covered text is permanently absent.
+- **`share` stays web-only** because it is an interactive WebRTC session between two people, not a file transformation.
 
 ## Layout
 

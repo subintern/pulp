@@ -48,9 +48,18 @@ an op or the PII ruleset lands on both surfaces at once.
   else both surfaces need.
 - `cli/` is excluded from the web `tsconfig.json` (it's Bun code) — typecheck it with
   `cd cli && bunx tsc --noEmit`.
-- Two ops can't cross the runtime boundary and are re-implemented in `cli/src/core.ts`:
-  compress (system `gs` binary, not the WASM worker) and text extraction (pdfjs legacy
-  build, no canvas).
+- Runtime adapters live under `cli/src/`: `pdf-runtime.ts` owns headless pdf.js,
+  `document-ops.ts` owns portable/office operations, and `raster-ops.ts` owns the
+  `@napi-rs/canvas` equivalents of browser-canvas tools.
+- Three commands intentionally use local system binaries: compress (`gs`), OCR
+  (`tesseract`), and Word→PDF (`soffice`). Keep their errors precise and keep stdout
+  clean.
+- The CLI vendors official SheetJS `0.20.3` under `cli/vendor/`; do not replace it
+  with npm's stale `xlsx@0.18.5` package. The web loader uses the matching official
+  `cdn.sheetjs.com` build.
+- Standalone builds must use `cd cli && bun run compile`, not a raw `bun build
+  --compile`: the wrapper directly embeds the platform canvas binding and signs the
+  resulting Mach-O on macOS.
 
 ## deploy
 

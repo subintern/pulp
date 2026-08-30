@@ -1,0 +1,132 @@
+import { describe, expect, test } from "bun:test";
+import { chmod, mkdtemp, rm } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { createCanvas } from "@napi-rs/canvas";
+import { PDFDocument, StandardFonts } from "pdf-lib";
+import { encryptPdf } from "@/lib/encrypt";
+import {
+  imagesToPdf,
+  invertPdf,
+  ocrPdf,
+  pdfToImages,
+  redactPdf,
+  scanImagesToPdf,
+  unlockPdf,
+} from "./raster-ops.ts";
+import { openPdf } from "./pdf-runtime.ts";
+
+function samplePng(): Uint8Array {
+  const canvas = createCanvas(80, 60);
+  const context = canvas.getContext("2d");
+  context.fillStyle = "#ffffff";
+  context.fillRect(0, 0, 80, 60);
+  context.fillStyle = "#222222";
+  context.fillRect(10, 10, 40, 20);
+  return new Uint8Array(canvas.toBuffer("image/png"));
+}
+
+async function secretPdf(): Promise<Uint8Array> {
+  const doc = await PDFDocument.create();
+  const font = await doc.embedFont(StandardFonts.Helvetica);
+  doc.addPage([300, 200]).drawText("PUBLIC SECRET", { x: 30, y: 100, size: 18, font });
+  return await doc.save();
+}
+
+async function separatedCardPdf(): Promise<Uint8Array> {
+  const doc = await PDFDocument.create();
+  const font = await doc.embedFont(StandardFonts.Helvetica);
+  const page = doc.addPage([300, 200]);
+  for (const [index, text] of ["4111", "1111", "1111", "1111"].entries()) {
+    page.drawText(text, { x: 30 + index * 45, y: 100, size: 18, font });
+  }
+  return await doc.save();
+}
+
+async function allText(bytes: Uint8Array): Promise<string> {
+  const pdf = await openPdf(bytes);
+  const output: string[] = [];
+  for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber++) {
+    const content = await (await pdf.getPage(pageNumber)).getTextContent();
+    output.push(content.items.map((item) => ("str" in item ? item.str : "")).join(" "));
+  }
+  return output.join("\n");
+}
+
+describe("canvas-backed operations", () => {
+  test("builds a PDF from images and renders it back to PNG", async () => {
+    const pdf = await imagesToPdf([{ name: "sample.png", bytes: samplePng() }]);
+    expect((await PDFDocument.load(pdf)).getPageCount()).toBe(1);
+    const images = await pdfToImages(pdf, { format: "png", dpi: 72 });
+    expect(images).toHaveLength(1);
+    expect(Array.from(images[0]!.bytes.slice(0, 4))).toEqual([0x89, 0x50, 0x4e, 0x47]);
+  });
+
+  test("creates enhanced scans and inverted PDFs", async () => {
+    const scan = await scanImagesToPdf([{ name: "sample.png", bytes: samplePng() }], "enhance");
+    expect((await PDFDocument.load(scan)).getPageCount()).toBe(1);
+    const inverted = await invertPdf(scan, true);
+    expect((await PDFDocument.load(inverted)).getPageCount()).toBe(1);
+  });
+
+  test("permanently removes matched text by rasterizing touched pages", async () => {
+    const result = await redactPdf(await secretPdf(), { matches: ["SECRET"] });
+    expect(result.redactions).toBe(1);
+    expect(result.pages).toBe(1);
+    expect(await allText(result.bytes)).not.toContain("SECRET");
+  });
+
+  test("matches and redacts text spanning adjacent PDF text runs", async () => {
+    const result = await redactPdf(await separatedCardPdf(), {
+      matches: ["4111 1111 1111 1111"],
+    });
+    expect(result.redactions).toBe(4);
+    expect(await allText(result.bytes)).toBe("");
+  });
+
+  test("unlocks an encrypted PDF into flat image pages", async () => {
+    const encrypted = await encryptPdf(await secretPdf(), "hunter2");
+    const unlocked = await unlockPdf(encrypted, "hunter2");
+    expect((await PDFDocument.load(unlocked)).isEncrypted).toBe(false);
+    expect(await allText(unlocked)).toBe("");
+  });
+
+  test("runs asynchronous Tesseract workers with stable page results", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "pulp-ocr-test-"));
+    const binary = join(directory, "fake-tesseract");
+    const log = join(directory, "calls.log");
+    await Bun.write(binary, `#!/bin/sh
+if [ "$1" = "--version" ]; then
+  printf 'fake tesseract 1.0\\n'
+  exit 0
+fi
+printf 'start\\n' >> ${JSON.stringify(log)}
+sleep 0.1
+cat >/dev/null
+printf 'end\\n' >> ${JSON.stringify(log)}
+printf 'recognized\\n'
+`);
+    await chmod(binary, 0o755);
+
+    const previousBinary = process.env.PULP_TESSERACT;
+    process.env.PULP_TESSERACT = binary;
+    try {
+      const doc = await PDFDocument.create();
+      doc.addPage([80, 60]);
+      doc.addPage([80, 60]);
+      doc.addPage([80, 60]);
+      const pages = await ocrPdf(await doc.save(), "eng", undefined, 2);
+      expect(pages).toEqual([
+        { page: 1, text: "recognized" },
+        { page: 2, text: "recognized" },
+        { page: 3, text: "recognized" },
+      ]);
+      const events = (await Bun.file(log).text()).trim().split("\n");
+      expect(events.slice(0, 2)).toEqual(["start", "start"]);
+    } finally {
+      if (previousBinary === undefined) delete process.env.PULP_TESSERACT;
+      else process.env.PULP_TESSERACT = previousBinary;
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+});

@@ -1,0 +1,80 @@
+import { describe, expect, test } from "bun:test";
+import { PDFDocument, StandardFonts } from "pdf-lib";
+import * as XLSX from "xlsx";
+import {
+  comparePdfs,
+  createPdf,
+  editPdfText,
+  excelToPdf,
+  fingerprint,
+  pdfToExcel,
+  pdfToWord,
+  repairPdf,
+} from "./document-ops.ts";
+
+async function textPdf(text: string): Promise<Uint8Array> {
+  const doc = await PDFDocument.create();
+  const font = await doc.embedFont(StandardFonts.Helvetica);
+  const page = doc.addPage([300, 200]);
+  page.drawText(text, { x: 24, y: 120, size: 14, font });
+  return await doc.save();
+}
+
+describe("portable document operations", () => {
+  test("fingerprints bytes deterministically", async () => {
+    const result = await fingerprint(new TextEncoder().encode("abc"));
+    expect(result.sha256).toBe(
+      "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    );
+    expect(result.sha1).toBe("a9993e364706816aba3e25717850c26c9cd0d89d");
+  });
+
+  test("creates and repairs a PDF", async () => {
+    const created = await createPdf("# Hello\n\n**Pulp** parity");
+    expect((await PDFDocument.load(created)).getPageCount()).toBe(1);
+    const repaired = await repairPdf(created);
+    expect((await PDFDocument.load(repaired)).getPageCount()).toBe(1);
+  });
+
+  test("compares sentence-level text", async () => {
+    const left = await textPdf("Same sentence. Old sentence.");
+    const right = await textPdf("Same sentence. New sentence.");
+    const diffs = await comparePdfs(left, right);
+    expect(diffs).toHaveLength(1);
+    expect(diffs[0]!.same).toBe(false);
+    expect(diffs[0]!.removed).toContain("Old sentence.");
+    expect(diffs[0]!.added).toContain("New sentence.");
+  });
+
+  test("edits matching text runs", async () => {
+    const result = await editPdfText(await textPdf("Hello Pulp"), [
+      { find: "Pulp", replace: "CLI" },
+    ]);
+    expect(result.edits).toBe(1);
+    expect((await PDFDocument.load(result.bytes)).getPageCount()).toBe(1);
+  });
+
+  test("converts Excel to PDF and PDF to Excel", async () => {
+    const workbook = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(
+      workbook,
+      XLSX.utils.aoa_to_sheet([
+        ["name", "value"],
+        ["pulp", 32],
+      ]),
+      "Data"
+    );
+    const xlsx = new Uint8Array(XLSX.write(workbook, { type: "array", bookType: "xlsx" }));
+    const pdf = await excelToPdf(xlsx, "Data");
+    expect((await PDFDocument.load(pdf)).getPageCount()).toBe(1);
+
+    const roundTrip = await pdfToExcel(await textPdf("alpha beta"));
+    const parsed = XLSX.read(roundTrip, { type: "array" });
+    expect(parsed.SheetNames).toEqual(["Page 1"]);
+  });
+
+  test("converts PDF text to a DOCX archive", async () => {
+    const docx = await pdfToWord(await textPdf("Hello document"));
+    expect(Array.from(docx.slice(0, 2))).toEqual([0x50, 0x4b]);
+  });
+});

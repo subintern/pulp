@@ -15,6 +15,10 @@ pulp --help                        # the whole contract
 pulp inspect report.pdf            # pages, sizes, metadata, encrypted?, has-form?, has-text?
 pulp text report.pdf [--page 3]    # extract the text layer
 pulp scan report.pdf               # PII, metadata leaks, invisible text layers
+pulp compare old.pdf new.pdf        # sentence-level text diff
+pulp fingerprint any-file          # SHA-256 + SHA-1
+pulp ocr scan.pdf [-o scan.txt]     # scanned pages → text (needs tesseract)
+pulp ocr scan.pdf --max-parallel 4  # override the default two workers
 ```
 
 **write** — output defaults to `<name>-<command>.pdf`, override with `-o`:
@@ -27,8 +31,22 @@ pulp compress big.pdf --level heavy                   # light | medium | heavy
 pulp compress big.pdf --target 5MB                    # shrink until it fits
 pulp rotate · crop · watermark · page-numbers · header-footer
 pulp flatten · strip-metadata · resize-a4
+pulp repair broken.pdf
+pulp images-to-pdf a.jpg b.png
+pulp pdf-to-images in.pdf --dpi 300 --out-dir pages/
+pulp scan-images photo1.jpg photo2.jpg --preset enhance
+pulp invert in.pdf [--grayscale]
+pulp redact in.pdf --match "account number" --ignore-case
+pulp redact in.pdf --box "1:0.1,0.2,0.3,0.05"
+pulp unlock locked.pdf --password hunter2
 pulp encrypt in.pdf --password hunter2
+pulp create notes.md [--theme dark]
 pulp csv table.csv -o table.pdf
+pulp excel-to-pdf workbook.xlsx [--sheet Data]
+pulp pdf-to-excel table.pdf
+pulp pdf-to-word report.pdf
+pulp word-to-pdf report.docx        # needs LibreOffice
+pulp edit-text in.pdf --replace "old=new"
 pulp workflow in.pdf --steps "compress:level=heavy,watermark:text=DRAFT,strip-metadata"
 ```
 
@@ -36,8 +54,11 @@ pulp workflow in.pdf --steps "compress:level=heavy,watermark:text=DRAFT,strip-me
 
 Built on the **fleet template**: Bun + TypeScript, no build step (`bin` points straight at `src/cli.ts`), and a hard split between layers:
 
-- **`src/core.ts`** — the engine. Bytes in, data out. **Never prints, never exits, never touches the filesystem.**
+- **`src/core.ts`** — the engine facade. Bytes in, data out. **Never prints or exits**; system adapters may use isolated temporary files.
 - **`src/cli.ts`** — presentation only. Parses flags, formats output, writes files.
+- **`src/pdf-runtime.ts`** — one quiet headless pdf.js runtime for extraction and rendering.
+- **`src/document-ops.ts`** — repair, compare, fingerprint, create, office conversion, and text editing.
+- **`src/raster-ops.ts`** — native-canvas render, scan, invert, unlock, redaction, and OCR adapters.
 
 That split is the whole point: a different frontend can sit on the same core without forking logic.
 
@@ -45,18 +66,37 @@ That split is the whole point: a different frontend can sit on the same core wit
 
 The ops are **imported from `../lib/`, not copied** — `lib/ops.ts` was already written as bytes-in → bytes-out with no React and no DOM, so it runs unchanged under Bun. The PII ruleset (`lib/scanner.ts`) and the compression ladder (`lib/ops.ts`) are likewise imported, so the CLI and the website can't drift on what an op does, what counts as PII, or how hard `--target` squeezes.
 
-Two things could not cross the runtime boundary and are re-implemented in `core.ts`:
+Browser-only runtime primitives are adapted without changing the operation's semantics:
 
 | | web | cli |
 |---|---|---|
 | **compress** | Ghostscript compiled to WASM, driven through a Web Worker | the system `gs` binary as a subprocess |
-| **text extraction** | `pdfjs-dist` with a browser worker | `pdfjs-dist/legacy` in-process (no canvas needed — we only read text) |
+| **text/rendering** | `pdfjs-dist` with a browser worker and DOM canvas | `pdfjs-dist/legacy` + `@napi-rs/canvas` |
+| **OCR** | Tesseract.js loaded in-browser | local `tesseract` executable |
+| **Word → PDF** | docx-preview + browser layout | local LibreOffice (`soffice`) |
 
-Compress therefore needs Ghostscript (`brew install ghostscript` / `pacman -S ghostscript`). Everything else is pure JS with no system dependencies.
+Install optional command dependencies with `brew install ghostscript tesseract` and the LibreOffice app on macOS (or the equivalent packages on Linux). Commands that do not use them remain self-contained.
+
+## Bounded concurrency
+
+The CLI uses a local indexed worker pool with two workers by default. Pass `--max-parallel N` to
+change the bound for one command. The pool preserves input and page order in returned values,
+written filenames, and stdout announcements.
+
+Pulp runs independent PDF loads, split jobs, page extraction, page rendering and encoding, OCR,
+image decoding, input reads, and multi-output writes through this pool. OCR uses asynchronous
+`Bun.spawn`, so one Tesseract process does not block the Bun event loop while another page runs.
+The runtime warms `@napi-rs/canvas` and pdf.js before it starts page workers.
+
+Pulp keeps every mutation of one shared `PDFDocument` serial. Workers prepare ordered page buffers
+or independently owned documents. The main task embeds and adds pages afterward. Workflow steps
+stay serial because each step consumes the previous step's bytes. The target compression ladder
+also stays serial because each rung decides whether the next rung should run.
 
 ## Agent notes
 
 - `--help` is the entire contract. There's no MCP server; an agent just runs `pulp <cmd>`.
+- `--max-parallel N` changes the bounded worker count from its default of 2. Keep the default for large pages unless memory headroom is known.
 - **stdout stays clean** — progress and diagnostics go to stderr, so `pulp text x.pdf > out.txt` and `pulp scan x.pdf --json | jq` both do the obvious thing. (pdfjs's missing-canvas warnings would otherwise land on stdout and corrupt the JSON; `core.ts` diverts them.)
 - Write commands print the absolute path they wrote.
 - `--target` is **best-effort**: it walks a 6-rung ladder and, if nothing fits, writes the smallest result it managed and prints `target not reached` on stderr (exit 0). Each rung is a full Ghostscript pass (~20s on a 10MB scan), so a miss can take a couple of minutes.
@@ -80,18 +120,18 @@ something worse.
 
 ## Standalone binary
 
-`bun build --compile` produces a single executable with the Bun runtime embedded (~100MB), so target machines need neither Bun nor `node_modules`:
+The checked-in compile wrapper produces a single executable with Bun, dependencies, and the platform canvas binding embedded:
 
 ```bash
-bun build --compile --target=bun-linux-x64 src/cli.ts --outfile dist/pulp-linux-x64
-fleet cp dist/pulp-linux-x64 server-pc:/tmp/pulp && \
+bun run compile dist/pulp
+fleet cp dist/pulp server-pc:/tmp/pulp && \
   fleet exec server-pc 'install -m 0755 /tmp/pulp ~/.local/bin/pulp'
 ```
 
-`dist/` is gitignored. Note the static `import("pdfjs-dist/legacy/build/pdf.worker.mjs")` in `core.ts` is **load-bearing for the compiled binary** — without it pdfjs tries to resolve its worker at runtime, which doesn't exist inside the single-file bundle, and `text`/`scan` die with "Setting up fake worker failed."
+Build on the target OS/architecture so the correct native canvas binding is installed. `dist/` is gitignored. The wrapper also ad-hoc signs macOS artifacts; raw `bun build --compile` leaves the native binding out and can produce an invalid Mach-O signature.
 
-## Not ported
+## Parity
 
-`share` (WebRTC peer-to-peer — meaningless without two humans), the office converters (word/excel↔pdf), and the interactive editing surfaces (drag-to-reorder, click-to-redact). The canvas-backed ops — `pdf-to-images`, `ocr`, `invert`, raster redaction — are portable but need `@napi-rs/canvas` wired in first.
+The CLI has headless equivalents for 31 of the web app's 32 tools. `pages` covers visual organize; `edit-text` uses search/replacement; `redact` accepts text matches or normalized boxes. `share` is intentionally web-only because a WebRTC session between two interactive humans has no meaningful single-process CLI form.
 
-**Known gap:** `scan` detects PII but nothing in the CLI removes it — there's no `redact` yet. **Known bug (shared with the website):** the credit-card regex only matches contiguous digits, so `4111 1111 1111 1111` is missed as a card *and* misreported as a CRITICAL Aadhaar number.
+The shared scanner still misses spaced or hyphenated payment-card numbers and may classify their first 12 digits as Aadhaar. Other `scan` findings can be passed directly to `redact --match`.

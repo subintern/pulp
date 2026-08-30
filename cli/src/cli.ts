@@ -12,8 +12,12 @@
 import { basename, extname, join, resolve } from "node:path";
 import { mkdir } from "node:fs/promises";
 import {
-  compress, compressToTarget, csvToPdf, encrypt, extractText, inspect, merge, pages,
-  parseSize, runOp, runWorkflow, scan, split, MissingGhostscript, type WorkflowStep,
+  comparePdfs, compress, compressToTarget, createPdf, csvToPdf, editPdfText, encrypt,
+  excelToPdf, extractText, fingerprint, imagesToPdf, inspect, invertPdf, merge, ocrPdf,
+  pages, parseSize, pdfToExcel, pdfToImages, pdfToWord, redactPdf, repairPdf, runOp,
+  runWorkflow, scan, scanImagesToPdf, split, unlockPdf, wordToPdf, MissingGhostscript,
+  MissingLibreOffice, MissingTesseract, type RedactionBox, type ScanPreset, type TextReplacement,
+  type WorkflowStep,
 } from "./core.ts";
 import type { OpParams } from "@/lib/ops";
 import { DEFAULT_MAX_PARALLEL, mapPool, parseMaxParallel } from "./concurrency.ts";
@@ -32,6 +36,9 @@ ${A.b("read")}   ${A.d("(add --json for machine-readable output)")}
   inspect <in.pdf>                    page count, sizes, metadata, encryption, form fields
   text <in.pdf> [--page N]            extract the text layer
   scan <in.pdf>                       privacy scan: PII, metadata leaks, hidden text layers
+  compare <a.pdf> <b.pdf>             sentence-level text diff
+  fingerprint <file>                  SHA-256 and SHA-1
+  ocr <in.pdf> [--lang eng]           OCR a scanned PDF ${A.d("(needs tesseract)")}
 
 ${A.b("write")}  ${A.d("(default output is <name>-<command>.pdf; override with -o)")}
   merge <a.pdf> <b.pdf> [...] -o out.pdf
@@ -47,19 +54,35 @@ ${A.b("write")}  ${A.d("(default output is <name>-<command>.pdf; override with -
   flatten <in.pdf>                                    ${A.d("bake form fields")}
   strip-metadata <in.pdf>
   resize-a4 <in.pdf>
+  repair <in.pdf>                                     ${A.d("tolerant parse + clean rewrite")}
+  images-to-pdf <a.jpg> <b.png> [...]
+  pdf-to-images <in.pdf> [--format png|jpeg] [--dpi 144] [--out-dir DIR]
+  scan-images <a.jpg> [...] [--preset enhance|grayscale|bw|original]
+  invert <in.pdf> [--grayscale]
+  redact <in.pdf> --match TEXT [...]                  ${A.d("permanent raster redaction")}
+  redact <in.pdf> --box "PAGE:X,Y,W,H" [...]          ${A.d("normalized 0..1 coordinates")}
+  unlock <in.pdf> --password PW                       ${A.d("rebuilds pages as images")}
   encrypt <in.pdf> --password PW [--owner-password PW]
+  create <in.md|in.txt|-> [--mode markdown|text] [--theme light|dark]
   csv <in.csv> [-o out.pdf]
+  excel-to-pdf <in.xlsx> [--sheet NAME]
+  pdf-to-excel <in.pdf>
+  pdf-to-word <in.pdf>
+  word-to-pdf <in.docx>                               ${A.d("needs local LibreOffice")}
+  edit-text <in.pdf> --replace "old=new" [...]
   workflow <in.pdf> --steps "compress:level=heavy,watermark:text=DRAFT,strip-metadata"
 
 ${A.b("flags")}
   -o, --out PATH    output file          --json    JSON to stdout (read commands)
   --out-dir DIR     output directory     --max-parallel N  bounded workers (default ${DEFAULT_MAX_PARALLEL})
-  -q, --quiet       suppress progress    -h        this help
+  -q, --quiet       suppress progress    -h, --help  this help
 `;
 
 // --- arg plumbing -----------------------------------------------------------
 
-const argv = process.argv.slice(2);
+// `bun run src/cli.ts` / the linked shebang include the script at argv[1].
+// A `bun build --compile` executable starts user arguments at argv[1].
+const argv = process.argv.slice(process.argv[1] === import.meta.path ? 2 : 1);
 
 function pullFlag(args: string[], ...names: string[]): boolean {
   let found = false;
@@ -76,12 +99,30 @@ function pullFlag(args: string[], ...names: string[]): boolean {
 function pullVal(args: string[], ...names: string[]): string | undefined {
   for (const name of names) {
     const i = args.indexOf(name);
-    if (i !== -1 && i + 1 < args.length) {
-      const [, value] = args.splice(i, 2);
-      return value;
-    }
+    if (i === -1) continue;
+    const value = args[i + 1];
+    if (value === undefined || value.startsWith("--")) fail(`${name} requires a value`);
+    args.splice(i, 2);
+    return value;
   }
   return undefined;
+}
+
+function pullVals(args: string[], ...names: string[]): string[] {
+  const values: string[] = [];
+  for (let i = 0; i < args.length; ) {
+    if (!names.includes(args[i]!)) {
+      i++;
+      continue;
+    }
+    const value = args[i + 1];
+    if (value === undefined || value.startsWith("--")) {
+      fail(`${args[i]} requires a value`);
+    }
+    values.push(value);
+    args.splice(i, 2);
+  }
+  return values;
 }
 
 /** Every remaining `--key value` pair becomes an op param, numbers coerced. */
@@ -130,9 +171,13 @@ async function readIn(path: string): Promise<Uint8Array> {
   return new Uint8Array(await file.arrayBuffer());
 }
 
-function defaultOut(input: string, suffix: string): string {
+function defaultOut(input: string, suffix: string, extension = "pdf"): string {
   const stem = basename(input, extname(input));
-  return `${stem}-${suffix}.pdf`;
+  return `${stem}-${suffix}.${extension}`;
+}
+
+function defaultDir(input: string, suffix: string): string {
+  return `${basename(input, extname(input))}-${suffix}`;
 }
 
 async function writeOut(bytes: Uint8Array, path: string, from?: number) {
@@ -162,6 +207,33 @@ function fmt(n: number): string {
   if (n < 1024) return `${n} B`;
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
   return `${(n / 1024 / 1024).toFixed(2)} MB`;
+}
+
+function parseRedactionBox(value: string): RedactionBox {
+  const [pageRaw, coordsRaw] = value.split(":", 2);
+  const coords = coordsRaw?.split(",").map(Number);
+  if (!pageRaw || !coords || coords.length !== 4 || coords.some((n) => !Number.isFinite(n))) {
+    fail(`can't read redaction box "${value}" — use PAGE:X,Y,W,H, e.g. 1:0.1,0.2,0.3,0.05`);
+  }
+  return {
+    page: Number(pageRaw),
+    x: coords[0]!,
+    y: coords[1]!,
+    width: coords[2]!,
+    height: coords[3]!,
+  };
+}
+
+function parseReplacement(value: string, options: { regex: boolean; ignoreCase: boolean; page?: number }): TextReplacement {
+  const separator = value.indexOf("=");
+  if (separator <= 0) fail(`can't read replacement "${value}" — use old=new`);
+  return {
+    find: value.slice(0, separator),
+    replace: value.slice(separator + 1),
+    regex: options.regex,
+    ignoreCase: options.ignoreCase,
+    page: options.page,
+  };
 }
 
 // --- commands ---------------------------------------------------------------
@@ -236,6 +308,57 @@ async function main() {
       return;
     }
 
+    case "fingerprint": {
+      const input = argv.shift() ?? fail("usage: pulp fingerprint <file>");
+      const result = await fingerprint(await readIn(input));
+      const output = { file: basename(input), ...result };
+      if (json) return void console.log(JSON.stringify(output, null, 2));
+      console.log(`${A.b(output.file)}  ${fmt(result.bytes)} (${result.bytes} bytes)`);
+      console.log(`  SHA-256  ${result.sha256}`);
+      console.log(`  SHA-1    ${result.sha1}`);
+      return;
+    }
+
+    case "compare": {
+      const left = argv.shift() ?? fail("usage: pulp compare <a.pdf> <b.pdf>");
+      const right = argv.shift() ?? fail("usage: pulp compare <a.pdf> <b.pdf>");
+      const failOnDiff = pullFlag(argv, "--fail-on-diff");
+      const diffs = await comparePdfs(await readIn(left), await readIn(right), maxParallel);
+      const changed = diffs.filter((diff) => !diff.same);
+      if (json) {
+        console.log(JSON.stringify({ pages: diffs.length, changed: changed.length, diffs }, null, 2));
+      } else if (!changed.length) {
+        console.log(`${A.g("identical")} text across ${diffs.length} pages`);
+      } else {
+        console.log(`${A.y(`${changed.length} of ${diffs.length} pages differ`)}`);
+        for (const diff of changed) {
+          console.log(`\n${A.b(`page ${diff.page}`)}`);
+          for (const removed of diff.removed) console.log(`${A.r("−")} ${removed}`);
+          for (const added of diff.added) console.log(`${A.g("+")} ${added}`);
+        }
+      }
+      if (changed.length && failOnDiff) process.exitCode = 2;
+      return;
+    }
+
+    case "ocr": {
+      const input = argv.shift() ?? fail("usage: pulp ocr <in.pdf> [--lang eng]");
+      const lang = pullVal(argv, "--lang") ?? "eng";
+      const pages = await ocrPdf(await readIn(input), lang, (page, total, status, progress) => {
+        const pct = progress === undefined ? "" : ` ${Math.round(progress * 100)}%`;
+        note(`page ${Math.max(1, page)} / ${total} · ${status}${pct}`);
+      }, maxParallel);
+      if (json) return void console.log(JSON.stringify(pages, null, 2));
+      const text = pages.map((page) => `--- page ${page.page} ---\n${page.text}`).join("\n\n") + "\n";
+      if (outFlag) {
+        await Bun.write(outFlag, text);
+        console.log(`${A.g("wrote")} ${resolve(outFlag)}${A.d(` (${fmt(Buffer.byteLength(text))})`)}`);
+      } else {
+        process.stdout.write(text);
+      }
+      return;
+    }
+
     case "merge": {
       const inputs = argv.filter((a) => !a.startsWith("-"));
       if (inputs.length < 2) fail("usage: pulp merge <a.pdf> <b.pdf> [...] -o out.pdf");
@@ -269,6 +392,117 @@ async function main() {
       return;
     }
 
+    case "repair": {
+      const input = argv.shift() ?? fail("usage: pulp repair <in.pdf>");
+      const bytes = await readIn(input);
+      const output = await repairPdf(bytes);
+      await writeOut(output, outFlag ?? defaultOut(input, "repaired"), bytes.byteLength);
+      return;
+    }
+
+    case "images-to-pdf": {
+      const inputs = argv.filter((arg) => !arg.startsWith("-"));
+      if (!inputs.length) fail("usage: pulp images-to-pdf <a.jpg> <b.png> [...]");
+      const images = await mapPool(
+        inputs,
+        maxParallel,
+        async (input) => ({ name: basename(input), bytes: await readIn(input) })
+      );
+      const output = await imagesToPdf(images, maxParallel);
+      await writeOut(output, outFlag ?? "images.pdf");
+      return;
+    }
+
+    case "pdf-to-images": {
+      const input = argv.shift() ?? fail("usage: pulp pdf-to-images <in.pdf> [--format png|jpeg] [--dpi 144]");
+      const format = (pullVal(argv, "--format") ?? "png").toLowerCase();
+      if (format !== "png" && format !== "jpeg" && format !== "jpg") {
+        fail("--format must be png or jpeg");
+      }
+      const dpi = Number(pullVal(argv, "--dpi") ?? "144");
+      const images = await pdfToImages(
+        await readIn(input),
+        { format: format === "png" ? "png" : "jpeg", dpi },
+        (page, total) => note(`rendering page ${page} / ${total}`),
+        maxParallel
+      );
+      if (outFlag && images.length === 1) {
+        await writeOut(images[0]!.bytes, outFlag);
+        return;
+      }
+      if (outFlag && images.length > 1) fail("-o only applies to a one-page PDF; use --out-dir for multiple pages");
+      const dir = outDir ?? defaultDir(input, "images");
+      await mkdir(dir, { recursive: true });
+      const width = String(images.length).length;
+      await writeMany(images.map((image) => ({
+        bytes: image.bytes,
+        path: join(dir, `page_${String(image.page).padStart(width, "0")}.${image.extension}`),
+      })));
+      note(`${images.length} images`);
+      return;
+    }
+
+    case "scan-images": {
+      const preset = (pullVal(argv, "--preset") ?? "enhance") as ScanPreset;
+      if (!["original", "enhance", "grayscale", "bw"].includes(preset)) {
+        fail("--preset must be original, enhance, grayscale, or bw");
+      }
+      const inputs = argv.filter((arg) => !arg.startsWith("-"));
+      if (!inputs.length) fail("usage: pulp scan-images <a.jpg> [...] [--preset enhance]");
+      const images = await mapPool(
+        inputs,
+        maxParallel,
+        async (input) => ({ name: basename(input), bytes: await readIn(input) })
+      );
+      const output = await scanImagesToPdf(images, preset, (page, total) =>
+        note(`processing page ${page} / ${total}`)
+      , maxParallel);
+      await writeOut(output, outFlag ?? "scan.pdf");
+      return;
+    }
+
+    case "invert": {
+      const input = argv.shift() ?? fail("usage: pulp invert <in.pdf> [--grayscale]");
+      const grayscale = pullFlag(argv, "--grayscale");
+      const bytes = await readIn(input);
+      const output = await invertPdf(bytes, grayscale, (page, total) =>
+        note(`inverting page ${page} / ${total}`)
+      , maxParallel);
+      await writeOut(output, outFlag ?? defaultOut(input, "inverted"), bytes.byteLength);
+      return;
+    }
+
+    case "redact": {
+      const input = argv.shift() ?? fail("usage: pulp redact <in.pdf> --match TEXT | --box PAGE:X,Y,W,H");
+      const regex = pullFlag(argv, "--regex");
+      const ignoreCase = pullFlag(argv, "--ignore-case", "-i");
+      const matches = pullVals(argv, "--match");
+      const boxes = pullVals(argv, "--box").map(parseRedactionBox);
+      if (!matches.length && !boxes.length) fail("at least one --match or --box is required");
+      const bytes = await readIn(input);
+      const result = await redactPdf(
+        bytes,
+        { matches, boxes, regex, ignoreCase },
+        (page, total) => note(`burning in page ${page} / ${total}`),
+        maxParallel
+      );
+      await writeOut(result.bytes, outFlag ?? defaultOut(input, "redacted"), bytes.byteLength);
+      note(`${result.redactions} redactions across ${result.pages} pages · covered text was removed from the output layer`);
+      return;
+    }
+
+    case "unlock": {
+      const input = argv.shift() ?? fail("usage: pulp unlock <in.pdf> --password PW");
+      const password = pullVal(argv, "--password") ?? fail("--password is required");
+      const bytes = await readIn(input);
+      const output = await unlockPdf(bytes, password, (page, total) =>
+        note(`rebuilding page ${page} / ${total}`)
+      , maxParallel);
+      await writeOut(output, outFlag ?? defaultOut(input, "unlocked"), bytes.byteLength);
+      note("output pages are flat images; the original text layer is intentionally removed");
+      return;
+    }
+
     case "encrypt": {
       const input = argv.shift() ?? fail("usage: pulp encrypt <in.pdf> --password PW");
       const password = pullVal(argv, "--password") ?? fail("--password is required");
@@ -276,6 +510,21 @@ async function main() {
       const out = await encrypt(await readIn(input), password, owner);
       await writeOut(out, outFlag ?? defaultOut(input, "encrypted"));
       note("RC4-128 (PDF standard handler r3) — deters casual opening, not a determined attacker");
+      return;
+    }
+
+    case "create": {
+      const input = argv.shift() ?? fail("usage: pulp create <in.md|in.txt|-> [--mode markdown|text]");
+      const inferredMode = /\.txt$/i.test(input) ? "text" : "markdown";
+      const mode = pullVal(argv, "--mode") ?? inferredMode;
+      const theme = pullVal(argv, "--theme") ?? "light";
+      if (mode !== "markdown" && mode !== "text") fail("--mode must be markdown or text");
+      if (theme !== "light" && theme !== "dark") fail("--theme must be light or dark");
+      const source = input === "-" ? await Bun.stdin.text() : await Bun.file(input).text();
+      if (!source.trim()) fail("input text is empty");
+      const output = await createPdf(source, { mode, theme });
+      const target = outFlag ?? (input === "-" ? "document.pdf" : defaultOut(input, "document"));
+      await writeOut(output, target);
       return;
     }
 
@@ -311,6 +560,54 @@ async function main() {
             `the ladder could produce without destroying the pages`
         );
       }
+      return;
+    }
+
+    case "excel-to-pdf": {
+      const input = argv.shift() ?? fail("usage: pulp excel-to-pdf <in.xlsx> [--sheet NAME]");
+      const sheet = pullVal(argv, "--sheet");
+      const output = await excelToPdf(await readIn(input), sheet);
+      await writeOut(output, outFlag ?? defaultOut(input, "table"));
+      return;
+    }
+
+    case "pdf-to-excel": {
+      const input = argv.shift() ?? fail("usage: pulp pdf-to-excel <in.pdf>");
+      const output = await pdfToExcel(await readIn(input), maxParallel);
+      await writeOut(output, outFlag ?? defaultOut(input, "table", "xlsx"));
+      return;
+    }
+
+    case "pdf-to-word": {
+      const input = argv.shift() ?? fail("usage: pulp pdf-to-word <in.pdf>");
+      const output = await pdfToWord(await readIn(input), maxParallel);
+      await writeOut(output, outFlag ?? defaultOut(input, "document", "docx"));
+      return;
+    }
+
+    case "word-to-pdf": {
+      const input = argv.shift() ?? fail("usage: pulp word-to-pdf <in.docx>");
+      const output = await wordToPdf(await readIn(input), basename(input));
+      await writeOut(output, outFlag ?? defaultOut(input, "document"));
+      return;
+    }
+
+    case "edit-text": {
+      const input = argv.shift() ?? fail("usage: pulp edit-text <in.pdf> --replace \"old=new\"");
+      const regex = pullFlag(argv, "--regex");
+      const ignoreCase = pullFlag(argv, "--ignore-case", "-i");
+      const pageRaw = pullVal(argv, "--page");
+      const page = pageRaw ? Number(pageRaw) : undefined;
+      if (page !== undefined && (!Number.isInteger(page) || page < 1)) fail("--page must be a positive integer");
+      const replacements = pullVals(argv, "--replace").map((value) =>
+        parseReplacement(value, { regex, ignoreCase, page })
+      );
+      if (!replacements.length) fail("at least one --replace old=new is required");
+      const bytes = await readIn(input);
+      const result = await editPdfText(bytes, replacements, maxParallel);
+      if (!result.edits) fail("no matching text runs found");
+      await writeOut(result.bytes, outFlag ?? defaultOut(input, "edited"), bytes.byteLength);
+      note(`${result.edits} text runs edited`);
       return;
     }
 
@@ -363,5 +660,7 @@ function parseSteps(spec: string): WorkflowStep[] {
 
 main().catch((e) => {
   if (e instanceof MissingGhostscript) fail(e.message);
+  if (e instanceof MissingLibreOffice) fail(e.message);
+  if (e instanceof MissingTesseract) fail(e.message);
   fail(e instanceof Error ? e.message : String(e));
 });

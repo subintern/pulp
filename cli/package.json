@@ -8,12 +8,18 @@
     "pulp": "./src/cli.ts"
   },
   "scripts": {
+    "compile": "bun run scripts/compile.ts",
+    "postinstall": "bun run scripts/patch-canvas-loader.ts",
     "pulp": "bun run src/cli.ts",
+    "test": "bun test",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@napi-rs/canvas": "1.0.2",
+    "docx": "^9.7.1",
     "pdf-lib": "^1.17.1",
-    "pdfjs-dist": "^4.10.38"
+    "pdfjs-dist": "^4.10.38",
+    "xlsx": "file:vendor/xlsx-0.20.3.tgz"
   },
   "devDependencies": {
     "@types/bun": "latest",

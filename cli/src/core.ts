@@ -16,62 +16,49 @@ import { parseRanges } from "@/lib/pdf";
 import { encryptPdf } from "@/lib/encrypt";
 import { rowsToPdf } from "@/lib/table-pdf";
 import { PATTERNS, type Finding, type Severity } from "@/lib/scanner";
+import { openPdf } from "./pdf-runtime.ts";
 import { DEFAULT_MAX_PARALLEL, mapPool } from "./concurrency.ts";
+
+export {
+  comparePdfs,
+  createPdf,
+  editPdfText,
+  excelToPdf,
+  fingerprint,
+  pdfToExcel,
+  pdfToWord,
+  repairPdf,
+  wordToPdf,
+  MissingLibreOffice,
+  type CreateOptions,
+  type EditResult,
+  type Fingerprint,
+  type PageDiff,
+  type TextReplacement,
+} from "./document-ops.ts";
+
+export {
+  imagesToPdf,
+  invertPdf,
+  ocrPdf,
+  pdfToImages,
+  redactPdf,
+  scanImagesToPdf,
+  unlockPdf,
+  MissingTesseract,
+  type ImageInput,
+  type OcrPage,
+  type RedactOptions,
+  type RedactResult,
+  type RedactionBox,
+  type RenderedImage,
+  type ScanPreset,
+} from "./raster-ops.ts";
 
 // --- pdf plumbing -----------------------------------------------------------
 
 async function pdfLib() {
   return await import("pdf-lib");
-}
-
-/**
- * pdfjs's default build expects a browser worker; the legacy build runs
- * in-process, which is all we need since we only read text (no rasterizing,
- * so no canvas dependency).
- *
- * The static worker import is load-bearing for `bun build --compile`: without
- * it, pdfjs falls back to `await import("./pdf.worker.mjs")` at runtime, which
- * doesn't exist inside the single-file bundle ("Setting up fake worker
- * failed"). Importing it eagerly both bundles the module and populates
- * `globalThis.pdfjsWorker`, which is the fake-worker path pdfjs checks first.
- */
-async function pdfjs() {
-  return await offStdout(async () => {
-    const [lib] = await Promise.all([
-      import("pdfjs-dist/legacy/build/pdf.mjs"),
-      import("pdfjs-dist/legacy/build/pdf.worker.mjs"),
-    ]);
-    return lib;
-  });
-}
-
-async function openDoc(bytes: Uint8Array) {
-  const lib = await pdfjs();
-  return await offStdout(() =>
-    lib.getDocument({
-      data: new Uint8Array(bytes),
-      useSystemFonts: true,
-      isEvalSupported: false,
-      verbosity: 0,
-    }).promise
-  );
-}
-
-/**
- * pdfjs writes its missing-canvas warnings ("Cannot polyfill DOMMatrix" — we
- * never rasterize, so they're noise) straight to console.log, i.e. stdout, and
- * `verbosity: 0` doesn't gate them because they fire at module load. That would
- * corrupt `pulp scan --json | jq`. Divert its chatter to stderr for the
- * duration of the call so stdout carries only our own output.
- */
-async function offStdout<T>(fn: () => Promise<T>): Promise<T> {
-  const log = console.log;
-  console.log = console.error;
-  try {
-    return await fn();
-  } finally {
-    console.log = log;
-  }
 }
 
 // --- ops registry -----------------------------------------------------------
@@ -125,8 +112,10 @@ export class MissingGhostscript extends Error {
 async function gsBinary(): Promise<string> {
   for (const candidate of [process.env.PULP_GS, "gs", "/opt/homebrew/bin/gs", "/usr/local/bin/gs"]) {
     if (!candidate) continue;
-    const probe = Bun.spawnSync([candidate, "--version"], { stdout: "pipe", stderr: "pipe" });
-    if (probe.success) return candidate;
+    try {
+      const probe = Bun.spawnSync([candidate, "--version"], { stdout: "pipe", stderr: "pipe" });
+      if (probe.success) return candidate;
+    } catch {}
   }
   throw new MissingGhostscript();
 }
@@ -278,7 +267,8 @@ export async function split(
   }
 
   return await mapPool(pairs, maxParallel, async ([start, end]) => {
-    // Each job owns both documents, so no PDFDocument is mutated concurrently.
+    // Each job loads its own source and mutates only its own output document.
+    // This keeps shared PDFDocument mutation out of the worker pool.
     const src = await PDFDocument.load(bytes, { ignoreEncryption: true });
     const out = await PDFDocument.create();
     const indices = Array.from({ length: end - start + 1 }, (_, i) => start - 1 + i);
@@ -329,7 +319,7 @@ export async function extractText(
   bytes: Uint8Array,
   maxParallel = DEFAULT_MAX_PARALLEL
 ): Promise<PageText[]> {
-  const doc = await openDoc(bytes);
+  const doc = await openPdf(bytes);
   const pageNumbers = Array.from({ length: doc.numPages }, (_, index) => index + 1);
   return await mapPool(pageNumbers, maxParallel, async (pageNumber) => {
     const page = await doc.getPage(pageNumber);
@@ -343,7 +333,7 @@ export async function extractText(
       if (h < 0.5 && item.str.trim().length > 2) invisible++;
       text += item.str + " ";
     }
-    return { page: pageNumber, text, invisible };
+    return { page: pageNumber, text: text.replace(/\s+/g, " ").trim(), invisible };
   });
 }
 
@@ -364,7 +354,7 @@ export async function inspect(bytes: Uint8Array): Promise<Inspection> {
   let metadata: Record<string, string> = {};
   let hasText = false;
   try {
-    const js = await openDoc(bytes);
+    const js = await openPdf(bytes);
     const { info } = await js.getMetadata();
     metadata = Object.fromEntries(
       Object.entries(info as Record<string, unknown>).filter(([, v]) => typeof v === "string" && v)

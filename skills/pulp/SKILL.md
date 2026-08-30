@@ -21,6 +21,7 @@ pulp --help                       # the whole contract
 pulp inspect report.pdf           # pages, sizes, metadata, encryption, forms
 pulp scan report.pdf              # privacy scan: PII, metadata leaks, hidden text
 pulp compress big.pdf --level heavy
+pulp ocr scan.pdf --max-parallel 4 # override the default two workers
 ```
 
 ## Commands
@@ -75,6 +76,8 @@ pulp compress big.pdf --level heavy
   and `pulp scan x.pdf --json | jq '.findings[] | select(.severity=="CRITICAL")'` both do
   the obvious thing.
 - Write commands print the **absolute path** they wrote.
+- `--max-parallel N` changes the bounded worker count from the default of 2. Results, page files,
+  and stdout paths remain in input order even when work finishes out of order.
 - Read a PDF with `pulp text`, not by cat-ing it or reaching for a Python snippet.
 - Errors exit non-zero with a one-line message (good for scripting).
 
@@ -100,7 +103,7 @@ Step syntax: `op:key=value;key=value`, comma-separated. Any write op above is a 
   on stderr (exit 0). Report that honestly — don't claim the target was met.
 - **`--target` is slow on big files:** each rung is a full Ghostscript pass (~20s on a
   10MB scan), and a miss walks all six — so worst case is a couple of minutes. A single
-  `--level` run is one pass.
+  `--level` run is one pass. The ladder stays serial because each result decides whether another rung is needed.
 - **`compress` never returns a bigger file** — on an already-well-compressed PDF it keeps
   the original and says so. That's the guard working, not a failure.
 - **`pulp text` reads the text *layer*.** A scanned/photographed PDF has none — use
@@ -109,6 +112,7 @@ Step syntax: `op:key=value;key=value`, comma-separated. Any write op above is a 
   it is **not** protection against a determined attacker. Say so if the user's threat model
   sounds serious.
 - **`redact` is permanent; `edit-text` is an overlay.** Use redaction for secrets.
+- Pulp parallelizes independent page and file work only. It keeps shared PDF mutations and workflow steps serial.
 
 ## Parity
 
