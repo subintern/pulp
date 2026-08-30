@@ -16,6 +16,7 @@ import {
   parseSize, runOp, runWorkflow, scan, split, MissingGhostscript, type WorkflowStep,
 } from "./core.ts";
 import type { OpParams } from "@/lib/ops";
+import { DEFAULT_MAX_PARALLEL, mapPool, parseMaxParallel } from "./concurrency.ts";
 
 const A = {
   b: (s: string) => `\x1b[1m${s}\x1b[0m`,
@@ -52,6 +53,7 @@ ${A.b("write")}  ${A.d("(default output is <name>-<command>.pdf; override with -
 
 ${A.b("flags")}
   -o, --out PATH    output file          --json    JSON to stdout (read commands)
+  --out-dir DIR     output directory     --max-parallel N  bounded workers (default ${DEFAULT_MAX_PARALLEL})
   -q, --quiet       suppress progress    -h        this help
 `;
 
@@ -108,6 +110,8 @@ const json = pullFlag(argv, "--json");
 const quiet = pullFlag(argv, "-q", "--quiet");
 const outFlag = pullVal(argv, "-o", "--out");
 const outDir = pullVal(argv, "--out-dir");
+const maxParallelValue = pullVal(argv, "--max-parallel");
+let maxParallel = DEFAULT_MAX_PARALLEL;
 
 function note(msg: string) {
   // stderr, always — stdout stays clean so `pulp text x.pdf > out.txt` and
@@ -133,6 +137,10 @@ function defaultOut(input: string, suffix: string): string {
 
 async function writeOut(bytes: Uint8Array, path: string, from?: number) {
   await Bun.write(path, bytes);
+  announceWrite(bytes, path, from);
+}
+
+function announceWrite(bytes: Uint8Array, path: string, from?: number) {
   const size = fmt(bytes.byteLength);
   let delta = ` (${size})`;
   if (from && from !== bytes.byteLength) {
@@ -141,6 +149,13 @@ async function writeOut(bytes: Uint8Array, path: string, from?: number) {
     delta = ` (${fmt(from)} → ${size}, ${pct}% ${direction})`;
   }
   console.log(`${A.g("wrote")} ${resolve(path)}${A.d(delta)}`);
+}
+
+async function writeMany(outputs: Array<{ bytes: Uint8Array; path: string; from?: number }>) {
+  await mapPool(outputs, maxParallel, async (output) => {
+    await Bun.write(output.path, output.bytes);
+  });
+  for (const output of outputs) announceWrite(output.bytes, output.path, output.from);
 }
 
 function fmt(n: number): string {
@@ -170,6 +185,7 @@ async function main() {
     console.log(HELP);
     return;
   }
+  maxParallel = parseMaxParallel(maxParallelValue);
 
   switch (cmd) {
     case "inspect": {
@@ -191,7 +207,7 @@ async function main() {
     case "text": {
       const input = argv.shift() ?? fail("usage: pulp text <in.pdf>");
       const only = pullVal(argv, "--page");
-      let pageTexts = await extractText(await readIn(input));
+      let pageTexts = await extractText(await readIn(input), maxParallel);
       if (only) pageTexts = pageTexts.filter((p) => p.page === Number(only));
       if (json) return void console.log(JSON.stringify(pageTexts, null, 2));
       for (const p of pageTexts) {
@@ -203,7 +219,7 @@ async function main() {
 
     case "scan": {
       const input = argv.shift() ?? fail("usage: pulp scan <in.pdf>");
-      const result = await scan(await readIn(input));
+      const result = await scan(await readIn(input), maxParallel);
       if (json) return void console.log(JSON.stringify(result, null, 2));
       if (!result.findings.length) {
         console.log(`${A.g("clean")} — no PII, metadata leaks, or hidden text found in ${result.pageCount} pages`);
@@ -223,8 +239,8 @@ async function main() {
     case "merge": {
       const inputs = argv.filter((a) => !a.startsWith("-"));
       if (inputs.length < 2) fail("usage: pulp merge <a.pdf> <b.pdf> [...] -o out.pdf");
-      const files = await Promise.all(inputs.map(readIn));
-      const out = await merge(files);
+      const files = await mapPool(inputs, maxParallel, readIn);
+      const out = await merge(files, maxParallel);
       await writeOut(out, outFlag ?? "merged.pdf");
       return;
     }
@@ -232,13 +248,14 @@ async function main() {
     case "split": {
       const input = argv.shift() ?? fail("usage: pulp split <in.pdf> [--ranges \"1-3,7\"]");
       const ranges = pullVal(argv, "--ranges") ?? "";
-      const parts = await split(await readIn(input), ranges);
+      const parts = await split(await readIn(input), ranges, maxParallel);
       const dir = outDir ?? ".";
       if (outDir) await mkdir(dir, { recursive: true });
       const stem = basename(input, extname(input));
-      for (const part of parts) {
-        await writeOut(part.bytes, join(dir, `${stem}-${part.label}.pdf`));
-      }
+      await writeMany(parts.map((part) => ({
+        bytes: part.bytes,
+        path: join(dir, `${stem}-${part.label}.pdf`),
+      })));
       note(`${parts.length} files`);
       return;
     }

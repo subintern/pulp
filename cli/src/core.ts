@@ -16,6 +16,7 @@ import { parseRanges } from "@/lib/pdf";
 import { encryptPdf } from "@/lib/encrypt";
 import { rowsToPdf } from "@/lib/table-pdf";
 import { PATTERNS, type Finding, type Severity } from "@/lib/scanner";
+import { DEFAULT_MAX_PARALLEL, mapPool } from "./concurrency.ts";
 
 // --- pdf plumbing -----------------------------------------------------------
 
@@ -233,11 +234,16 @@ async function rm(path: string) {
 
 // --- multi-file / page-level operations -------------------------------------
 
-export async function merge(files: Uint8Array[]): Promise<Uint8Array> {
+export async function merge(
+  files: Uint8Array[],
+  maxParallel = DEFAULT_MAX_PARALLEL
+): Promise<Uint8Array> {
   const { PDFDocument } = await pdfLib();
+  const sources = await mapPool(files, maxParallel, (bytes) =>
+    PDFDocument.load(bytes, { ignoreEncryption: true })
+  );
   const out = await PDFDocument.create();
-  for (const bytes of files) {
-    const src = await PDFDocument.load(bytes, { ignoreEncryption: true });
+  for (const src of sources) {
     const copied = await out.copyPages(src, src.getPageIndices());
     for (const page of copied) out.addPage(page);
   }
@@ -252,10 +258,14 @@ export interface SplitPart {
 /**
  * "1-3, 7, 9-12" → one PDF per range. With no ranges, splits into single pages.
  */
-export async function split(bytes: Uint8Array, ranges: string): Promise<SplitPart[]> {
+export async function split(
+  bytes: Uint8Array,
+  ranges: string,
+  maxParallel = DEFAULT_MAX_PARALLEL
+): Promise<SplitPart[]> {
   const { PDFDocument } = await pdfLib();
-  const src = await PDFDocument.load(bytes, { ignoreEncryption: true });
-  const count = src.getPageCount();
+  const source = await PDFDocument.load(bytes, { ignoreEncryption: true });
+  const count = source.getPageCount();
 
   let pairs: [number, number][];
   if (ranges.trim()) {
@@ -267,15 +277,15 @@ export async function split(bytes: Uint8Array, ranges: string): Promise<SplitPar
     pairs = Array.from({ length: count }, (_, i) => [i + 1, i + 1] as [number, number]);
   }
 
-  const parts: SplitPart[] = [];
-  for (const [start, end] of pairs) {
+  return await mapPool(pairs, maxParallel, async ([start, end]) => {
+    // Each job owns both documents, so no PDFDocument is mutated concurrently.
+    const src = await PDFDocument.load(bytes, { ignoreEncryption: true });
     const out = await PDFDocument.create();
     const indices = Array.from({ length: end - start + 1 }, (_, i) => start - 1 + i);
     const copied = await out.copyPages(src, indices);
     for (const page of copied) out.addPage(page);
-    parts.push({ label: start === end ? `${start}` : `${start}-${end}`, bytes: await out.save() });
-  }
-  return parts;
+    return { label: start === end ? `${start}` : `${start}-${end}`, bytes: await out.save() };
+  });
 }
 
 /**
@@ -315,11 +325,14 @@ export interface PageText {
   invisible: number;
 }
 
-export async function extractText(bytes: Uint8Array): Promise<PageText[]> {
+export async function extractText(
+  bytes: Uint8Array,
+  maxParallel = DEFAULT_MAX_PARALLEL
+): Promise<PageText[]> {
   const doc = await openDoc(bytes);
-  const out: PageText[] = [];
-  for (let p = 1; p <= doc.numPages; p++) {
-    const page = await doc.getPage(p);
+  const pageNumbers = Array.from({ length: doc.numPages }, (_, index) => index + 1);
+  return await mapPool(pageNumbers, maxParallel, async (pageNumber) => {
+    const page = await doc.getPage(pageNumber);
     const content = await page.getTextContent();
     let text = "";
     let invisible = 0;
@@ -330,9 +343,8 @@ export async function extractText(bytes: Uint8Array): Promise<PageText[]> {
       if (h < 0.5 && item.str.trim().length > 2) invisible++;
       text += item.str + " ";
     }
-    out.push({ page: p, text, invisible });
-  }
-  return out;
+    return { page: pageNumber, text, invisible };
+  });
 }
 
 export interface Inspection {
@@ -402,7 +414,10 @@ export interface ScanResult {
  * context-gated account numbers — is imported, not copied, so the two surfaces
  * can never drift.
  */
-export async function scan(bytes: Uint8Array): Promise<ScanResult> {
+export async function scan(
+  bytes: Uint8Array,
+  maxParallel = DEFAULT_MAX_PARALLEL
+): Promise<ScanResult> {
   const findings: Finding[] = [];
   const info = await inspect(bytes);
 
@@ -421,7 +436,7 @@ export async function scan(bytes: Uint8Array): Promise<ScanResult> {
     });
   }
 
-  const pageTexts = await extractText(bytes);
+  const pageTexts = await extractText(bytes, maxParallel);
   for (const p of pageTexts) {
     if (p.invisible > 3) {
       findings.push({
