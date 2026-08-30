@@ -134,4 +134,4 @@ Build on the target OS/architecture so the correct native canvas binding is inst
 
 The CLI has headless equivalents for 31 of the web app's 32 tools. `pages` covers visual organize; `edit-text` uses search/replacement; `redact` accepts text matches or normalized boxes. `share` is intentionally web-only because a WebRTC session between two interactive humans has no meaningful single-process CLI form.
 
-The shared scanner still misses spaced or hyphenated payment-card numbers and may classify their first 12 digits as Aadhaar. Other `scan` findings can be passed directly to `redact --match`.
+Spaced or hyphenated payment-card numbers are Luhn-validated correctly and no longer fall through as Aadhaar findings. A `scan` finding can be passed directly to `redact --match`.

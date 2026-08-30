@@ -62,7 +62,6 @@ Compression is backed by a Ghostscript WASM build, which is AGPL-licensed. The R
 
 Worth knowing before you trust it with something important:
 
-- **A credit-card number written with spaces** (`4111 1111 1111 1111`) is missed as a card and may be misreported as an Aadhaar number. The card regex currently matches only contiguous digits.
 - **`encrypt` is RC4-128** (the PDF spec's standard r3 handler). It deters casual opening; it is not protection against a determined attacker.
 - **Three CLI commands need local executables:** `compress` needs Ghostscript, `ocr` needs Tesseract, and `word-to-pdf` needs LibreOffice. Every other command ships in the Bun package/binary.
 - **`edit-text` is an overlay edit**, matching the web tool: it works best on white backgrounds and standard fonts. `redact`, by contrast, rasterizes touched pages so covered text is permanently absent.

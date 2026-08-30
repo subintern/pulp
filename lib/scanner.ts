@@ -44,12 +44,21 @@ function luhn(raw: string): boolean {
   return sum % 10 === 0;
 }
 
+function supportedCardNumber(raw: string): boolean {
+  const digits = raw.replace(/\D/g, "");
+  return /^(?:4\d{12}(?:\d{3,6})?|5[1-5]\d{14}|3[47]\d{13}|3(?:0[0-5]|[68]\d)\d{11}|6(?:011|5\d{2})\d{12}|(?:2131|1800|35\d{3})\d{11}|6\d{15})$/.test(
+    digits
+  );
+}
+
 export const PATTERNS: Record<string, Pattern> = {
   AADHAAR: {
     label: "Aadhaar Number",
     severity: "CRITICAL",
     description: "12-digit Aadhaar UID — national identity number",
-    regex: /\b[2-9]\d{3}[\s-]?\d{4}[\s-]?\d{4}\b/g,
+    // The edge guards prevent a 12-digit window inside a longer, separated
+    // number (notably a payment card) from being reported as Aadhaar.
+    regex: /(?<!\d)(?<!\d[\s-])\b[2-9]\d{3}[\s-]?\d{4}[\s-]?\d{4}\b(?![\s-]?\d)/g,
     validate: (m) => m.replace(/[\s-]/g, "").length === 12,
   },
   PAN: {
@@ -70,9 +79,10 @@ export const PATTERNS: Record<string, Pattern> = {
     label: "Credit / Debit Card",
     severity: "CRITICAL",
     description: "Payment card number — Luhn-validated",
-    regex:
-      /\b(?:4[0-9]{12}(?:[0-9]{3,6})?|5[1-5][0-9]{14}|3[47][0-9]{13}|3(?:0[0-5]|[68][0-9])[0-9]{11}|6(?:011|5[0-9]{2})[0-9]{12}|(?:2131|1800|35\d{3})\d{11}|6[0-9]{15})\b/g,
-    validate: (m) => luhn(m.replace(/\s/g, "")),
+    // Match card candidates with optional spaces or hyphens, then keep the
+    // existing supported-network and Luhn checks in validation.
+    regex: /(?<!\d)\b(?:\d[\s-]?){12,18}\d\b(?![\s-]?\d)/g,
+    validate: (m) => supportedCardNumber(m) && luhn(m),
   },
   BANK_ACCOUNT: {
     label: "Bank Account Number",
@@ -202,7 +212,7 @@ export async function scanPdf(
       if (h < 0.5 && item.str.trim().length > 2) invisible++;
       text += item.str + " ";
     }
-    pages.push({ pageNum: p, text });
+    pages.push({ pageNum: p, text: text.replace(/\s+/g, " ").trim() });
     if (invisible > 3) {
       findings.push({
         id: `invis_p${p}`,
