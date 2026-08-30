@@ -15,7 +15,10 @@ export const loadHtml2canvas = () =>
 export const loadJsPdf = () =>
   loadScript<any>("https://cdn.jsdelivr.net/npm/jspdf@2.5.2/dist/jspdf.umd.min.js", "jspdf");
 export const loadXLSX = () =>
-  loadScript<any>("https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js", "XLSX");
+  loadScript<any>(
+    "https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js",
+    "XLSX"
+  );
 export const loadDocx = () =>
   loadScript<any>("https://cdn.jsdelivr.net/npm/docx@8.5.0/build/index.umd.js", "docx");
 
