@@ -47,14 +47,23 @@ function sentences(text: string): string[] {
     .filter(Boolean);
 }
 
-async function normalizedPageText(
-  doc: Awaited<ReturnType<typeof openPdf>>,
-  pageNumber: number
-): Promise<string> {
+interface CompareDocument {
+  numPages: number;
+  getPage(pageNumber: number): Promise<{
+    getTextContent(): Promise<{ items: readonly unknown[] }>;
+  }>;
+}
+
+type OpenCompareDocument = (bytes: Uint8Array) => Promise<CompareDocument>;
+
+async function normalizedPageText(doc: CompareDocument, pageNumber: number): Promise<string> {
   const page = await doc.getPage(pageNumber);
   const content = await page.getTextContent();
   return content.items
-    .map((item) => ("str" in item ? item.str : ""))
+    .map((item) => {
+      const textItem = item as { str?: unknown };
+      return typeof textItem.str === "string" ? textItem.str : "";
+    })
     .join(" ")
     .replace(/\s+/g, " ")
     .trim();
@@ -63,16 +72,28 @@ async function normalizedPageText(
 export async function comparePdfs(
   a: Uint8Array,
   b: Uint8Array,
-  maxParallel = DEFAULT_MAX_PARALLEL
+  maxParallel = DEFAULT_MAX_PARALLEL,
+  loadDocument: OpenCompareDocument = openPdf
 ): Promise<PageDiff[]> {
-  const [left, right] = await Promise.all([openPdf(a), openPdf(b)]);
+  const [left, right] = await mapPool([a, b], maxParallel, loadDocument);
   const count = Math.max(left.numPages, right.numPages);
   const pageNumbers = Array.from({ length: count }, (_, index) => index + 1);
-  return await mapPool(pageNumbers, maxParallel, async (page) => {
-    const [leftText, rightText] = await Promise.all([
-      page <= left.numPages ? normalizedPageText(left, page) : "",
-      page <= right.numPages ? normalizedPageText(right, page) : "",
-    ]);
+  const extractionJobs = pageNumbers.flatMap((page) => {
+    const jobs: { page: number; side: 0 | 1; document: CompareDocument }[] = [];
+    if (page <= left.numPages) jobs.push({ page, side: 0, document: left });
+    if (page <= right.numPages) jobs.push({ page, side: 1, document: right });
+    return jobs;
+  });
+  const extracted = await mapPool(extractionJobs, maxParallel, async ({ page, side, document }) => ({
+    page,
+    side,
+    text: await normalizedPageText(document, page),
+  }));
+  const pageText = pageNumbers.map(() => ["", ""]);
+  for (const { page, side, text } of extracted) pageText[page - 1]![side] = text;
+
+  return pageNumbers.map((page, index) => {
+    const [leftText, rightText] = pageText[index]!;
     const leftSentences = sentences(leftText);
     const rightSentences = sentences(rightText);
     const leftSet = new Set(leftSentences);

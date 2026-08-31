@@ -46,6 +46,39 @@ describe("portable document operations", () => {
     expect(diffs[0]!.added).toContain("New sentence.");
   });
 
+  test("compare keeps all document work within the requested cap", async () => {
+    let active = 0;
+    let peak = 0;
+    const work = async <T>(result: T): Promise<T> => {
+      active++;
+      peak = Math.max(peak, active);
+      await Bun.sleep(2);
+      active--;
+      return result;
+    };
+    const loadDocument = async (bytes: Uint8Array) =>
+      await work({
+        numPages: 2,
+        getPage: async (page: number) =>
+          await work({
+            getTextContent: async () =>
+              await work({ items: [{ str: `${bytes[0]} page ${page}.` }] }),
+          }),
+      });
+
+    const diffs = await comparePdfs(new Uint8Array([1]), new Uint8Array([2]), 1, loadDocument);
+
+    expect(peak).toBe(1);
+    expect(diffs.map((diff) => diff.page)).toEqual([1, 2]);
+  });
+
+  test("serial and default compare results are deeply equal", async () => {
+    const left = await textPdf("Same sentence. Old sentence.");
+    const right = await textPdf("Same sentence. New sentence.");
+
+    expect(await comparePdfs(left, right, 1)).toEqual(await comparePdfs(left, right));
+  });
+
   test("edits matching text runs", async () => {
     const result = await editPdfText(await textPdf("Hello Pulp"), [
       { find: "Pulp", replace: "CLI" },
