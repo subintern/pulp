@@ -47,7 +47,7 @@ an op or the PII ruleset lands on both surfaces at once.
   so `pulp compress --target` couldn't drift from the web tool. Do the same for anything
   else both surfaces need.
 - `cli/` is excluded from the web `tsconfig.json` (it's Bun code) — typecheck it with
-  `cd cli && bunx tsc --noEmit`.
+  `cd cli && bunx tsrs --noEmit`.
 - Runtime adapters live under `cli/src/`: `pdf-runtime.ts` owns headless pdf.js,
   `document-ops.ts` owns portable/office operations, and `raster-ops.ts` owns the
   `@napi-rs/canvas` equivalents of browser-canvas tools.

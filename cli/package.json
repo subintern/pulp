@@ -12,7 +12,7 @@
     "postinstall": "bun run scripts/patch-canvas-loader.ts",
     "pulp": "bun run src/cli.ts",
     "test": "bun test",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "bun check --no-script"
   },
   "dependencies": {
     "@napi-rs/canvas": "1.0.2",
