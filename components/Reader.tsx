@@ -131,13 +131,13 @@ export function StageTools() {
         </div>
       ) : (
         <>
-          <button className="stage-tool" onClick={openFind}>
-            <Icon name="search" size={17} />
-            Find
+          <button className="stage-tool" aria-label="Find in this PDF" onClick={openFind}>
+            <Icon name="search" size={18} />
+            <span>Find</span>
           </button>
-          <button className="stage-tool" aria-pressed={night} onClick={() => setNight(!night)}>
-            <Icon name={night ? "sun" : "moon"} size={17} />
-            {night ? "Light pages" : "Dark pages"}
+          <button className="stage-tool" aria-label={night ? "Light pages" : "Dark pages"} onClick={() => setNight(!night)}>
+            <Icon name={night ? "sun" : "moon"} size={18} />
+            <span>{night ? "Light pages" : "Dark pages"}</span>
           </button>
         </>
       )}
