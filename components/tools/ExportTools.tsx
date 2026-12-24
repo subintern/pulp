@@ -1,0 +1,241 @@
+"use client";
+
+// PDF in, something else out: pictures, Word, Excel or plain text.
+
+import type { PDFPageProxy } from "pdfjs-dist";
+import { useDesk, useKept } from "@/components/Desk";
+import { ToolRow } from "@/components/Finder";
+import { Pages } from "@/components/Pages";
+import { Act, Layout, PanelHead, useJob, Workspace, type Ready } from "@/components/Workspace";
+import { Note, Segment } from "@/components/ui";
+import { baseName } from "@/lib/files";
+import { engine, type JobContext } from "@/lib/engine";
+import { encodeCanvas, openDoc, rasterPage } from "@/lib/doc";
+import { loadDocx, loadXLSX } from "@/lib/office";
+import { loadScript } from "@/lib/cdn";
+import { tool } from "@/lib/tools";
+
+/** Words on a page, grouped into lines by height, each line left to right. */
+async function pageLines(page: PDFPageProxy): Promise<{ x: number; text: string }[][]> {
+  const { items } = await page.getTextContent();
+  const words = items.flatMap((it) => {
+    if (!("str" in it)) return [];
+    const t = it.transform as number[];
+    return [{ x: t[4], y: t[5], text: it.str, h: Math.hypot(t[0], t[1]) }];
+  });
+  words.sort((a, b) => b.y - a.y || a.x - b.x);
+  const lines: (typeof words)[] = [];
+  let y = 0;
+  for (const w of words) {
+    const line = lines.at(-1);
+    if (line && Math.abs(w.y - y) <= Math.max(3, w.h * 0.6)) {
+      line.push(w);
+      y = (y + w.y) / 2;
+    } else {
+      lines.push([w]);
+      y = w.y;
+    }
+  }
+  return lines.map((l) => l.sort((a, b) => a.x - b.x));
+}
+
+function NoText({ info }: { info: Ready["info"] }) {
+  if (!info || info.hasText || info.locked) return null;
+  return (
+    <div className="grid gap-3">
+      <Note>The pages of this PDF are pictures, so there is no text to take out.</Note>
+      <ToolRow card tool={tool("ocr")} />
+    </div>
+  );
+}
+
+// --- pictures ---
+
+const DPI = { 144: 2, 300: 4.17, 500: 6.94, 600: 8.33 };
+
+export function PdfToImagesTool() {
+  return <Workspace slug="pdf-to-images">{(r) => <PdfToImages {...r} />}</Workspace>;
+}
+
+function PdfToImages({ file, info }: Ready) {
+  const desk = useDesk();
+  const job = useJob();
+  const [type, setType] = useKept<"jpeg" | "png">("img.type", "jpeg");
+  const [dpi, setDpi] = useKept<keyof typeof DPI>("img.dpi", 144);
+  const run = () =>
+    job.start(async (ctx) => {
+      const doc = await openDoc(file);
+      const ext = type === "png" ? "png" : "jpg";
+      const width = String(doc.numPages).length;
+      const files: { name: string; bytes: Uint8Array }[] = [];
+      for (let n = 1; n <= doc.numPages; n++) {
+        ctx.signal.throwIfAborted();
+        ctx.progress(`Page ${n} of ${doc.numPages}`, (n - 1) / doc.numPages);
+        const canvas = await rasterPage(doc, n, { scale: DPI[dpi] });
+        files.push({ name: `${baseName(file.name)}-page-${String(n).padStart(width, "0")}.${ext}`, bytes: await encodeCanvas(canvas, `image/${type}`, 0.92) });
+      }
+      const output =
+        files.length === 1
+          ? new File([files[0].bytes as BlobPart], files[0].name, { type: `image/${type}` })
+          : new File([(await engine("zip", { files }, ctx.signal)) as BlobPart], `${baseName(file.name)}-pages.zip`, { type: "application/zip" });
+      desk.finish({ slug: "pdf-to-images", title: files.length === 1 ? "One picture, ready" : `${files.length} pictures, ready`, output });
+    });
+  return (
+    <Layout stage={<Pages file={file} />} act={<Act job={job} label={info && info.pages > 1 ? `Make ${info.pages} pictures` : "Make the picture"} onRun={run} />}>
+      <PanelHead slug="pdf-to-images" />
+      <Segment label="Format" value={type} options={[{ value: "jpeg", label: "JPG" }, { value: "png", label: "PNG" }]} onChange={setType} />
+      <Segment label="Sharpness, in dpi" value={dpi} options={([144, 300, 500, 600] as const).map((d) => ({ value: d, label: d }))} onChange={setDpi} />
+      <Note>{dpi === 144 ? "Sharp on any screen." : dpi === 300 ? "What print shops ask for." : "For large prints. Files get big and pages take longer."}</Note>
+    </Layout>
+  );
+}
+
+// --- word ---
+
+export function PdfToWordTool() {
+  return <Workspace slug="pdf-to-word">{(r) => <Export {...r} slug="pdf-to-word" label="Make the Word file" note="You get the text line by line, one page break per page. Pictures and layout stay behind." make={toWord} />}</Workspace>;
+}
+
+async function toWord(file: File, ctx: JobContext): Promise<{ output: File; title: string }> {
+  ctx.progress("Loading the Word writer");
+  const docx = await loadDocx();
+  const doc = await openDoc(file);
+  const paras: unknown[] = [];
+  for (let n = 1; n <= doc.numPages; n++) {
+    ctx.signal.throwIfAborted();
+    ctx.progress(`Page ${n} of ${doc.numPages}`, (n - 1) / doc.numPages);
+    for (const line of await pageLines(await doc.getPage(n))) {
+      const text = line.map((w) => w.text).join("").replace(/\s+/g, " ").trim();
+      paras.push(new docx.Paragraph({ children: [new docx.TextRun(text)] }));
+    }
+    if (n < doc.numPages) paras.push(new docx.Paragraph({ children: [new docx.PageBreak()] }));
+  }
+  const blob: Blob = await docx.Packer.toBlob(new docx.Document({ sections: [{ children: paras }] }));
+  return { output: new File([blob], `${baseName(file.name)}.docx`, { type: blob.type }), title: "Your Word file is ready" };
+}
+
+// --- excel ---
+
+export function PdfToExcelTool() {
+  return <Workspace slug="pdf-to-excel">{(r) => <Export {...r} slug="pdf-to-excel" label="Make the Excel file" note="One sheet per page. Works best when the page is already a table." make={toExcel} />}</Workspace>;
+}
+
+async function toExcel(file: File, ctx: JobContext): Promise<{ output: File; title: string }> {
+  ctx.progress("Loading the Excel writer");
+  const XLSX = await loadXLSX();
+  const doc = await openDoc(file);
+  const book = XLSX.utils.book_new();
+  for (let n = 1; n <= doc.numPages; n++) {
+    ctx.signal.throwIfAborted();
+    ctx.progress(`Page ${n} of ${doc.numPages}`, (n - 1) / doc.numPages);
+    const rows = (await pageLines(await doc.getPage(n))).map((l) => l.map((w) => w.text.trim()).filter(Boolean)).filter((r) => r.length);
+    XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet(rows.length ? rows : [[""]]), `Page ${n}`);
+  }
+  const type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+  return {
+    output: new File([XLSX.write(book, { type: "array", bookType: "xlsx" })], `${baseName(file.name)}.xlsx`, { type }),
+    title: doc.numPages === 1 ? "Your sheet is ready" : `${doc.numPages} sheets, ready`,
+  };
+}
+
+// --- plain text ---
+
+export function ExtractTextTool() {
+  return <Workspace slug="extract-text">{(r) => <Export {...r} slug="extract-text" label="Get the text" make={toText} />}</Workspace>;
+}
+
+function textFile(file: File, pages: string[]) {
+  const text = pages.length === 1 ? pages[0] : pages.map((t, i) => `--- page ${i + 1} ---\n${t}`).join("\n\n");
+  return { text, output: new File([text], `${baseName(file.name)}.txt`, { type: "text/plain" }) };
+}
+
+async function toText(file: File, ctx: JobContext) {
+  const doc = await openDoc(file);
+  const pages: string[] = [];
+  for (let n = 1; n <= doc.numPages; n++) {
+    ctx.signal.throwIfAborted();
+    ctx.progress(`Page ${n} of ${doc.numPages}`, (n - 1) / doc.numPages);
+    const { items } = await (await doc.getPage(n)).getTextContent();
+    pages.push(items.map((it) => ("str" in it ? it.str + (it.hasEOL ? "\n" : "") : "")).join("").trim());
+  }
+  const words = pages.join(" ").split(/\s+/).filter(Boolean).length;
+  return { ...textFile(file, pages), title: `${words.toLocaleString("en")} words` };
+}
+
+function Export({ file, info, slug, label, note, make }: Ready & { slug: string; label: string; note?: string; make: (file: File, ctx: JobContext) => Promise<{ output: File; title: string; text?: string }> }) {
+  const desk = useDesk();
+  const job = useJob();
+  const empty = info !== null && !info.hasText;
+  return (
+    <Layout stage={<Pages file={file} />} act={<Act job={job} label={label} disabled={empty} onRun={() => job.start(async (ctx) => desk.finish({ slug, ...(await make(file, ctx)) }))} />}>
+      <PanelHead slug={slug} />
+      {!empty && note && <Note>{note}</Note>}
+      <NoText info={info} />
+    </Layout>
+  );
+}
+
+// --- reading scans ---
+
+const TESSERACT = "https://cdn.jsdelivr.net/npm/tesseract.js@5.1.0/dist/tesseract.min.js";
+
+interface Reader {
+  recognize: (image: HTMLCanvasElement) => Promise<{ data: { text: string } }>;
+  terminate: () => Promise<unknown>;
+}
+interface Tesseract {
+  createWorker: (lang: string, engine: number, options: { logger: (m: { status: string; progress: number }) => void }) => Promise<Reader>;
+}
+
+export function OcrTool() {
+  return <Workspace slug="ocr">{(r) => <Ocr {...r} />}</Workspace>;
+}
+
+function Ocr({ file, info }: Ready) {
+  const desk = useDesk();
+  const job = useJob();
+  const run = () =>
+    job.start(async (ctx) => {
+      ctx.progress("Loading the reader, first time only");
+      const T = await loadScript<Tesseract>(TESSERACT, "Tesseract");
+      const doc = await openDoc(file);
+      let page = 0;
+      const reader = await T.createWorker("eng", 1, {
+        logger: (m) => {
+          if (m.status === "recognizing text") ctx.progress(`Reading page ${page} of ${doc.numPages}`, (page - 1 + m.progress) / doc.numPages);
+        },
+      });
+      const stop = () => void reader.terminate();
+      ctx.signal.addEventListener("abort", stop);
+      try {
+        const pages: string[] = [];
+        for (page = 1; page <= doc.numPages; page++) {
+          ctx.signal.throwIfAborted();
+          ctx.progress(`Reading page ${page} of ${doc.numPages}`, (page - 1) / doc.numPages);
+          // about 2000 px across reads best; huge photo pages must not grow further
+          const { width } = (await doc.getPage(page)).getViewport({ scale: 1 });
+          const canvas = await rasterPage(doc, page, { scale: Math.min(3, Math.max(0.5, 2000 / width)) });
+          const { data } = await Promise.race([reader.recognize(canvas), new Promise<never>((_, no) => ctx.signal.addEventListener("abort", () => no(ctx.signal.reason)))]);
+          pages.push(data.text.trim());
+        }
+        const words = pages.join(" ").split(/\s+/).filter(Boolean).length;
+        desk.finish({ slug: "ocr", ...textFile(file, pages), title: words ? `${words.toLocaleString("en")} words found` : "No words found" });
+      } finally {
+        ctx.signal.removeEventListener("abort", stop);
+        stop();
+      }
+    });
+  return (
+    <Layout stage={<Pages file={file} />} act={<Act job={job} label="Read the text" onRun={run} />}>
+      <PanelHead slug="ocr" />
+      {info?.hasText ? (
+        <>
+          <Note>This PDF already has text. Copying it out is quicker and has no reading mistakes.</Note>
+          <ToolRow card tool={tool("extract-text")} />
+        </>
+      ) : (
+        <Note>Reads printed English. The reader is downloaded once; your pages are not sent anywhere.</Note>
+      )}
+    </Layout>
+  );
+}

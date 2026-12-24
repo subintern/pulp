@@ -1,0 +1,256 @@
+"use client";
+
+// The tools that put the same thing on every page. Each shows the result on the
+// pages before anything is applied.
+
+import { useState, type ReactNode } from "react";
+import { useDesk, useKept } from "@/components/Desk";
+import { TurnedSheet } from "@/components/PageDeck";
+import { Pages } from "@/components/Pages";
+import { Act, Layout, PanelHead, useJob, Workspace, type Ready } from "@/components/Workspace";
+import { Field, Segment, Slider, Switch } from "@/components/ui";
+import type { OpParams } from "@/lib/ops";
+import { bytesOf, engine } from "@/lib/engine";
+
+function useOp(slug: string, file: File) {
+  const desk = useDesk();
+  const job = useJob();
+  const run = (opId: string, params: OpParams, title: string) =>
+    job.start(async (ctx) => {
+      const bytes = await engine("op", { bytes: await bytesOf(file), opId, params }, ctx.signal);
+      desk.commit(new File([bytes as BlobPart], file.name, { type: "application/pdf" }), { slug, edit: slug, title });
+    });
+  return { job, run };
+}
+
+/** Text at a size in points, on a page `width` points wide. */
+function Print({ size, width, className, style, children }: { size: number; width: number; className: string; style?: React.CSSProperties; children: ReactNode }) {
+  return (
+    <span className={`pointer-events-none absolute whitespace-pre ${className}`} style={{ fontFamily: "Helvetica, Arial, sans-serif", fontSize: `${(size / width) * 100}cqw`, lineHeight: 1, color: "#595959", ...style }}>
+      {children}
+    </span>
+  );
+}
+
+const footStyle = (size: number, height: number) => ({ bottom: `${((24 - size * 0.2) / height) * 100}%` });
+
+// --- turn every page ---
+
+export function RotateTool() {
+  return <Workspace slug="rotate">{(r) => <Rotate {...r} />}</Workspace>;
+}
+
+function Rotate({ file, info }: Ready) {
+  const [turn, setTurn] = useKept("rotate", 90);
+  const { job, run } = useOp("rotate", file);
+  return (
+    <Layout
+      mode="flow"
+      stage={
+        info ? (
+          <div className="grid-pages">
+            {info.sizes.map((size, i) => (
+              <div key={i} className="tile">
+                <TurnedSheet file={file} page={i + 1} size={size} turn={turn === 270 ? -90 : turn} />
+                <div className="tile-foot justify-center text-muted-foreground">{i + 1}</div>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <Pages file={file} />
+        )
+      }
+      act={<Act job={job} label="Turn every page" onRun={() => run("rotate", { degrees: turn }, "Every page turned")} />}
+    >
+      <PanelHead slug="rotate" />
+      <Segment
+        label="Direction"
+        showLabel={false}
+        value={turn}
+        options={[
+          { value: 270, label: "Left" },
+          { value: 90, label: "Right" },
+          { value: 180, label: "Upside down" },
+        ]}
+        onChange={setTurn}
+      />
+    </Layout>
+  );
+}
+
+// --- page numbers ---
+
+const FORMATS = ["n", "n / total", "Page n of total"];
+
+export function PageNumbersTool() {
+  return <Workspace slug="page-numbers">{(r) => <PageNumbers {...r} />}</Workspace>;
+}
+
+function PageNumbers({ file }: Ready) {
+  const [format, setFormat] = useKept("numbers.format", "n / total");
+  const [size, setSize] = useKept("numbers.size", 10);
+  const { job, run } = useOp("page-numbers", file);
+  const fill = (page: number, total: number) => format.replace(/\btotal\b/g, String(total)).replace(/\bn\b/g, String(page));
+  return (
+    <Layout
+      stage={
+        <Pages
+          file={file}
+          over={(page, [w, h], total) => (
+            <Print size={size} width={w} className="inset-x-0 text-center" style={footStyle(size, h)}>
+              {fill(page, total)}
+            </Print>
+          )}
+        />
+      }
+      act={<Act job={job} label="Add page numbers" disabled={!/\bn\b/.test(format)} why="Keep an “n” in the text: it becomes the page number." onRun={() => run("pageNumbers", { format, size }, "Pages numbered")} />}
+    >
+      <PanelHead slug="page-numbers" />
+      <Segment label="Looks like" value={format} options={FORMATS.map((f) => ({ value: f, label: f.replace("total", "12").replace(/\bn\b/, "3") }))} onChange={setFormat} />
+      <Field label="Or write your own" hint="n is the page, total is the last page.">
+        {(id) => <input id={id} className="field" value={format} onChange={(e) => setFormat(e.target.value)} />}
+      </Field>
+      <Slider label="Size" min={6} max={24} value={size} show={(v) => `${v} pt`} onChange={setSize} />
+    </Layout>
+  );
+}
+
+// --- header and footer ---
+
+export function HeaderFooterTool() {
+  return <Workspace slug="header-footer">{(r) => <HeaderFooter {...r} />}</Workspace>;
+}
+
+function HeaderFooter({ file }: Ready) {
+  const [header, setHeader] = useKept("hf.header", "");
+  const [footer, setFooter] = useKept("hf.footer", "{page} / {total}");
+  const [size, setSize] = useKept("hf.size", 10);
+  const [at, setAt] = useState<"header" | "footer">("footer");
+  const { job, run } = useOp("header-footer", file);
+  const today = new Date().toISOString().slice(0, 10);
+  const fill = (t: string, page: number, total: number) => t.replace(/\{total\}/g, String(total)).replace(/\{page\}/g, String(page)).replace(/\{date\}/g, today);
+  const insert = (token: string) => (at === "header" ? setHeader : setFooter)((t) => (t && !t.endsWith(" ") ? `${t} ${token}` : t + token));
+  return (
+    <Layout
+      stage={
+        <Pages
+          file={file}
+          over={(page, [w, h], total) => (
+            <>
+              <Print size={size} width={w} className="inset-x-0 text-center" style={{ top: `${(24 / h) * 100}%` }}>
+                {fill(header, page, total)}
+              </Print>
+              <Print size={size} width={w} className="inset-x-0 text-center" style={footStyle(size, h)}>
+                {fill(footer, page, total)}
+              </Print>
+            </>
+          )}
+        />
+      }
+      act={<Act job={job} label="Add to every page" disabled={!header.trim() && !footer.trim()} why="Type a header or a footer." onRun={() => run("headerFooter", { header, footer, size }, header.trim() && footer.trim() ? "Header and footer added" : header.trim() ? "Header added" : "Footer added")} />}
+    >
+      <PanelHead slug="header-footer" />
+      <Field label="Header">{(id) => <input id={id} className="field" value={header} placeholder="Nothing" onFocus={() => setAt("header")} onChange={(e) => setHeader(e.target.value)} />}</Field>
+      <Field label="Footer">{(id) => <input id={id} className="field" value={footer} placeholder="Nothing" onFocus={() => setAt("footer")} onChange={(e) => setFooter(e.target.value)} />}</Field>
+      <div>
+        <div className="label">Insert</div>
+        <div className="flex flex-wrap gap-2">
+          <button className="btn" onClick={() => insert("{page}")}>Page</button>
+          <button className="btn" onClick={() => insert("{total}")}>Last page</button>
+          <button className="btn" onClick={() => insert("{date}")}>Today</button>
+        </div>
+      </div>
+      <Slider label="Size" min={6} max={24} value={size} show={(v) => `${v} pt`} onChange={setSize} />
+    </Layout>
+  );
+}
+
+// --- watermark ---
+
+export function WatermarkTool() {
+  return <Workspace slug="watermark">{(r) => <Watermark {...r} />}</Workspace>;
+}
+
+function Watermark({ file }: Ready) {
+  const [text, setText] = useKept("wm.text", "CONFIDENTIAL");
+  const [opacity, setOpacity] = useKept("wm.opacity", 0.15);
+  const [size, setSize] = useKept("wm.size", 60);
+  const { job, run } = useOp("watermark", file);
+  return (
+    <Layout
+      stage={
+        <Pages
+          file={file}
+          over={(_, [w]) => (
+            <Print size={size} width={w} className="left-1/2 top-1/2 font-bold" style={{ color: "#808080", opacity, transform: "translate(-50%, -50%) rotate(-45deg)" }}>
+              {text}
+            </Print>
+          )}
+        />
+      }
+      act={<Act job={job} label="Stamp every page" disabled={!text.trim()} why="Type the text to stamp." onRun={() => run("watermark", { text, opacity, size }, "Watermark stamped")} />}
+    >
+      <PanelHead slug="watermark" />
+      <Field label="Text">{(id) => <input id={id} className="field" value={text} onChange={(e) => setText(e.target.value)} />}</Field>
+      <div className="flex flex-wrap gap-2">
+        {["CONFIDENTIAL", "DRAFT", "COPY"].map((w) => (
+          <button key={w} className="btn" onClick={() => setText(w)}>
+            {w}
+          </button>
+        ))}
+      </div>
+      <Slider label="Strength" min={0.05} max={1} step={0.05} value={opacity} show={(v) => `${Math.round(v * 100)}%`} onChange={setOpacity} />
+      <Slider label="Size" min={8} max={200} value={size} show={(v) => `${v} pt`} onChange={setSize} />
+    </Layout>
+  );
+}
+
+// --- crop ---
+
+type Edge = "top" | "right" | "bottom" | "left";
+const EDGES: Edge[] = ["top", "right", "bottom", "left"];
+const mm = (pt: number) => `${Math.round(pt * 0.3528)} mm`;
+
+export function CropTool() {
+  return <Workspace slug="crop">{(r) => <Crop {...r} />}</Workspace>;
+}
+
+function Crop({ file, info }: Ready) {
+  const [trim, setTrim] = useKept<Record<Edge, number>>("crop.trim", { top: 0, right: 0, bottom: 0, left: 0 });
+  const [each, setEach] = useKept("crop.each", false);
+  const { job, run } = useOp("crop", file);
+  const smallest = info ? Math.min(...info.sizes.map(([w, h]) => Math.min(w, h))) : 600;
+  const max = Math.floor(smallest * 0.4);
+  const any = EDGES.some((e) => trim[e] > 0);
+  return (
+    <Layout
+      stage={
+        <Pages
+          file={file}
+          over={(_, [w, h]) => (
+            <div
+              className="pointer-events-none absolute"
+              style={{
+                top: `${(trim.top / h) * 100}%`,
+                bottom: `${(trim.bottom / h) * 100}%`,
+                left: `${(trim.left / w) * 100}%`,
+                right: `${(trim.right / w) * 100}%`,
+                boxShadow: any ? "0 0 0 9999px rgb(30 25 20 / 0.45)" : undefined,
+                outline: any ? "2px solid hsl(var(--accent))" : undefined,
+              }}
+            />
+          )}
+        />
+      }
+      act={<Act job={job} label="Trim every page" disabled={!any} onRun={() => run("crop", trim, "Margins trimmed")} />}
+    >
+      <PanelHead slug="crop" />
+      {each ? (
+        EDGES.map((e) => <Slider key={e} label={e[0].toUpperCase() + e.slice(1)} min={0} max={max} value={trim[e]} show={mm} onChange={(v) => setTrim((t) => ({ ...t, [e]: v }))} />)
+      ) : (
+        <Slider label="All sides" min={0} max={max} value={trim.top} show={mm} onChange={(v) => setTrim({ top: v, right: v, bottom: v, left: v })} />
+      )}
+      <Switch label="Set each side" checked={each} onChange={setEach} />
+    </Layout>
+  );
+}

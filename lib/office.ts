@@ -116,13 +116,14 @@ function collectTextRuns(pageEl: HTMLElement): TextRun[] {
  * an invisible text layer (PDF text rendering mode 3) built from the same
  * DOM layout, so the output is selectable, searchable, and copyable.
  */
-export async function pagesToPdf(pages: HTMLElement[]): Promise<Uint8Array> {
+export async function pagesToPdf(pages: HTMLElement[], onPage?: (done: number, total: number) => void): Promise<Uint8Array> {
   if (!pages.length) throw new Error("nothing to render");
   const html2canvas = await loadHtml2canvas();
   const jspdf = await loadJsPdf();
   const PX_TO_PT = 0.75;
   let pdf: any = null;
-  for (const el of pages) {
+  for (const [i, el] of pages.entries()) {
+    onPage?.(i, pages.length);
     const wPt = el.offsetWidth * PX_TO_PT;
     const hPt = el.offsetHeight * PX_TO_PT;
     const orientation = wPt > hPt ? "landscape" : "portrait";

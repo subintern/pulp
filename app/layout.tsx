@@ -1,10 +1,11 @@
 import type { Metadata } from "next";
-import { JetBrains_Mono } from "next/font/google";
 import localFont from "next/font/local";
 import "./globals.css";
 import type { Viewport } from "next";
 import { ThemeProvider } from "@/components/theme/ThemeProvider";
-import { ThemePicker } from "@/components/theme/ThemePicker";
+import BotEyes from "@/components/BotEyes";
+import { Desk } from "@/components/Desk";
+import { Shell } from "@/components/Shell";
 import { PWARegister } from "@/components/PWARegister";
 import { PALETTE_INIT_SCRIPT } from "@/lib/themes";
 
@@ -15,16 +16,9 @@ const spaceGrotesk = localFont({
   weight: "300 700",
 });
 
-const jetBrainsMono = JetBrains_Mono({
-  subsets: ["latin"],
-  display: "swap",
-  variable: "--font-jb",
-  weight: ["400", "500", "600", "700"],
-});
-
-const title = "pulp — PDF tools that never upload";
+const title = "pulp: PDF tools that work in your browser";
 const description =
-  "Merge, split, compress, encrypt, and scan PDFs entirely in your browser. No uploads, no accounts, no limits. A subintern product.";
+  "Make a PDF smaller, join and split files, delete pages, add a password or convert to Word and JPG. Your files stay on your device. Free, no account.";
 
 export const metadata: Metadata = {
   metadataBase: new URL("https://pulp.subintern.com"),
@@ -36,8 +30,27 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: "#1d6deb",
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#f8f7f2" },
+    { media: "(prefers-color-scheme: dark)", color: "#161412" },
+  ],
 };
+
+function Footer() {
+  return (
+    <footer className="mt-auto flex flex-wrap items-center justify-center gap-x-6 gap-y-1 px-4 pb-8 pt-10 text-[14px] text-muted-foreground">
+      <span>
+        Made by{" "}
+        <a className="inline-flex min-h-11 items-center underline decoration-border underline-offset-4 hover:text-foreground" href="https://subintern.com">
+          subintern
+        </a>
+      </span>
+      <a className="inline-flex min-h-11 items-center underline decoration-border underline-offset-4 hover:text-foreground" href="https://crush.subintern.com">
+        crush, for pictures
+      </a>
+    </footer>
+  );
+}
 
 export default function RootLayout({
   children,
@@ -45,16 +58,18 @@ export default function RootLayout({
   return (
     <html
       lang="en"
-      className={`${spaceGrotesk.variable} ${jetBrainsMono.variable}`}
+      className={spaceGrotesk.variable}
       suppressHydrationWarning
     >
       <head>
         <script dangerouslySetInnerHTML={{ __html: PALETTE_INIT_SCRIPT }} />
       </head>
       <body>
-        <ThemeProvider attribute="class" defaultTheme="dark" enableSystem={false}>
-          {children}
-          <ThemePicker />
+        <ThemeProvider attribute="class" defaultTheme="light" enableSystem={false}>
+          <Desk>
+            <Shell footer={<Footer />}>{children}</Shell>
+          </Desk>
+          <BotEyes />
           <PWARegister />
         </ThemeProvider>
       </body>

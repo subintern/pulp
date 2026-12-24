@@ -1,16 +1,8 @@
-import type { Metadata } from "next";
-import { ToolShell } from "@/components/ToolShell";
 import { OrganizeTool } from "@/components/tools/OrganizeTool";
+import { toolMetadata } from "@/lib/tools";
 
-export const metadata: Metadata = {
-  title: "organize — pulp",
-  description: "drag to reorder, rotate, and delete pages with live thumbnails. runs entirely in your browser — nothing uploads.",
-};
+export const metadata = toolMetadata("organize");
 
 export default function Page() {
-  return (
-    <ToolShell name="organize" blurb="drag to reorder, rotate, and delete pages with live thumbnails. runs entirely in your browser — nothing uploads.">
-      <OrganizeTool />
-    </ToolShell>
-  );
+  return <OrganizeTool />;
 }

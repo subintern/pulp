@@ -1,16 +1,8 @@
-import type { Metadata } from "next";
-import { ToolShell } from "@/components/ToolShell";
 import { EncryptTool } from "@/components/tools/EncryptTool";
+import { toolMetadata } from "@/lib/tools";
 
-export const metadata: Metadata = {
-  title: "encrypt — pulp",
-  description: "password-protect a PDF with the standard security handler (RC4-128). runs entirely in your browser — nothing uploads.",
-};
+export const metadata = toolMetadata("encrypt");
 
 export default function Page() {
-  return (
-    <ToolShell name="encrypt" blurb="password-protect a PDF with the standard security handler (RC4-128). runs entirely in your browser — nothing uploads.">
-      <EncryptTool />
-    </ToolShell>
-  );
+  return <EncryptTool />;
 }

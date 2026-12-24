@@ -26,24 +26,6 @@ export interface Op {
 
 // --- compress: drives the Ghostscript-WASM worker ---------------------------
 
-interface GsConfig {
-  quality: string;
-  contentType: "auto";
-  colorImageResolution: number;
-  grayImageResolution: number;
-  monoImageResolution: number;
-  downsampling: "Bicubic";
-  embedFonts: boolean;
-  optimizeFonts: boolean;
-  jpegQuality: number;
-}
-
-const COMPRESS_LEVELS: Record<string, GsConfig> = {
-  light: gs("/printer", 300, 80),
-  medium: gs("/ebook", 150, 60),
-  heavy: gs("/screen", 72, 40),
-};
-
 /** One rung of a compression ladder, independent of how Ghostscript is driven. */
 export interface CompressRung {
   quality: string;
@@ -65,56 +47,64 @@ export const TARGET_LADDER: CompressRung[] = [
   { quality: "/screen", dpi: 50, jpeg: 22 },
 ];
 
-/** The three named levels, as ladder rungs (same numbers as COMPRESS_LEVELS). */
+/** The three named levels, as ladder rungs. */
 export const COMPRESS_PRESETS: Record<string, CompressRung> = {
   light: { quality: "/printer", dpi: 300, jpeg: 80 },
   medium: { quality: "/ebook", dpi: 150, jpeg: 60 },
   heavy: { quality: "/screen", dpi: 72, jpeg: 40 },
 };
 
-function gs(quality: string, dpi: number, jpeg: number): GsConfig {
-  return {
-    quality,
-    contentType: "auto",
-    colorImageResolution: dpi,
-    grayImageResolution: dpi,
-    monoImageResolution: 300,
-    downsampling: "Bicubic",
-    embedFonts: true,
-    optimizeFonts: true,
-    jpegQuality: jpeg,
+/** Run Ghostscript once. Aborting ends its worker. */
+export function runCompress(
+  bytes: Uint8Array,
+  rung: CompressRung,
+  { signal, onPage }: { signal?: AbortSignal; onPage?: (page: number, total: number) => void } = {}
+): Promise<Uint8Array> {
+  const { promise, resolve, reject } = Promise.withResolvers<Uint8Array>();
+  const url = URL.createObjectURL(new Blob([bytes as unknown as BlobPart], { type: "application/pdf" }));
+  const worker = new Worker("/background-worker.js");
+  const cleanup = () => {
+    URL.revokeObjectURL(url);
+    worker.terminate();
+    signal?.removeEventListener("abort", onAbort);
   };
-}
-
-export function runCompress(bytes: Uint8Array, config: GsConfig): Promise<Uint8Array> {
-  return new Promise((resolve, reject) => {
-    const blob = new Blob([bytes as unknown as BlobPart], { type: "application/pdf" });
-    const url = URL.createObjectURL(blob);
-    const worker = new Worker("/background-worker.js");
-    const cleanup = () => {
-      URL.revokeObjectURL(url);
-      try {
-        worker.terminate();
-      } catch {}
-    };
-    worker.onmessage = async (e) => {
-      if (e.data?.type === "progress") return;
-      try {
-        if (e.data.error) throw new Error(e.data.error);
-        const buf = await (await fetch(e.data.pdfDataURL)).arrayBuffer();
-        resolve(new Uint8Array(buf));
-      } catch (err) {
-        reject(err);
-      } finally {
-        cleanup();
-      }
-    };
-    worker.onerror = () => {
+  const onAbort = () => {
+    cleanup();
+    reject(new DOMException("Stopped", "AbortError"));
+  };
+  signal?.addEventListener("abort", onAbort);
+  worker.onmessage = async ({ data }) => {
+    if (data?.type === "progress") return onPage?.(data.page, data.total);
+    try {
+      if (data.error) throw new Error(data.error);
+      resolve(new Uint8Array(await (await fetch(data.pdfDataURL)).arrayBuffer()));
+    } catch (err) {
+      reject(err);
+    } finally {
       cleanup();
-      reject(new Error("compression worker failed"));
-    };
-    worker.postMessage({ data: { psDataURL: url, config }, target: "wasm" });
+    }
+  };
+  worker.onerror = () => {
+    cleanup();
+    reject(new Error("Failed to load the compressor."));
+  };
+  worker.postMessage({
+    target: "wasm",
+    data: {
+      psDataURL: url,
+      config: {
+        quality: rung.quality,
+        contentType: "auto",
+        colorImageResolution: rung.dpi,
+        grayImageResolution: rung.dpi,
+        monoImageResolution: 300,
+        embedFonts: true,
+        optimizeFonts: true,
+        jpegQuality: rung.jpeg,
+      },
+    },
   });
+  return promise;
 }
 
 // --- the op registry --------------------------------------------------------
@@ -127,8 +117,7 @@ export const OPS: Record<string, Op> = {
     defaults: { level: "medium" },
     run: async (bytes, params) => {
       const level = (params.level as string) || "medium";
-      const config = COMPRESS_LEVELS[level] ?? COMPRESS_LEVELS.medium;
-      const out = await runCompress(bytes, config);
+      const out = await runCompress(bytes, COMPRESS_PRESETS[level] ?? COMPRESS_PRESETS.medium);
       // never hand back a bigger file than we were given
       return out.byteLength < bytes.byteLength ? out : bytes;
     },

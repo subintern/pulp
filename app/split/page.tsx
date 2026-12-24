@@ -1,16 +1,8 @@
-import type { Metadata } from "next";
-import { ToolShell } from "@/components/ToolShell";
 import { SplitTool } from "@/components/tools/SplitTool";
+import { toolMetadata } from "@/lib/tools";
 
-export const metadata: Metadata = {
-  title: "split — pulp",
-  description: "extract page ranges, explode every page to its own file, or stitch selected ranges back into one PDF. runs entirely in your browser — nothing uploads.",
-};
+export const metadata = toolMetadata("split");
 
 export default function Page() {
-  return (
-    <ToolShell name="split" blurb="extract page ranges, explode every page to its own file, or stitch selected ranges back into one PDF. runs entirely in your browser — nothing uploads.">
-      <SplitTool />
-    </ToolShell>
-  );
+  return <SplitTool />;
 }

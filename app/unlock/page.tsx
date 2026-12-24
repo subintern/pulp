@@ -1,16 +1,8 @@
-import type { Metadata } from "next";
-import { ToolShell } from "@/components/ToolShell";
 import { UnlockTool } from "@/components/tools/UnlockTool";
+import { toolMetadata } from "@/lib/tools";
 
-export const metadata: Metadata = {
-  title: "unlock — pulp",
-  description: "remove a PDF password you know — rebuilds the file unencrypted, on your device. nothing uploads.",
-};
+export const metadata = toolMetadata("unlock");
 
 export default function Page() {
-  return (
-    <ToolShell name="unlock" blurb="remove a password you know — the output is unencrypted. the password never leaves your device.">
-      <UnlockTool />
-    </ToolShell>
-  );
+  return <UnlockTool />;
 }

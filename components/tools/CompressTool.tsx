@@ -1,224 +1,83 @@
 "use client";
 
-import { useRef, useState } from "react";
-import { Dropzone } from "@/components/Dropzone";
-import { download, formatSize, isPdf } from "@/lib/pdf";
-import { TARGET_LADDER as SHARED_LADDER } from "@/lib/ops";
-import { useSrcParam } from "@/lib/src-param";
-
-// Presets + target-size ladder ported from the reference implementation.
-const PRESETS = {
-  light: { label: "light", hint: "~20–30% smaller · 300 DPI print quality", preset: "/printer", color: 300, gray: 300, jpeg: 80 },
-  medium: { label: "medium", hint: "~40–50% smaller · 150 DPI email & sharing", preset: "/ebook", color: 150, gray: 150, jpeg: 60 },
-  heavy: { label: "heavy", hint: "~60–70% smaller · 72 DPI smallest size", preset: "/screen", color: 72, gray: 72, jpeg: 40 },
-} as const;
-
-// The ladder itself lives in lib/ops.ts so the CLI's `compress --target` walks
-// the exact same rungs as this tool does.
-const TARGET_LADDER: GsConfig[] = SHARED_LADDER.map((rung) => ({
-  preset: rung.quality,
-  color: rung.dpi,
-  gray: rung.dpi,
-  jpeg: rung.jpeg,
-}));
-
-type PresetKey = keyof typeof PRESETS;
-
-interface GsConfig {
-  preset: string;
-  color: number;
-  gray: number;
-  jpeg: number;
-}
-
-function gsConfig(c: GsConfig) {
-  return {
-    quality: c.preset,
-    contentType: "auto",
-    colorImageResolution: c.color,
-    grayImageResolution: c.gray,
-    monoImageResolution: 300,
-    downsampling: "Bicubic",
-    embedFonts: true,
-    optimizeFonts: true,
-    jpegQuality: c.jpeg,
-  };
-}
+import { useEffect } from "react";
+import { useDesk, useKept } from "@/components/Desk";
+import { Pages } from "@/components/Pages";
+import { Act, Layout, PanelHead, useJob, Workspace } from "@/components/Workspace";
+import { Field, Picks, Segment } from "@/components/ui";
+import { formatSize } from "@/lib/pdf";
+import { COMPRESS_PRESETS } from "@/lib/ops";
+import { bytesOf, primeCompressor, shrink, shrinkTo } from "@/lib/engine";
 
 export function CompressTool() {
-  const [file, setFile] = useState<File | null>(null);
-  const [mode, setMode] = useState<"level" | "target">("level");
-  const [level, setLevel] = useState<PresetKey>("medium");
-  const [targetMb, setTargetMb] = useState("2");
-  const [busy, setBusy] = useState(false);
-  const [progress, setProgress] = useState("");
-  const [msg, setMsg] = useState("");
-  const workerRef = useRef<Worker | null>(null);
+  return <Workspace slug="compress">{({ file }) => <Compress file={file} />}</Workspace>;
+}
 
-  useSrcParam((f) => {
-    if (isPdf(f)) {
-      setFile(f);
-      setMsg(`loaded — ${formatSize(f.size)}`);
-    }
-  });
+function Compress({ file }: { file: File }) {
+  const desk = useDesk();
+  const job = useJob();
+  const [mode, setMode] = useKept<"level" | "target">("compress.mode", "level");
+  const [level, setLevel] = useKept<"light" | "medium" | "heavy">("compress.level", "medium");
+  const [mb, setMb] = useKept("compress.mb", "1");
+  const target = parseFloat(mb.replace(",", ".")) * 1024 * 1024;
+  const validTarget = target > 0;
 
-  const runGs = (
-    bytes: ArrayBuffer,
-    config: ReturnType<typeof gsConfig>
-  ): Promise<{ bytes: Uint8Array; size: number; wasFallback: boolean }> =>
-    new Promise((resolve, reject) => {
-      const blob = new Blob([bytes], { type: "application/pdf" });
-      const url = URL.createObjectURL(blob);
-      const worker = new Worker("/background-worker.js");
-      workerRef.current = worker;
-      const cleanup = () => {
-        URL.revokeObjectURL(url);
-        try {
-          worker.terminate();
-        } catch {}
-        if (workerRef.current === worker) workerRef.current = null;
-      };
-      worker.onmessage = async (e) => {
-        if (e.data?.type === "progress") {
-          setProgress(`page ${e.data.page}${e.data.total ? ` / ${e.data.total}` : ""}`);
-          return;
-        }
-        try {
-          if (e.data.error) throw new Error(e.data.error);
-          const buf = await (await fetch(e.data.pdfDataURL)).arrayBuffer();
-          resolve({
-            bytes: new Uint8Array(buf),
-            size: buf.byteLength,
-            wasFallback: e.data.wasFallback,
-          });
-        } catch (err) {
-          reject(err);
-        } finally {
-          cleanup();
-        }
-      };
-      worker.onerror = () => {
-        cleanup();
-        reject(new Error("compression worker failed"));
-      };
-      worker.postMessage({ data: { psDataURL: url, config }, target: "wasm" });
+  // fetch the compressor while the visitor is still choosing
+  useEffect(() => void primeCompressor().catch(() => {}), []);
+
+  const run = () =>
+    job.start(async (ctx) => {
+      const input = await bytesOf(file);
+      const out = mode === "level" ? await shrink(input, COMPRESS_PRESETS[level], ctx) : await shrinkTo(input, target, ctx);
+      if (out.length >= file.size) {
+        throw new Error(
+          mode === "target" && file.size <= target
+            ? `It is already ${formatSize(file.size)}, under your ${mb} MB.`
+            : level === "heavy" || mode === "target"
+              ? "This PDF is already as small as pulp can make it."
+              : "This PDF is already packed tighter than that. Try “Smallest file”."
+        );
+      }
+      const missed = mode === "target" && out.length > target;
+      desk.commit(new File([out as BlobPart], file.name, { type: "application/pdf" }), {
+        slug: "compress",
+        edit: "compress",
+        title: `${Math.round((1 - out.length / file.size) * 100)}% smaller`,
+        sizes: [file.size, out.length],
+        note: missed ? `This is the smallest pulp can make it, still over ${mb} MB. Splitting it in two would get you there.` : undefined,
+      });
     });
 
-  const run = async () => {
-    if (!file) return;
-    setBusy(true);
-    setMsg("");
-    try {
-      const input = await file.arrayBuffer();
-      let result: { bytes: Uint8Array; size: number; wasFallback: boolean };
-      let reachedTarget = true;
-
-      if (mode === "target") {
-        const target = parseFloat(targetMb) * 1024 * 1024;
-        let last = null;
-        for (let i = 0; i < TARGET_LADDER.length; i++) {
-          setProgress(`attempt ${i + 1}/${TARGET_LADDER.length}…`);
-          last = await runGs(input, gsConfig(TARGET_LADDER[i]));
-          if (last.size <= target) break;
-        }
-        result = last!;
-        reachedTarget = result.size <= target;
-      } else {
-        const p = PRESETS[level];
-        result = await runGs(input, gsConfig(p));
-      }
-
-      const noGain = result.wasFallback || result.size >= file.size;
-      const name = noGain ? file.name : `compressed_${file.name}`;
-      download(result.bytes, name, "application/pdf");
-      const pct = file.size ? (((file.size - result.size) / file.size) * 100).toFixed(1) : "0";
-      setMsg(
-        noGain
-          ? "already well-compressed — original returned unchanged"
-          : `${formatSize(file.size)} → ${formatSize(result.size)} (${pct}% smaller${reachedTarget ? "" : ", target not reached"}) ✓`
-      );
-    } catch (e) {
-      setMsg(`compress failed: ${(e as Error).message}`);
-    } finally {
-      setBusy(false);
-      setProgress("");
-    }
-  };
-
   return (
-    <div className="space-y-6">
-      <Dropzone
-        accept="application/pdf"
-        label="add a PDF to compress"
-        onFiles={(fs) => {
-          if (isPdf(fs[0])) {
-            setFile(fs[0]);
-            setMsg(`loaded — ${formatSize(fs[0].size)}`);
-          }
-        }}
+    <Layout stage={<Pages file={file} />} act={<Act job={job} label="Make it smaller" disabled={mode === "target" && !validTarget} why="Type a size in MB." onRun={run} />}>
+      <PanelHead slug="compress" />
+      <Segment
+        label="Choose by"
+        showLabel={false}
+        value={mode}
+        options={[
+          { value: "level", label: "By quality" },
+          { value: "target", label: "By size" },
+        ]}
+        onChange={setMode}
       />
-      {file && (
+      {mode === "level" ? (
+        <Picks
+          label="Quality"
+          value={level}
+          options={[
+            { value: "light", title: "Best quality", hint: "For printing", aside: "300 dpi" },
+            { value: "medium", title: "Balanced", hint: "For email and reading on screen", aside: "150 dpi" },
+            { value: "heavy", title: "Smallest file", hint: "Pictures get softer", aside: "72 dpi" },
+          ]}
+          onChange={setLevel}
+        />
+      ) : (
         <>
-          <div className="flex gap-px bg-border border border-border text-xs">
-            <button
-              onClick={() => setMode("level")}
-              className={`flex-1 px-4 py-2 ${mode === "level" ? "bg-primary text-primary-foreground" : "bg-card hover:bg-secondary"}`}
-            >
-              quality level
-            </button>
-            <button
-              onClick={() => setMode("target")}
-              className={`flex-1 px-4 py-2 ${mode === "target" ? "bg-primary text-primary-foreground" : "bg-card hover:bg-secondary"}`}
-            >
-              target size
-            </button>
-          </div>
-          {mode === "level" ? (
-            <div className="space-y-px bg-border border border-border">
-              {(Object.keys(PRESETS) as PresetKey[]).map((k) => (
-                <button
-                  key={k}
-                  onClick={() => setLevel(k)}
-                  className={`w-full text-left px-4 py-3 text-xs ${level === k ? "bg-secondary border-l-2 border-accent" : "bg-card hover:bg-secondary"}`}
-                >
-                  <span className="font-semibold">{PRESETS[k].label}</span>
-                  <span className="text-muted-foreground ml-3">{PRESETS[k].hint}</span>
-                </button>
-              ))}
-            </div>
-          ) : (
-            <div className="flex items-center gap-3 text-sm">
-              <span className="text-muted-foreground text-xs">target:</span>
-              {["1", "2", "5"].map((v) => (
-                <button
-                  key={v}
-                  onClick={() => setTargetMb(v)}
-                  className={`px-4 py-1 border text-xs ${targetMb === v ? "border-accent text-accent" : "border-border hover:border-accent"}`}
-                >
-                  {v} MB
-                </button>
-              ))}
-              <input
-                value={targetMb}
-                onChange={(e) => setTargetMb(e.target.value)}
-                className="w-20 bg-card border border-border px-2 py-1 text-xs focus:border-accent outline-none"
-              />
-              <span className="text-xs text-muted-foreground">MB</span>
-            </div>
-          )}
-          <button
-            onClick={run}
-            disabled={busy}
-            className="bg-primary text-primary-foreground px-6 py-2 text-sm disabled:opacity-40"
-          >
-            {busy ? `compressing… ${progress}` : "compress"}
-          </button>
-          <p className="text-xs text-muted-foreground">
-            first run downloads a ~14 MB ghostscript wasm build (cached after).
-          </p>
+          <Segment label="Has to fit in" value={mb} options={["1", "2", "5", "10"].map((v) => ({ value: v, label: `${v} MB` }))} onChange={setMb} />
+          <Field label="Or another size, in MB">{(id) => <input id={id} className="field" inputMode="decimal" value={mb} onChange={(e) => setMb(e.target.value)} />}</Field>
         </>
       )}
-      {msg && <p className="text-xs text-muted-foreground">{msg}</p>}
-    </div>
+    </Layout>
   );
 }

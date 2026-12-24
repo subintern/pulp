@@ -1,0 +1,158 @@
+// The open documents: one pdf.js handle per file and a small cache of rendered
+// pages, shared by every tool, so moving between tools never re-reads the file.
+// Only imported after a file arrives.
+
+import type { PDFDocumentProxy } from "pdfjs-dist";
+import { loadPdfjs } from "@/lib/pdf";
+import type { DocInfo } from "@/lib/files";
+
+const MAX_DOCS = 8;
+const docs = new Map<File, Promise<PDFDocumentProxy>>();
+const passwords = new WeakMap<File, string>();
+const infos = new WeakMap<File, Promise<DocInfo>>();
+
+/** Remember the password of a file the visitor just locked or opened. */
+export function setPassword(file: File, password: string) {
+  passwords.set(file, password);
+  docs.delete(file);
+}
+
+export function openDoc(file: File): Promise<PDFDocumentProxy> {
+  const hit = docs.get(file);
+  if (hit) {
+    docs.delete(file);
+    docs.set(file, hit);
+    return hit;
+  }
+  const opening = (async () => {
+    const pdfjs = await loadPdfjs();
+    return pdfjs.getDocument({ data: await file.arrayBuffer(), password: passwords.get(file) }).promise;
+  })();
+  docs.set(file, opening);
+  opening.catch(() => docs.delete(file));
+  if (docs.size > MAX_DOCS) {
+    const [oldFile, old] = docs.entries().next().value!;
+    docs.delete(oldFile);
+    old.then((d) => d.destroy()).catch(() => {});
+  }
+  return opening;
+}
+
+export function getInfo(file: File): Promise<DocInfo> {
+  const hit = infos.get(file);
+  if (hit) return hit;
+  const reading = (async (): Promise<DocInfo> => {
+    const none: DocInfo = { pages: 0, sizes: [], locked: false, restricted: false, hasText: false, broken: false };
+    let doc: PDFDocumentProxy;
+    try {
+      doc = await openDoc(file);
+    } catch (e) {
+      return (e as Error).name === "PasswordException" ? { ...none, locked: true } : { ...none, broken: true };
+    }
+    const sizes: [number, number][] = [];
+    let chars = 0;
+    for (let i = 1; i <= doc.numPages; i++) {
+      if (i > 80) {
+        sizes.push(sizes[0]); // corrected when the page is drawn
+        continue;
+      }
+      const page = await doc.getPage(i);
+      const vp = page.getViewport({ scale: 1 });
+      sizes.push([vp.width, vp.height]);
+      if (i <= 3 && chars < 20) {
+        const { items } = await page.getTextContent();
+        for (const it of items) if ("str" in it) chars += it.str.trim().length;
+      }
+    }
+    const allowed = await doc.getPermissions();
+    return { pages: doc.numPages, sizes, locked: false, restricted: allowed !== null, hasText: chars >= 20, broken: false };
+  })();
+  infos.set(file, reading);
+  return reading;
+}
+
+/** Files pulp locked itself: they open here, but other tools cannot edit them. */
+export function markLocked(file: File, info: DocInfo, password: string) {
+  setPassword(file, password);
+  infos.set(file, Promise.resolve({ ...info, restricted: true }));
+}
+
+// --- drawn pages --------------------------------------------------------------
+
+const drawn = new Map<string, HTMLCanvasElement>();
+const ids = new WeakMap<File, number>();
+let nextId = 1;
+let area = 0;
+let running = 0;
+const waiting: (() => void)[] = [];
+
+async function slot<T>(fn: () => Promise<T>): Promise<T> {
+  if (running >= 2) await new Promise<void>((r) => waiting.unshift(r)); // newest request first: it is what is on screen
+  running++;
+  try {
+    return await fn();
+  } finally {
+    running--;
+    waiting.shift()?.();
+  }
+}
+
+function key(file: File, page: number, px: number) {
+  let id = ids.get(file);
+  if (!id) ids.set(file, (id = nextId++));
+  return `${id}:${page}:${px}`;
+}
+
+const bucket = (px: number) => Math.min(2400, Math.ceil(px / 200) * 200);
+
+export function cachedPage(file: File, page: number, px: number) {
+  return drawn.get(key(file, page, bucket(px)));
+}
+
+/** Draw page `page` (from 1) about `px` device pixels wide. */
+export function drawPage(file: File, page: number, px: number, wanted: () => boolean): Promise<HTMLCanvasElement | null> {
+  const w = bucket(px);
+  const k = key(file, page, w);
+  const hit = drawn.get(k);
+  if (hit) {
+    drawn.delete(k);
+    drawn.set(k, hit);
+    return Promise.resolve(hit);
+  }
+  return slot(async () => {
+    if (!wanted()) return null;
+    const again = drawn.get(k);
+    if (again) return again;
+    const canvas = await rasterPage(await openDoc(file), page, { width: w });
+    drawn.set(k, canvas);
+    area += canvas.width * canvas.height;
+    const budget = matchMedia("(pointer: coarse)").matches ? 36e6 : 110e6;
+    for (const [old, c] of drawn) {
+      if (area <= budget || old === k) break;
+      drawn.delete(old);
+      area -= c.width * c.height;
+    }
+    return canvas;
+  });
+}
+
+/** Draw one page to a fresh canvas, by scale (1 = 72 dpi) or by width. */
+export async function rasterPage(doc: PDFDocumentProxy, n: number, size: { scale: number } | { width: number }) {
+  const page = await doc.getPage(n);
+  const scale = "scale" in size ? size.scale : size.width / page.getViewport({ scale: 1 }).width;
+  const viewport = page.getViewport({ scale });
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(viewport.width));
+  canvas.height = Math.max(1, Math.round(viewport.height));
+  const canvasContext = canvas.getContext("2d", { alpha: false })!;
+  canvasContext.fillStyle = "#fff";
+  canvasContext.fillRect(0, 0, canvas.width, canvas.height);
+  await page.render({ canvasContext, viewport } as Parameters<typeof page.render>[0]).promise;
+  return canvas;
+}
+
+export async function encodeCanvas(canvas: HTMLCanvasElement, type: string, quality: number): Promise<Uint8Array> {
+  const blob = await new Promise<Blob | null>((r) => canvas.toBlob(r, type, quality));
+  if (!blob) throw new Error("The picture was too large for this browser.");
+  return new Uint8Array(await blob.arrayBuffer());
+}

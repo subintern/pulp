@@ -1,78 +1,64 @@
 "use client";
 
-import { useState } from "react";
-import { Dropzone } from "@/components/Dropzone";
-import { formatSize } from "@/lib/pdf";
-
-interface Print {
-  name: string;
-  size: number;
-  sha256: string;
-  sha1: string;
-}
-
-async function hex(algo: string, buf: ArrayBuffer): Promise<string> {
-  const d = await crypto.subtle.digest(algo, buf);
-  return Array.from(new Uint8Array(d))
-    .map((b) => b.toString(16).padStart(2, "0"))
-    .join("");
-}
+import { useEffect, useState } from "react";
+import { useDesk } from "@/components/Desk";
+import { Pages } from "@/components/Pages";
+import { copyText, FileCard, Layout, PanelHead, Workspace } from "@/components/Workspace";
+import { Icon, Note } from "@/components/ui";
+import { kindOf } from "@/lib/files";
 
 export function FingerprintTool() {
-  const [print, setPrint] = useState<Print | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState("");
-  const [copied, setCopied] = useState("");
+  return <Workspace slug="fingerprint">{({ file, info }) => <Fingerprint file={file} opens={kindOf(file) === "image" || (kindOf(file) === "pdf" && !info?.locked && !info?.broken)} />}</Workspace>;
+}
 
-  const run = async (f: File) => {
-    setBusy(true);
-    setMsg("");
-    setPrint(null);
-    try {
-      const buf = await f.arrayBuffer();
-      const [sha256, sha1] = await Promise.all([hex("SHA-256", buf), hex("SHA-1", buf)]);
-      setPrint({ name: f.name, size: f.size, sha256, sha1 });
-    } catch (e) {
-      setMsg(`failed: ${(e as Error).message}`);
-    } finally {
-      setBusy(false);
-    }
-  };
+async function hex(algorithm: string, bytes: ArrayBuffer) {
+  return [...new Uint8Array(await crypto.subtle.digest(algorithm, bytes))].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
 
-  const copy = (label: string, v: string) => {
-    navigator.clipboard.writeText(v);
-    setCopied(label);
-    setTimeout(() => setCopied(""), 1200);
-  };
-
-  const row = (label: string, v: string, mono = true) => (
-    <div className="border border-border bg-card p-3 text-xs space-y-1">
-      <div className="flex items-center justify-between text-muted-foreground">
-        <span>{label}</span>
-        <button onClick={() => copy(label, v)} className="hover:text-accent">
-          {copied === label ? "copied ✓" : "copy"}
-        </button>
-      </div>
-      <div className={`break-all ${mono ? "font-mono" : ""}`}>{v}</div>
-    </div>
-  );
-
+function Fingerprint({ file, opens }: { file: File; opens: boolean }) {
+  const { toast } = useDesk();
+  const [prints, setPrints] = useState<[string, string][] | null>(null);
+  const [check, setCheck] = useState("");
+  const secure = typeof crypto !== "undefined" && !!crypto.subtle;
+  useEffect(() => {
+    if (!secure) return;
+    let live = true;
+    setPrints(null);
+    void file.arrayBuffer().then(async (b) => {
+      const all: [string, string][] = [["SHA-256", await hex("SHA-256", b)], ["SHA-1", await hex("SHA-1", b)]];
+      if (live) setPrints(all);
+    });
+    return () => {
+      live = false;
+    };
+  }, [file, secure]);
+  const typed = check.trim().toLowerCase();
+  const match = typed && prints?.some(([, v]) => v === typed);
   return (
-    <div className="space-y-6">
-      <Dropzone accept="*/*" label={busy ? "hashing…" : "drop any file to fingerprint"} onFiles={(fs) => fs[0] && run(fs[0])} />
-      {print && (
-        <div className="space-y-2">
-          {row("file", print.name, false)}
-          {row("size", `${formatSize(print.size)} (${print.size.toLocaleString()} bytes)`, false)}
-          {row("SHA-256", print.sha256)}
-          {row("SHA-1", print.sha1)}
+    <Layout stage={opens ? <Pages file={file} /> : <FileCard file={file} />}>
+      <PanelHead slug="fingerprint" />
+      {!secure && <Note>Fingerprints need a secure page. Open pulp over https.</Note>}
+      {prints?.map(([name, v]) => (
+        <div key={name}>
+          <div className="label items-center">
+            {name}
+            <button
+              className="icon-btn -my-2"
+              aria-label={`Copy ${name}`}
+              onClick={async () => toast((await copyText(v)) ? `${name} copied` : "This browser blocked copying")}
+            >
+              <Icon name="copy" size={17} />
+            </button>
+          </div>
+          <p className="field break-all py-3 font-mono text-[13px]">{v}</p>
         </div>
-      )}
-      {msg && <p className="text-xs text-muted-foreground">{msg}</p>}
-      <p className="text-xs text-muted-foreground">
-        computes cryptographic hashes to verify a file hasn&rsquo;t changed or been tampered with. the file
-        is read locally — nothing is uploaded.
-      </p>
-    </div>
+      ))}
+      <p className="text-[14.5px] tabular-nums text-muted-foreground">{file.size.toLocaleString("en")} bytes</p>
+      <div>
+        <label className="label" htmlFor="fp-check">Compare with one you were given</label>
+        <input id="fp-check" className="field font-mono !text-[14px]" value={check} onChange={(e) => setCheck(e.target.value)} autoComplete="off" spellCheck={false} />
+        {typed && prints && <p role="status" className={`mt-2 text-[15px] font-semibold ${match ? "" : "text-destructive"}`}>{match ? "Same file." : "Different file, or a different kind of fingerprint."}</p>}
+      </div>
+    </Layout>
   );
 }

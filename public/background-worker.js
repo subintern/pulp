@@ -148,7 +148,21 @@ function buildGhostscriptArgs(config) {
     args.push(embedFonts ? "-dEmbedAllFonts=true" : "-dEmbedAllFonts=false");
   }
 
-  args.push("-sOutputFile=output.pdf", "input.pdf");
+  // Ghostscript copies existing JPEGs through (or stores them raw) unless told
+  // to re-encode, and pdfwrite ignores -dJPEGQ. Without these three switches and
+  // the QFactor a photo scan came out larger than it went in.
+  const s = jpegQuality < 50 ? 5000 / jpegQuality : 200 - 2 * jpegQuality;
+  const dict = `<< /QFactor ${(s / 100).toFixed(2)} /Blend 1 /HSamples [2 1 1 2] /VSamples [2 1 1 2] >>`;
+  args.push(
+    "-dPassThroughJPEGImages=false",
+    "-dColorImageDownsampleThreshold=1.0",
+    "-dGrayImageDownsampleThreshold=1.0",
+    "-sOutputFile=output.pdf",
+    "-c",
+    `<< /ColorImageDict ${dict} /GrayImageDict ${dict} >> setdistillerparams`,
+    "-f",
+    "input.pdf"
+  );
   return args;
 }
 

@@ -1,16 +1,8 @@
-import type { Metadata } from "next";
-import { ToolShell } from "@/components/ToolShell";
-import { ScanTool } from "@/components/tools/ScanTool";
+import { ScanTool } from "@/components/tools/PhotoTools";
+import { toolMetadata } from "@/lib/tools";
 
-export const metadata: Metadata = {
-  title: "scan — pulp",
-  description: "turn phone photos of documents into a clean scanned PDF — enhance presets, all in your browser.",
-};
+export const metadata = toolMetadata("scan");
 
 export default function Page() {
-  return (
-    <ToolShell name="scan" blurb="turn phone photos of documents into a clean, high-contrast scanned PDF. nothing uploads.">
-      <ScanTool />
-    </ToolShell>
-  );
+  return <ScanTool />;
 }

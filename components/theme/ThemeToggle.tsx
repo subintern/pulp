@@ -6,7 +6,7 @@ import { flushSync } from "react-dom";
 
 type ThemeName = "light" | "dark";
 
-type ViewTransitionLike = { ready: Promise<void> };
+type ViewTransitionLike = { ready: Promise<void>; finished?: Promise<void> };
 type DocumentWithStartViewTransition = Document & {
   startViewTransition?: (update: () => void) => ViewTransitionLike;
 };
@@ -33,8 +33,22 @@ function applyThemeClass(theme: ThemeName) {
   root.style.colorScheme = theme;
 }
 
-function getTransitionRadius(x: number, y: number) {
-  return Math.hypot(Math.max(x, window.innerWidth - x), Math.max(y, window.innerHeight - y));
+// Percentage-based geometry: Chromium can misplace pixel clip-path coordinates
+// by 1/devicePixelRatio when compositing the root snapshot on high-DPI displays,
+// so both the origin and radius are expressed relative to the viewport.
+function getRevealGeometry(button: HTMLElement) {
+  const rect = button.getBoundingClientRect();
+  const x = rect.left + rect.width / 2;
+  const y = rect.top + rect.height / 2;
+  const xPercent = (x / window.innerWidth) * 100;
+  const yPercent = (y / window.innerHeight) * 100;
+  const radius = Math.hypot(
+    Math.max(x, window.innerWidth - x),
+    Math.max(y, window.innerHeight - y),
+  );
+  const percentageReference = Math.hypot(window.innerWidth, window.innerHeight) / Math.SQRT2;
+  const radiusPercent = (radius / percentageReference) * 100;
+  return { xPercent, yPercent, radiusPercent };
 }
 
 export function ThemeToggle() {
@@ -58,8 +72,9 @@ export function ThemeToggle() {
       return;
     }
 
-    const { clientX, clientY } = event;
-    const endRadius = getTransitionRadius(clientX, clientY);
+    // Anchor on the button's center, not the pointer: keyboard activation
+    // reports (0,0) and clicks can land off-center.
+    const { xPercent, yPercent, radiusPercent } = getRevealGeometry(event.currentTarget);
     const documentWithTransition = document as DocumentWithStartViewTransition;
     const transition = documentWithTransition.startViewTransition?.(() => {
       flushSync(() => {
@@ -75,13 +90,35 @@ export function ThemeToggle() {
       return;
     }
 
+    // Suppress descendant color/hover transitions while the reveal repaints the
+    // whole page; restored when the view transition settles (or on a timeout
+    // fallback slightly longer than the animation).
+    const root = document.documentElement;
+    root.setAttribute("data-theme-anim", "");
+    let cleared = false;
+    const clearAnimFlag = () => {
+      if (cleared) return;
+      cleared = true;
+      root.removeAttribute("data-theme-anim");
+    };
+    const animFlagTimeout = window.setTimeout(clearAnimFlag, THEME_TRANSITION_DURATION_MS + 150);
+    void transition.finished
+      ?.then(() => {
+        window.clearTimeout(animFlagTimeout);
+        clearAnimFlag();
+      })
+      .catch(() => {
+        window.clearTimeout(animFlagTimeout);
+        clearAnimFlag();
+      });
+
     void transition.ready
       .then(() => {
         document.documentElement.animate(
           {
             clipPath: [
-              `circle(0px at ${clientX}px ${clientY}px)`,
-              `circle(${endRadius}px at ${clientX}px ${clientY}px)`,
+              `circle(0% at ${xPercent}% ${yPercent}%)`,
+              `circle(${radiusPercent}% at ${xPercent}% ${yPercent}%)`,
             ],
           },
           {

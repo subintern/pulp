@@ -1,0 +1,481 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import Bot from "./Bot";
+import { useDesk, useInfo, saveName, type Done } from "./Desk";
+import { Drop } from "./Drop";
+import { Finder, ToolRow } from "./Finder";
+import { Pages } from "./Pages";
+import { Icon, Note, Segment } from "./ui";
+import { download, formatSize } from "@/lib/pdf";
+import { kindOf, KIND_NAME, suggest, type DocInfo } from "@/lib/files";
+import { tool, type Kind } from "@/lib/tools";
+import type { JobContext } from "@/lib/engine";
+
+// --- running something ----------------------------------------------------------
+
+export interface Job {
+  running: boolean;
+  label: string;
+  /** 0..1, or undefined when the length is unknown */
+  done?: number;
+  error: string;
+  start: (work: (ctx: JobContext) => Promise<void>) => Promise<void>;
+  cancel: () => void;
+}
+
+export function useJob(): Job {
+  const { setBusy } = useDesk();
+  const [state, setState] = useState<{ running: boolean; label: string; done?: number; error: string }>({ running: false, label: "", error: "" });
+  const stop = useRef<AbortController | null>(null);
+
+  useEffect(
+    () => () => {
+      stop.current?.abort();
+      setBusy(false);
+    },
+    [setBusy]
+  );
+
+  const start = useCallback(
+    async (work: (ctx: JobContext) => Promise<void>) => {
+      stop.current?.abort();
+      const ctl = new AbortController();
+      stop.current = ctl;
+      setBusy(true);
+      setState({ running: true, label: "Working", error: "" });
+      let error = "";
+      try {
+        await work({
+          signal: ctl.signal,
+          progress: (label, done) => {
+            if (!ctl.signal.aborted) setState({ running: true, label, done, error: "" });
+          },
+        });
+      } catch (e) {
+        if (!ctl.signal.aborted) error = (await import("@/lib/engine")).explain(e);
+      }
+      if (stop.current !== ctl) return;
+      stop.current = null;
+      setBusy(false);
+      setState({ running: false, label: "", error });
+    },
+    [setBusy]
+  );
+  const cancel = useCallback(() => {
+    stop.current?.abort();
+    stop.current = null;
+    setBusy(false);
+    setState({ running: false, label: "", error: "" });
+  }, [setBusy]);
+
+  return { ...state, start, cancel };
+}
+
+/** The one main button. While it works it turns into progress with a way out. */
+export function Act({ job, label, onRun, disabled, why }: { job: Job; label: string; onRun: () => void; disabled?: boolean; why?: string }) {
+  return (
+    <div className="act">
+      {job.error && (
+        <p role="alert" className="mb-3 flex gap-2.5 rounded-2xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-[14.5px] leading-snug">
+          <Icon name="triangle-alert" size={19} className="mt-px shrink-0 text-destructive" />
+          {job.error}
+        </p>
+      )}
+      {job.running ? (
+        <div className="job" role="progressbar" aria-label={job.label} aria-valuenow={job.done === undefined ? undefined : Math.round(job.done * 100)}>
+          <div className="job-fill" data-unknown={job.done === undefined ? "" : undefined} style={job.done === undefined ? undefined : { transform: `scaleX(${job.done})` }} />
+          <span>
+            {job.label}
+            {job.done !== undefined && `, ${Math.round(job.done * 100)}%`}
+          </span>
+          <button onClick={job.cancel}>Cancel</button>
+        </div>
+      ) : (
+        <>
+          {disabled && why && <p className="mb-2 text-center text-[13.5px] text-muted-foreground">{why}</p>}
+          <button className="btn-primary" data-main onClick={onRun} disabled={disabled}>
+            {label}
+          </button>
+        </>
+      )}
+    </div>
+  );
+}
+
+// --- layout ----------------------------------------------------------------------
+
+/**
+ * Document on the left, one panel on the right. `strip`: the pages are there to
+ * look at (a swipeable row on phones). `flow`: the pages are what you work on.
+ */
+export function Layout({ stage, mode = "strip", children, act }: { stage: ReactNode; mode?: "strip" | "flow"; children: ReactNode; act?: ReactNode }) {
+  return (
+    <main className="desk-main" data-mode={mode}>
+      <div className="stage">{stage}</div>
+      <section className="panel">
+        <div className="panel-body">{children}</div>
+        {act}
+      </section>
+    </main>
+  );
+}
+
+export function PanelHead({ slug, title }: { slug?: string; title?: string }) {
+  const { go } = useDesk();
+  return (
+    <div className="-mb-1 flex items-center gap-1">
+      {slug && (
+        <button className="icon-btn -ml-2.5 shrink-0" aria-label="Back to all next steps" onClick={() => void go("")}>
+          <Icon name="arrow-left" />
+        </button>
+      )}
+      <h1 className="font-display text-[23px] font-bold leading-tight tracking-[-0.015em]">{title ?? (slug && tool(slug).name)}</h1>
+    </div>
+  );
+}
+
+export interface Ready {
+  file: File;
+  /** null while the PDF is being read, and always null for other files */
+  info: DocInfo | null;
+}
+
+/**
+ * Everything around a tool: asks for a file when there is none, explains when
+ * the open file does not fit, and shows the result when the tool is finished.
+ */
+export function Workspace({ slug, children }: { slug: string; children: (r: Ready) => ReactNode }) {
+  const desk = useDesk();
+  const { file, done, arrival } = desk;
+  const t = tool(slug);
+  const info = useInfo(file);
+
+  if (!file || arrival) return <ToolFront slug={slug} />;
+  if (done && done.slug === slug) return <Result key={done.title + file.size} done={done} />;
+  const kind = kindOf(file);
+  if (!t.accepts.includes(kind)) return <Mismatch slug={slug} kind={kind} />;
+  if (kind === "pdf" && info && !t.opensLocked && (info.locked || info.restricted)) return <Locked slug={slug} info={info} />;
+  if (kind === "pdf" && info?.broken && slug !== "repair" && !t.accepts.includes("other")) {
+    return (
+      <Layout stage={<Empty text="This PDF does not open." />}>
+        <PanelHead slug={slug} />
+        <Note>The file is damaged, so there are no pages to work on. Rebuilding it often helps.</Note>
+        <ToolRow card tool={tool("repair")} />
+      </Layout>
+    );
+  }
+  return <>{children({ file, info })}</>;
+}
+
+/** Tools that have something to show before there is a file. */
+export const OPENS_EMPTY = new Set(["create", "share"]);
+
+/** The frame for those: a result when there is one, otherwise the tool itself. */
+export function OpenWorkspace({ slug, children }: { slug: string; children: (file: File | null) => ReactNode }) {
+  const { file, done } = useDesk();
+  return done?.slug === slug ? <Result done={done} /> : <>{children(file)}</>;
+}
+
+const WANTS: Record<string, string> = { pdf: "a PDF", image: "a photo", word: "a Word file", excel: "an Excel file", csv: "a CSV file", other: "any file" };
+
+function ToolFront({ slug }: { slug: string }) {
+  const t = tool(slug);
+  const want = t.accepts.includes("other") ? "other" : t.accepts[0];
+  const many = t.many && want !== "other";
+  return (
+    <main className="mx-auto w-full max-w-[1120px] px-4 pb-16 sm:px-6">
+      <Drop title={t.name} button={many ? (want === "pdf" ? "Choose PDFs" : "Choose photos") : `Choose ${WANTS[want]}`}>
+        <p className="max-w-[46ch] text-[17px] leading-relaxed text-muted-foreground">{t.about}</p>
+      </Drop>
+      <Facts />
+    </main>
+  );
+}
+
+export function Facts() {
+  return <p className="mt-4 text-center text-[14px] text-muted-foreground">Files stay on this device. Free, no account.</p>;
+}
+
+function Mismatch({ slug, kind }: { slug: string; kind: Kind }) {
+  const desk = useDesk();
+  const t = tool(slug);
+  const turn = { image: "images-to-pdf", word: "word-to-pdf", excel: "excel-to-pdf", csv: "csv-to-pdf" }[kind as string];
+  const wantsPdf = t.accepts[0] === "pdf";
+  return (
+    <Layout
+      stage={kind === "pdf" || kind === "image" ? <Pages file={desk.file!} /> : <FileCard file={desk.file!} />}
+      act={
+        <div className="act">
+          <button className="btn-primary" onClick={desk.pick}>
+            Choose {WANTS[t.accepts[0]]}
+          </button>
+        </div>
+      }
+    >
+      <PanelHead slug={slug} />
+      <Note>
+        This tool opens {WANTS[t.accepts[0]].replace(/^an? /, "")}s. You have {kind === "excel" ? "an" : "a"} {KIND_NAME[kind]} open.
+      </Note>
+      {wantsPdf && turn && <ToolRow card tool={tool(turn)} why="then come back here" />}
+    </Layout>
+  );
+}
+
+function Locked({ slug, info }: { slug: string; info: DocInfo }) {
+  const desk = useDesk();
+  const ours = desk.edits.at(-1) === "encrypt";
+  return (
+    <Layout
+      stage={info.locked ? <Empty icon="lock" text="This PDF needs its password." /> : <Pages file={desk.file!} />}
+      act={
+        ours ? (
+          <div className="act">
+            <button className="btn-primary" onClick={desk.undo}>
+              Take the password off again
+            </button>
+          </div>
+        ) : undefined
+      }
+    >
+      <PanelHead slug={slug} />
+      {ours ? (
+        <Note>Your PDF has a password now, so it can’t be changed. Take it off, make the change, then add it again.</Note>
+      ) : (
+        <>
+          <Note>{info.locked ? "Unlock it first, then carry on here." : "Whoever made this PDF switched editing off. Make an open copy first, then carry on here."}</Note>
+          <ToolRow card tool={tool("unlock")} />
+        </>
+      )}
+    </Layout>
+  );
+}
+
+export function Empty({ text, icon = "file" }: { text: string; icon?: "file" | "lock" }) {
+  return (
+    <div className="grid h-full min-h-[34dvh] place-items-center p-6">
+      <div className="grid justify-items-center gap-3 text-center text-muted-foreground">
+        <Icon name={icon} size={42} />
+        <p className="max-w-[34ch] text-[15.5px]">{text}</p>
+      </div>
+    </div>
+  );
+}
+
+export function FileCard({ file }: { file: File }) {
+  return <Empty text={`${file.name}, ${formatSize(file.size)}`} />;
+}
+
+export function TextStage({ text }: { text: string }) {
+  return (
+    <div className="mx-auto max-w-[860px] p-4 lg:p-7">
+      <pre className="max-h-[52dvh] overflow-auto whitespace-pre-wrap rounded-2xl bg-[var(--raised)] p-5 font-sans text-[15px] leading-relaxed shadow-sm lg:max-h-none">{text}</pre>
+    </div>
+  );
+}
+
+// --- results --------------------------------------------------------------------
+
+export async function copyText(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    // no clipboard on plain http: fall back to a selection copy
+    const area = Object.assign(document.createElement("textarea"), { value: text });
+    document.body.append(area);
+    area.select();
+    const ok = document.execCommand("copy");
+    area.remove();
+    return ok;
+  }
+}
+
+function Result({ done }: { done: Done }) {
+  const desk = useDesk();
+  const file = desk.file!;
+  const info = useInfo(file);
+  const [side, setSide] = useState<"before" | "after">("after");
+  const out = done.output;
+  const name = out?.name ?? saveName(file, desk.edits);
+  const next = suggest(desk.files, desk.active, info)
+    .filter((s) => s.slug !== done.slug && !desk.edits.includes(s.slug))
+    .slice(0, 3);
+  const locked = desk.edits.at(-1) === "encrypt";
+
+  const save = async () => {
+    if (!out) return desk.save();
+    download(out, out.name, out.type);
+    desk.toast(`Saved ${out.name}`);
+  };
+  const ext = name.split(".").pop()!.toLowerCase();
+  const what = { pdf: "PDF", zip: "ZIP", txt: "text file", docx: "Word file", xlsx: "Excel file", jpg: "picture", png: "picture" }[ext] ?? "file";
+
+  return (
+    <Layout
+      stage={
+        done.text !== undefined ? (
+          <TextStage text={done.text || "There is no text in this PDF."} />
+        ) : (
+          <>
+            {done.before && (
+              <div className="sticky top-0 z-10 mx-auto w-[220px] pt-3 lg:pt-4">
+                <Segment
+                  label="Show"
+                  showLabel={false}
+                  value={side}
+                  options={[
+                    { value: "before", label: "Before" },
+                    { value: "after", label: "After" },
+                  ]}
+                  onChange={setSide}
+                />
+              </div>
+            )}
+            <Pages key={side} file={side === "before" && done.before ? done.before : file} />
+          </>
+        )
+      }
+      act={
+        <div className="act">
+          <button className="btn-primary" data-main data-save onClick={save}>
+            <Icon name="download" size={19} />
+            Save {what}
+          </button>
+        </div>
+      }
+    >
+      <div className="flex items-end gap-4">
+        <Bot tint="yellow" size={52} mood="done" />
+        <h1 className="font-display text-[23px] font-bold leading-tight tracking-[-0.015em]" role="status">
+          {done.title}
+        </h1>
+      </div>
+      {done.sizes && <Sizes before={done.sizes[0]} after={done.sizes[1]} />}
+      {done.note && <Note>{done.note}</Note>}
+      <div className="flex flex-wrap gap-2.5">
+        {done.text ? (
+          <button className="btn" onClick={async () => desk.toast((await copyText(done.text!)) ? "Copied" : "Select the text and copy it yourself: this browser blocked it")}>
+            <Icon name="copy" size={17} />
+            Copy text
+          </button>
+        ) : null}
+        <button className="btn" onClick={() => (out ? desk.dismiss() : desk.undo())}>
+          <Icon name="undo-2" size={17} />
+          {out ? "Change settings" : "Undo"}
+        </button>
+      </div>
+      {!locked && next.length > 0 && (
+        <div className="grid gap-2">
+          <h2 className="mt-2 font-display text-[17px] font-bold">Next</h2>
+          {next.map((s) => (
+            <ToolRow key={s.slug} card tool={tool(s.slug)} why={s.why} />
+          ))}
+          <button className="row" style={{ paddingLeft: 14 }} onClick={() => void desk.go("")}>
+            <span className="flex-1 font-medium">Everything else</span>
+            <Icon name="chevron-right" size={18} className="mr-1 text-muted-foreground" />
+          </button>
+        </div>
+      )}
+    </Layout>
+  );
+}
+
+export function Sizes({ before, after }: { before: number; after: number }) {
+  return (
+    <dl className="grid gap-2.5 text-[14.5px] tabular-nums">
+      {(
+        [
+          ["Before", before, "hsl(var(--foreground) / 0.28)"],
+          ["After", after, "var(--tint-green)"],
+        ] as const
+      ).map(([k, n, colour]) => (
+        <div key={k} className="grid grid-cols-[52px_1fr_auto] items-center gap-3">
+          <dt className="text-muted-foreground">{k}</dt>
+          <dd className="h-3 rounded-full" style={{ width: `${Math.max(2, (n / Math.max(before, after)) * 100)}%`, background: colour }} />
+          <dd className="font-semibold">{formatSize(n)}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+// --- the front page -----------------------------------------------------------------
+
+export function Home() {
+  const desk = useDesk();
+  const { file, files, active, arrival } = desk;
+  const info = useInfo(file);
+
+  if (!file || arrival) {
+    return (
+      <main className="mx-auto w-full max-w-[1120px] px-4 pb-10 sm:px-6">
+        <Drop
+          big
+          title={
+            <>
+              <span className="pointer-coarse:hidden">Drop a PDF here</span>
+              <span className="hidden pointer-coarse:inline">Open a PDF</span>
+            </>
+          }
+        >
+          <p className="text-[17px] leading-relaxed text-muted-foreground">Photos, Word, Excel and CSV files work too.</p>
+        </Drop>
+        <Facts />
+        <div className="mt-9">
+          <Finder wide />
+        </div>
+      </main>
+    );
+  }
+  if (desk.edits.at(-1) === "encrypt") {
+    return (
+      <Layout
+        stage={<Pages file={file} />}
+        act={
+          <div className="act">
+            <button className="btn-primary" data-main data-save onClick={() => void desk.save()}>
+              <Icon name="download" size={19} />
+              Save PDF
+            </button>
+          </div>
+        }
+      >
+        <PanelHead title="It has a password now" />
+        <Note>To change it further, take the password off, make the change, then add it again.</Note>
+        <button className="btn w-fit" onClick={desk.undo}>
+          <Icon name="undo-2" size={17} />
+          Take the password off
+        </button>
+      </Layout>
+    );
+  }
+  const kind = kindOf(file);
+  const waiting = kind === "pdf" && !info;
+  const next = suggest(files, active, info);
+  return (
+    <Layout
+      stage={
+        kind === "pdf" ? (
+          info?.locked ? <Empty icon="lock" text="This PDF needs its password." /> : info?.broken ? <Empty text="This PDF does not open. It may be damaged." /> : <Pages file={file} />
+        ) : kind === "image" ? (
+          <Pages file={file} />
+        ) : (
+          <FileCard file={file} />
+        )
+      }
+    >
+      <PanelHead title={files.length > 1 ? `What next with these ${files.length}?` : "What next?"} />
+      {!waiting && (
+        <div className="fade-in grid gap-2">
+          {next.map((s) => (
+            <ToolRow key={s.slug} card tool={tool(s.slug)} why={s.why} />
+          ))}
+        </div>
+      )}
+      <div className="mt-1">
+        <Finder />
+      </div>
+    </Layout>
+  );
+}

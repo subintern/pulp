@@ -1,0 +1,253 @@
+"use client";
+
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useDesk } from "./Desk";
+import { Sheet } from "./Pages";
+import { Icon } from "./ui";
+import { useTouchReorder } from "@/lib/use-touch-reorder";
+
+export interface Card {
+  id: string;
+  file: File;
+  /** page number in its file, from 1 */
+  page: number;
+  size: [number, number];
+  /** degrees added by the visitor; keeps growing so the turn never spins back */
+  turn: number;
+  gone: boolean;
+}
+
+const BOX = 0.78;
+
+/** A page fitted into a fixed box, turned by any number of quarter turns. */
+export function TurnedSheet({ file, page, size, turn }: { file: File; page: number; size: [number, number]; turn: number }) {
+  const r = size[0] / size[1];
+  const sideways = (turn / 90) % 2 !== 0;
+  const shown = Math.min(1, (sideways ? 1 / r : r) / BOX);
+  return (
+    <div className="turned" style={{ aspectRatio: BOX }}>
+      <Sheet
+        file={file}
+        page={page}
+        size={size}
+        style={{ width: `${shown * (sideways ? r : 1) * 100}%`, transform: `rotate(${turn}deg)`, transition: "transform 240ms var(--ease-out), width 240ms var(--ease-out)" }}
+      />
+    </div>
+  );
+}
+
+const plural = (n: number) => `${n} ${n === 1 ? "page" : "pages"}`;
+
+/** Pages as tiles: pick, drag into order, turn, delete, look closer. */
+export function PageDeck({
+  cards,
+  onChange,
+  selected,
+  onSelect,
+}: {
+  cards: Card[];
+  onChange: (cards: Card[]) => void;
+  selected: Set<string>;
+  onSelect: (s: Set<string>) => void;
+}) {
+  const { toast } = useDesk();
+  const drag = useRef<number | null>(null);
+  const [lift, setLift] = useState<number | null>(null);
+  const [over, setOver] = useState<number | null>(null);
+  const [zoom, setZoom] = useState<number | null>(null);
+
+  const move = (from: number, to: number) => {
+    if (from === to || to < 0 || to >= cards.length) return;
+    const next = [...cards];
+    next.splice(to, 0, ...next.splice(from, 1));
+    onChange(next);
+  };
+  const { bind, lifted } = useTouchReorder(move);
+
+  const change = (i: number, patch: Partial<Card>) => onChange(cards.map((c, j) => (j === i ? { ...c, ...patch } : c)));
+  const toggle = (id: string) => {
+    const next = new Set(selected);
+    if (!next.delete(id)) next.add(id);
+    onSelect(next);
+  };
+  const remove = (i: number) => {
+    if (cards[i].gone) return change(i, { gone: false });
+    change(i, { gone: true });
+    toast(`Page ${i + 1} deleted`, { label: "Undo", run: () => onChange(cards) });
+  };
+  const dropBlock = (target: number) => {
+    const block = cards.filter((c) => selected.has(c.id));
+    const rest = cards.filter((c) => !selected.has(c.id));
+    rest.splice(cards.slice(0, target).filter((c) => !selected.has(c.id)).length, 0, ...block);
+    onChange(rest);
+  };
+  const onKey = (e: KeyboardEvent, i: number) => {
+    if (e.target !== e.currentTarget) return;
+    if (e.key === " " || e.key === "Enter") toggle(cards[i].id);
+    else if (e.key === "r") change(i, { turn: cards[i].turn + 90 });
+    else if (e.key === "Delete" || e.key === "Backspace") remove(i);
+    else if (e.altKey && e.key === "ArrowLeft") move(i, i - 1);
+    else if (e.altKey && e.key === "ArrowRight") move(i, i + 1);
+    else return;
+    e.preventDefault();
+  };
+
+  return (
+    <>
+      <div className="grid-pages">
+        {cards.map((c, i) => (
+          <div
+            key={c.id}
+            className="tile"
+            role="checkbox"
+            aria-checked={selected.has(c.id)}
+            aria-label={`Page ${i + 1}${c.gone ? ", deleted" : ""}`}
+            tabIndex={0}
+            draggable
+            data-on={selected.has(c.id)}
+            data-lift={lift === i || lifted === i}
+            data-over={over === i}
+            data-gone={c.gone}
+            onClick={() => toggle(c.id)}
+            onKeyDown={(e) => onKey(e, i)}
+            onDragStart={(e) => {
+              e.dataTransfer.effectAllowed = "move";
+              drag.current = i;
+              setLift(i);
+            }}
+            onDragEnter={() => {
+              if (drag.current === null || drag.current === i) return;
+              if (selected.size > 1 && selected.has(cards[drag.current].id)) return setOver(i);
+              move(drag.current, i);
+              drag.current = i;
+              setLift(i);
+            }}
+            onDragOver={(e) => drag.current !== null && e.preventDefault()}
+            onDrop={() => over !== null && dropBlock(over)}
+            onDragEnd={() => {
+              drag.current = null;
+              setLift(null);
+              setOver(null);
+            }}
+            {...bind(i)}
+          >
+            <TurnedSheet file={c.file} page={c.page} size={c.size} turn={c.turn} />
+            <div className="tile-foot">
+              <span className={selected.has(c.id) ? "font-semibold text-accent" : "text-muted-foreground"}>{c.gone ? "Deleted" : i + 1}</span>
+              <span className="-mr-2 flex">
+                {!c.gone && (
+                  <>
+                    <TileButton icon="maximize-2" label={`Look closer at page ${i + 1}`} onClick={() => setZoom(i)} />
+                    <TileButton icon="rotate-cw" label={`Turn page ${i + 1}`} onClick={() => change(i, { turn: c.turn + 90 })} />
+                  </>
+                )}
+                <TileButton icon={c.gone ? "undo-2" : "trash-2"} label={c.gone ? `Bring back page ${i + 1}` : `Delete page ${i + 1}`} onClick={() => remove(i)} />
+              </span>
+            </div>
+          </div>
+        ))}
+      </div>
+      {zoom !== null && cards[zoom] && (
+        <Closer
+          card={cards[zoom]}
+          label={`${zoom + 1} of ${cards.length}`}
+          onClose={() => setZoom(null)}
+          onStep={(d) => setZoom((z) => Math.min(cards.length - 1, Math.max(0, z! + d)))}
+          onTurn={() => change(zoom, { turn: cards[zoom].turn + 90 })}
+          onRemove={() => remove(zoom)}
+        />
+      )}
+    </>
+  );
+}
+
+export function TileButton({ icon, label, onClick, disabled }: { icon: "maximize-2" | "rotate-cw" | "trash-2" | "undo-2" | "x" | "arrow-up" | "arrow-down" | "arrow-left" | "arrow-right"; label: string; onClick: () => void; disabled?: boolean }) {
+  return (
+    <button
+      type="button"
+      className="icon-btn"
+      style={{ width: 40 }}
+      aria-label={label}
+      disabled={disabled}
+      onClick={(e) => {
+        e.stopPropagation();
+        onClick();
+      }}
+    >
+      <Icon name={icon} size={17} />
+    </button>
+  );
+}
+
+/** Buttons for the chosen pages, shown in the panel. */
+export function ChosenPages({ cards, onChange, selected, onSelect }: Parameters<typeof PageDeck>[0]) {
+  const { toast } = useDesk();
+  const live = cards.filter((c) => selected.has(c.id) && !c.gone);
+  if (!live.length) return null;
+  return (
+    <div className="fade-in flex flex-wrap items-center gap-2">
+      <span className="mr-1 w-full text-[14.5px] font-semibold">{plural(live.length)} chosen</span>
+      <button className="btn" onClick={() => onChange(cards.map((c) => (selected.has(c.id) ? { ...c, turn: c.turn + 90 } : c)))}>
+        <Icon name="rotate-cw" size={17} /> Turn
+      </button>
+      <button
+        className="btn"
+        onClick={() => {
+          onChange(cards.map((c) => (selected.has(c.id) ? { ...c, gone: true } : c)));
+          onSelect(new Set());
+          toast(`${plural(live.length)} deleted`, { label: "Undo", run: () => onChange(cards) });
+        }}
+      >
+        <Icon name="trash-2" size={17} /> Delete
+      </button>
+      <button className="btn" onClick={() => onSelect(new Set())}>
+        Clear
+      </button>
+    </div>
+  );
+}
+
+function Closer({ card, label, onClose, onStep, onTurn, onRemove }: { card: Card; label: string; onClose: () => void; onStep: (d: number) => void; onTurn: () => void; onRemove: () => void }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => ref.current?.showModal(), []);
+  const r = card.size[0] / card.size[1];
+  const sideways = (card.turn / 90) % 2 !== 0;
+  return (
+    <dialog
+      ref={ref}
+      className="sheet-dialog !w-[min(1100px,calc(100vw-16px))]"
+      style={{ height: "calc(100dvh - 16px)", margin: "auto", borderRadius: 26 }}
+      aria-label={`Page ${label}`}
+      onClose={onClose}
+      onClick={(e) => e.target === e.currentTarget && onClose()}
+      onKeyDown={(e) => {
+        if (e.key === "ArrowRight") onStep(1);
+        else if (e.key === "ArrowLeft") onStep(-1);
+        else if (e.key === "r") onTurn();
+        else if (e.key === "Delete" || e.key === "d" || e.key === "x") onRemove();
+      }}
+    >
+      <div className="flex items-center gap-1 p-2 pl-5">
+        <span className="mr-auto text-[14.5px] font-semibold tabular-nums">{label}{card.gone && ", deleted"}</span>
+        <TileButton icon="arrow-left" label="Previous page" onClick={() => onStep(-1)} />
+        <TileButton icon="arrow-right" label="Next page" onClick={() => onStep(1)} />
+        <TileButton icon="rotate-cw" label="Turn this page" onClick={onTurn} />
+        <TileButton icon={card.gone ? "undo-2" : "trash-2"} label={card.gone ? "Bring this page back" : "Delete this page"} onClick={onRemove} />
+        <TileButton icon="x" label="Close" onClick={onClose} />
+      </div>
+      <div className="grid min-h-0 flex-1 place-items-center overflow-hidden bg-card p-4">
+        <Sheet
+          key={card.id}
+          file={card.file}
+          page={card.page}
+          size={card.size}
+          style={{ width: sideways ? `min(calc((100vw - 60px) * ${r}), calc(100dvh - 130px))` : `min(100%, calc((100dvh - 130px) * ${r}))`, transform: `rotate(${card.turn}deg)`, opacity: card.gone ? 0.3 : 1 }}
+        />
+      </div>
+    </dialog>
+  );
+}
+
+export function cardsOf(file: File, sizes: [number, number][], tag = ""): Card[] {
+  return sizes.map((size, i) => ({ id: `${tag}${i + 1}`, file, page: i + 1, size, turn: 0, gone: false }));
+}

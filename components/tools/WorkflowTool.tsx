@@ -1,180 +1,122 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Dropzone } from "@/components/Dropzone";
-import { download, formatSize, isPdf } from "@/lib/pdf";
-import { OPS, runWorkflow, type WorkflowStep } from "@/lib/ops";
+import { useDesk, useKept } from "@/components/Desk";
+import { TileButton } from "@/components/PageDeck";
+import { Pages } from "@/components/Pages";
+import { Act, Layout, PanelHead, useJob, Workspace } from "@/components/Workspace";
+import { Icon } from "@/components/ui";
+import { OPS, type WorkflowStep } from "@/lib/ops";
 import { PRESETS } from "@/lib/workflows";
+import { bytesOf, runSteps } from "@/lib/engine";
 
-type StepStatus = "idle" | "running" | "done";
-const SAVE_KEY = "pulp_workflow_steps";
+const SAVED = "pulp_workflow_steps";
+
+/** Plain names for the steps; the engine's own labels are shared with the CLI. */
+const NAMES: Record<string, string> = {
+  compress: "Make it smaller",
+  stripMetadata: "Remove hidden info",
+  watermark: "Stamp a watermark",
+  pageNumbers: "Add page numbers",
+  rotate: "Turn every page",
+  flatten: "Lock form fields in place",
+  headerFooter: "Add a footer",
+  crop: "Trim the margins",
+  resizeA4: "Fit every page to A4",
+};
+const PRESET_NAMES: Record<string, string> = { "email-ready": "Ready to email", confidential: "Confidential", archive: "Archive", draft: "Draft for review", "standardize-a4": "All A4" };
+
+function detail(s: WorkflowStep): string {
+  const p = { ...OPS[s.opId].defaults, ...s.params };
+  if (s.opId === "compress") return { light: "best quality", medium: "balanced", heavy: "smallest file" }[String(p.level)] ?? "";
+  if (s.opId === "watermark") return String(p.text);
+  if (s.opId === "rotate") return "to the right";
+  if (s.opId === "headerFooter") return "page number";
+  if (s.opId === "crop") return "1 cm on every side";
+  return "";
+}
 
 export function WorkflowTool() {
-  const [file, setFile] = useState<File | null>(null);
-  const [steps, setSteps] = useState<WorkflowStep[]>(PRESETS[0].steps);
-  const [statuses, setStatuses] = useState<StepStatus[]>([]);
-  const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState("");
+  return <Workspace slug="workflow">{({ file }) => <Workflow file={file} />}</Workspace>;
+}
 
-  // restore a previously-saved custom pipeline
+function Workflow({ file }: { file: File }) {
+  const desk = useDesk();
+  const job = useJob();
+  const [steps, setSteps] = useKept<WorkflowStep[]>("workflow", PRESETS[0].steps);
+  const [at, setAt] = useState(-1);
+
+  // the visitor's own list, saved in this browser
   useEffect(() => {
     try {
-      const raw = localStorage.getItem(SAVE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw) as WorkflowStep[];
-        if (Array.isArray(parsed) && parsed.every((s) => OPS[s.opId])) setSteps(parsed);
-      }
-    } catch {}
-  }, []);
-
-  const loadFile = (files: File[]) => {
-    const f = files[0];
-    if (!f) return;
-    if (!isPdf(f)) return setMsg("that's not a PDF");
-    setFile(f);
-    setMsg("");
-  };
-
-  const applyPreset = (id: string) => {
-    const p = PRESETS.find((x) => x.id === id);
-    if (p) {
-      setSteps(p.steps.map((s) => ({ ...s })));
-      setStatuses([]);
-      setMsg("");
-    }
-  };
-
-  const addStep = (opId: string) => setSteps((s) => [...s, { opId }]);
-  const removeStep = (i: number) => setSteps((s) => s.filter((_, idx) => idx !== i));
-  const move = (i: number, dir: -1 | 1) =>
-    setSteps((s) => {
-      const j = i + dir;
-      if (j < 0 || j >= s.length) return s;
-      const next = [...s];
-      [next[i], next[j]] = [next[j], next[i]];
-      return next;
-    });
-
-  const savePipeline = () => {
-    try {
-      localStorage.setItem(SAVE_KEY, JSON.stringify(steps));
-      setMsg("pipeline saved to this browser");
+      const saved = JSON.parse(localStorage.getItem(SAVED) ?? "null") as WorkflowStep[] | null;
+      if (Array.isArray(saved) && saved.length && saved.every((s) => OPS[s.opId])) setSteps(saved);
     } catch {
-      setMsg("couldn't save pipeline");
+      localStorage.removeItem(SAVED); // unreadable: start from the preset
     }
-  };
+  }, [setSteps]);
 
-  const run = async () => {
-    if (!file || !steps.length) return;
-    setBusy(true);
-    setMsg("");
-    setStatuses(steps.map(() => "idle"));
-    try {
-      const input = new Uint8Array(await file.arrayBuffer());
-      const out = await runWorkflow(input, steps, {
-        onStepStart: (i) =>
-          setStatuses((st) => st.map((v, idx) => (idx === i ? "running" : v))),
-        onStepDone: (i) => setStatuses((st) => st.map((v, idx) => (idx === i ? "done" : v))),
-      });
-      download(out, `workflow_${file.name}`, "application/pdf");
-      setMsg(
-        `${steps.length} steps · ${formatSize(file.size)} → ${formatSize(out.byteLength)} ✓`
-      );
-    } catch (e) {
-      setMsg(`workflow failed: ${(e as Error).message}`);
-    } finally {
-      setBusy(false);
-    }
+  const change = (next: WorkflowStep[]) => {
+    setSteps(next);
+    localStorage.setItem(SAVED, JSON.stringify(next));
   };
+  const move = (i: number, d: number) => {
+    const next = [...steps];
+    next.splice(i + d, 0, ...next.splice(i, 1));
+    change(next);
+  };
+  const run = () =>
+    job
+      .start(async (ctx) => {
+        const bytes = await runSteps(await bytesOf(file), steps, ctx, setAt);
+        desk.commit(new File([bytes as BlobPart], file.name, { type: "application/pdf" }), { slug: "workflow", edit: "workflow", title: `${steps.length} ${steps.length === 1 ? "step" : "steps"} done`, sizes: [file.size, bytes.length] });
+      })
+      .finally(() => setAt(-1));
 
   return (
-    <div className="space-y-8">
-      <Dropzone accept="application/pdf" label={file ? file.name : "a single PDF to run through the pipeline"} onFiles={loadFile} />
-
-      {/* presets */}
+    <Layout stage={<Pages file={file} />} act={<Act job={job} label={steps.length > 1 ? `Run ${steps.length} steps` : "Run"} disabled={!steps.length} why="Add a step first." onRun={run} />}>
+      <PanelHead slug="workflow" />
       <div>
-        <p className="text-xs text-muted-foreground mb-2">presets</p>
+        <div className="label">Start from</div>
         <div className="flex flex-wrap gap-2">
           {PRESETS.map((p) => (
-            <button
-              key={p.id}
-              onClick={() => applyPreset(p.id)}
-              title={p.blurb}
-              className="border border-border bg-card px-3 py-1.5 text-xs hover:border-accent transition-colors"
-            >
-              {p.label}
+            <button key={p.id} className="btn" onClick={() => change(p.steps)} disabled={job.running}>
+              {PRESET_NAMES[p.id]}
             </button>
           ))}
         </div>
       </div>
-
-      {/* current pipeline */}
-      <div>
-        <p className="text-xs text-muted-foreground mb-2">pipeline ({steps.length} steps)</p>
-        <div className="space-y-1.5">
-          {steps.map((s, i) => {
-            const op = OPS[s.opId];
-            const status = statuses[i] ?? "idle";
-            return (
-              <div
-                key={i}
-                className="flex items-center gap-3 border border-border bg-card px-3 py-2 text-sm"
-              >
-                <span
-                  className={
-                    status === "done"
-                      ? "text-green-500"
-                      : status === "running"
-                        ? "text-accent animate-pulse"
-                        : "text-muted-foreground"
-                  }
-                >
-                  {status === "done" ? "✓" : status === "running" ? "▶" : "■"}
-                </span>
-                <span className="flex-1">
-                  {op?.label ?? s.opId}
-                  {op ? <span className="text-muted-foreground text-xs"> — {op.desc}</span> : null}
-                </span>
-                <button onClick={() => move(i, -1)} disabled={i === 0} className="text-xs text-muted-foreground hover:text-accent disabled:opacity-30">↑</button>
-                <button onClick={() => move(i, 1)} disabled={i === steps.length - 1} className="text-xs text-muted-foreground hover:text-accent disabled:opacity-30">↓</button>
-                <button onClick={() => removeStep(i)} className="text-xs text-muted-foreground hover:text-red-500">✕</button>
-              </div>
-            );
-          })}
-          {!steps.length && <p className="text-xs text-muted-foreground">add a step below to start.</p>}
+      <ol className="grid gap-2">
+        {steps.map((s, i) => (
+          <li key={i} className="flex min-h-[56px] items-center gap-3 rounded-2xl border border-border py-1 pl-4 pr-1" style={at === i ? { background: "color-mix(in oklab, var(--tint-yellow) 35%, transparent)" } : undefined}>
+            <span className="w-4 text-[14px] tabular-nums text-muted-foreground">{at > i ? <Icon name="check" size={17} /> : i + 1}</span>
+            <span className="min-w-0 flex-1 text-[15px] font-medium leading-tight">
+              {NAMES[s.opId]}
+              {detail(s) && <small className="block text-[13px] font-normal text-muted-foreground">{detail(s)}</small>}
+            </span>
+            {!job.running && (
+              <span className="flex">
+                <TileButton icon="arrow-up" label={`Move step ${i + 1} up`} disabled={i === 0} onClick={() => move(i, -1)} />
+                <TileButton icon="arrow-down" label={`Move step ${i + 1} down`} disabled={i === steps.length - 1} onClick={() => move(i, 1)} />
+                <TileButton icon="x" label={`Remove step ${i + 1}`} onClick={() => change(steps.filter((_, j) => j !== i))} />
+              </span>
+            )}
+          </li>
+        ))}
+      </ol>
+      {!job.running && (
+        <div>
+          <div className="label">Add a step</div>
+          <div className="flex flex-wrap gap-2">
+            {Object.keys(OPS).map((id) => (
+              <button key={id} className="btn" onClick={() => change([...steps, { opId: id, params: id === "crop" ? { top: 28, right: 28, bottom: 28, left: 28 } : undefined }])}>
+                <Icon name="plus" size={16} />
+                {NAMES[id]}
+              </button>
+            ))}
+          </div>
         </div>
-      </div>
-
-      {/* add steps */}
-      <div>
-        <p className="text-xs text-muted-foreground mb-2">add a step</p>
-        <div className="flex flex-wrap gap-2">
-          {Object.values(OPS).map((op) => (
-            <button
-              key={op.id}
-              onClick={() => addStep(op.id)}
-              title={op.desc}
-              className="border border-dashed border-border px-3 py-1.5 text-xs hover:border-accent transition-colors"
-            >
-              + {op.label}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      <div className="flex items-center gap-3">
-        <button
-          onClick={run}
-          disabled={!file || !steps.length || busy}
-          className="bg-accent text-accent-foreground px-4 py-2 text-sm disabled:opacity-40"
-        >
-          {busy ? "running…" : "run pipeline"}
-        </button>
-        <button onClick={savePipeline} className="border border-border px-4 py-2 text-sm hover:border-accent transition-colors">
-          save pipeline
-        </button>
-        {msg && <span className="text-xs text-muted-foreground">{msg}</span>}
-      </div>
-    </div>
+      )}
+    </Layout>
   );
 }

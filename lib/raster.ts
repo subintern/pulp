@@ -1,0 +1,31 @@
+// Whole pages as pictures, for the tools that need pixels. pdf.js draws in short
+// slices, so the page stays responsive; the signal is checked between pages.
+
+import type { JobContext } from "@/lib/engine";
+import { encodeCanvas, openDoc, rasterPage } from "@/lib/doc";
+
+export interface PagePicture {
+  jpeg: Uint8Array;
+  width: number;
+  height: number;
+}
+
+/** Draw pages (from 1), let `paint` change each canvas, and return JPEGs. */
+export async function pagePictures(
+  file: File,
+  ctx: JobContext,
+  { scale, quality, pages, label, paint }: { scale: number; quality: number; pages?: number[]; label: string; paint?: (canvas: HTMLCanvasElement, page: number) => void }
+): Promise<PagePicture[]> {
+  const doc = await openDoc(file);
+  const list = pages ?? Array.from({ length: doc.numPages }, (_, i) => i + 1);
+  const out: PagePicture[] = [];
+  for (const [i, n] of list.entries()) {
+    ctx.signal.throwIfAborted();
+    ctx.progress(`${label}, page ${i + 1} of ${list.length}`, i / list.length);
+    const canvas = await rasterPage(doc, n, { scale });
+    paint?.(canvas, n);
+    out.push({ jpeg: await encodeCanvas(canvas, "image/jpeg", quality), width: canvas.width / scale, height: canvas.height / scale });
+  }
+  ctx.signal.throwIfAborted();
+  return out;
+}

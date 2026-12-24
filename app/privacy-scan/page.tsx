@@ -1,16 +1,8 @@
-import type { Metadata } from "next";
-import { ToolShell } from "@/components/ToolShell";
 import { PrivacyScanTool } from "@/components/tools/PrivacyScanTool";
+import { toolMetadata } from "@/lib/tools";
 
-export const metadata: Metadata = {
-  title: "privacy scan — pulp",
-  description: "scan for PII before you share: identity numbers, cards, bank details, contacts, invisible text layers. runs entirely in your browser — nothing uploads.",
-};
+export const metadata = toolMetadata("privacy-scan");
 
 export default function Page() {
-  return (
-    <ToolShell name="privacy scan" blurb="scan for PII before you share: identity numbers, cards, bank details, contacts, invisible text layers. runs entirely in your browser — nothing uploads.">
-      <PrivacyScanTool />
-    </ToolShell>
-  );
+  return <PrivacyScanTool />;
 }

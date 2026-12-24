@@ -1,16 +1,8 @@
-import type { Metadata } from "next";
-import { ToolShell } from "@/components/ToolShell";
-import { WordToPdfTool } from "@/components/tools/WordToPdfTool";
+import { WordToPdfTool } from "@/components/tools/OfficeTools";
+import { toolMetadata } from "@/lib/tools";
 
-export const metadata: Metadata = {
-  title: "word → pdf — pulp",
-  description: "convert a .docx to PDF in your browser — nothing uploads.",
-};
+export const metadata = toolMetadata("word-to-pdf");
 
 export default function Page() {
-  return (
-    <ToolShell name="word → pdf" blurb="convert a .docx document to PDF. converted on your device — nothing uploads.">
-      <WordToPdfTool />
-    </ToolShell>
-  );
+  return <WordToPdfTool />;
 }

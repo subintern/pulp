@@ -1,0 +1,215 @@
+// Document surgery off the main thread. The page stays responsive, and a job is
+// cancelled by ending this worker. Runs in the visitor's browser like the rest.
+
+import { zipSync } from "fflate";
+import { degrees, PDFDocument, rgb, StandardFonts, type PDFPage } from "pdf-lib";
+import { encryptPdf } from "@/lib/encrypt";
+import type { Jobs } from "@/lib/engine";
+import { OPS } from "@/lib/ops";
+import { rowsToPdf } from "@/lib/table-pdf";
+import { writePdf } from "@/lib/write-pdf";
+
+type Handlers = { [K in keyof Jobs]: (args: Jobs[K]["in"], progress: (done: number, total: number) => void) => Promise<Jobs[K]["out"]> };
+
+const A4: [number, number] = [595.28, 841.89];
+
+/** Phone photos carry their rotation in EXIF, which PDF viewers ignore. */
+function jpegTurned(b: Uint8Array): boolean {
+  const v = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  let o = 2;
+  while (o + 4 < v.byteLength) {
+    const marker = v.getUint16(o);
+    if (marker === 0xffe1 && v.getUint32(o + 4) === 0x45786966) {
+      const t = o + 10;
+      const le = v.getUint16(t) === 0x4949;
+      const dir = t + v.getUint32(t + 4, le);
+      const n = v.getUint16(dir, le);
+      for (let i = 0; i < n; i++) {
+        const e = dir + 2 + i * 12;
+        if (v.getUint16(e, le) === 0x0112) return v.getUint16(e + 8, le) > 1;
+      }
+      return false;
+    }
+    if ((marker & 0xff00) !== 0xff00 || marker === 0xffda) return false;
+    o += 2 + v.getUint16(o + 2);
+  }
+  return false;
+}
+
+async function toCanvas(file: Blob) {
+  const bmp = await createImageBitmap(file, { imageOrientation: "from-image" });
+  const canvas = new OffscreenCanvas(bmp.width, bmp.height);
+  const ctx = canvas.getContext("2d")!;
+  ctx.drawImage(bmp, 0, 0);
+  bmp.close();
+  return { canvas, ctx };
+}
+
+const bytesOf = async (canvas: OffscreenCanvas, type: string, quality?: number) =>
+  new Uint8Array(await (await canvas.convertToBlob({ type, quality })).arrayBuffer());
+
+const handlers: Handlers = {
+  op: async ({ bytes, opId, params }) => OPS[opId].run(bytes, { ...OPS[opId].defaults, ...params }),
+
+  rebuild: async ({ sources, pages }, progress) => {
+    const out = await PDFDocument.create();
+    // copy each source once, so pages that share fonts and pictures keep sharing them
+    const copies: Map<number, PDFPage>[] = [];
+    for (let s = 0; s < sources.length; s++) {
+      const src = await PDFDocument.load(sources[s]);
+      const wanted = pages.filter((p) => p.src === s).map((p) => p.page);
+      const copied = await out.copyPages(src, wanted);
+      copies.push(new Map(wanted.map((n, i) => [n, copied[i]])));
+      progress(s + 1, sources.length + 1);
+    }
+    for (const p of pages) {
+      const page = copies[p.src].get(p.page)!;
+      if (p.turn) page.setRotation(degrees((page.getRotation().angle + p.turn) % 360));
+      out.addPage(page);
+    }
+    return out.save();
+  },
+
+  split: async ({ bytes, parts }, progress) => {
+    const src = await PDFDocument.load(bytes);
+    const out: { name: string; bytes: Uint8Array }[] = [];
+    for (const part of parts) {
+      const doc = await PDFDocument.create();
+      for (const page of await doc.copyPages(src, part.pages)) doc.addPage(page);
+      out.push({ name: part.name, bytes: await doc.save() });
+      progress(out.length, parts.length);
+    }
+    return out;
+  },
+
+  zip: async ({ files }) => {
+    return zipSync(Object.fromEntries(files.map((f) => [f.name, f.bytes])), { level: 0 }); // PDFs and pictures are packed already
+  },
+
+  encrypt: async ({ bytes, open, owner }) => {
+    const out = await encryptPdf(bytes, open, owner || null);
+    if (!out?.length) throw new Error("The password could not be added.");
+    return out;
+  },
+
+  repair: async ({ bytes }) => {
+    const doc = await PDFDocument.load(bytes, { ignoreEncryption: true, throwOnInvalidObject: false, updateMetadata: false });
+    const pages = doc.getPageCount();
+    if (!pages) throw new Error("There are no pages left to save in this file.");
+    return { bytes: await doc.save({ useObjectStreams: false }), pages };
+  },
+
+  metadata: async ({ bytes }) => {
+    const doc = await PDFDocument.load(bytes, { ignoreEncryption: true, updateMetadata: false });
+    const out: [string, string][] = [];
+    const read = (label: string, fn: () => string | Date | undefined) => {
+      try {
+        const v = fn();
+        if (v) out.push([label, v instanceof Date ? v.toISOString() : v]);
+      } catch {
+        // a malformed entry is the same as no entry
+      }
+    };
+    read("Title", () => doc.getTitle());
+    read("Author", () => doc.getAuthor());
+    read("Subject", () => doc.getSubject());
+    read("Keywords", () => doc.getKeywords());
+    read("Made with", () => doc.getCreator());
+    read("Saved by", () => doc.getProducer());
+    read("Created", () => doc.getCreationDate());
+    read("Changed", () => doc.getModificationDate());
+    return out;
+  },
+
+  photos: async ({ files, scan }, progress) => {
+    const doc = await PDFDocument.create();
+    for (let i = 0; i < files.length; i++) {
+      const file = files[i];
+      const raw = new Uint8Array(await file.arrayBuffer());
+      const jpeg = raw[0] === 0xff && raw[1] === 0xd8;
+      const png = raw[0] === 0x89 && raw[1] === 0x50;
+      if (scan) {
+        const { canvas, ctx } = await toCanvas(file);
+        const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
+        const d = img.data;
+        const curve = new Uint8ClampedArray(256);
+        for (let v = 0; v < 256; v++) curve[v] = (v * scan.brightness - 127.5) * scan.contrast + 127.5;
+        for (let p = 0; p < d.length; p += 4) {
+          if (scan.gray) d[p] = d[p + 1] = d[p + 2] = curve[Math.round(0.2126 * d[p] + 0.7152 * d[p + 1] + 0.0722 * d[p + 2])];
+          else {
+            d[p] = curve[d[p]];
+            d[p + 1] = curve[d[p + 1]];
+            d[p + 2] = curve[d[p + 2]];
+          }
+        }
+        ctx.putImageData(img, 0, 0);
+        const pic = await doc.embedJpg(await bytesOf(canvas, "image/jpeg", 0.9));
+        const k = Math.min(A4[0] / pic.width, A4[1] / pic.height);
+        const [w, h] = [pic.width * k, pic.height * k];
+        doc.addPage(A4).drawImage(pic, { x: (A4[0] - w) / 2, y: (A4[1] - h) / 2, width: w, height: h });
+      } else {
+        const pic =
+          jpeg && !jpegTurned(raw)
+            ? await doc.embedJpg(raw)
+            : jpeg
+              ? await doc.embedJpg(await bytesOf((await toCanvas(file)).canvas, "image/jpeg", 0.94))
+              : await doc.embedPng(png ? raw : await bytesOf((await toCanvas(file)).canvas, "image/png"));
+        doc.addPage([pic.width, pic.height]).drawImage(pic, { x: 0, y: 0, width: pic.width, height: pic.height });
+      }
+      progress(i + 1, files.length);
+    }
+    return doc.save();
+  },
+
+  assemble: async ({ source, pages }) => {
+    const src = source ? await PDFDocument.load(source) : null;
+    const out = await PDFDocument.create();
+    for (const p of pages) {
+      if ("copy" in p) {
+        const [page] = await out.copyPages(src!, [p.copy]);
+        out.addPage(page);
+      } else {
+        const pic = await out.embedJpg(p.jpeg);
+        out.addPage([p.width, p.height]).drawImage(pic, { x: 0, y: 0, width: p.width, height: p.height });
+      }
+    }
+    return out.save();
+  },
+
+  retype: async ({ bytes, edits }) => {
+    const doc = await PDFDocument.load(bytes);
+    const font = await doc.embedFont(StandardFonts.Helvetica);
+    const pages = doc.getPages();
+    for (const e of edits) {
+      // cover the old words with white, then write the new ones on the same line
+      pages[e.page].drawRectangle({
+        x: e.x - 1,
+        y: e.y - e.size * 0.25,
+        width: Math.max(e.width, font.widthOfTextAtSize(e.text, e.size)) + 2,
+        height: e.size * 1.3,
+        color: rgb(1, 1, 1),
+      });
+      if (e.text) pages[e.page].drawText(e.text, { x: e.x, y: e.y, size: e.size, font, color: rgb(0, 0, 0) });
+    }
+    return doc.save();
+  },
+
+  table: ({ rows }) => rowsToPdf(rows),
+
+  write: ({ text, markdown, dark }) => writePdf(text, { markdown, dark }),
+};
+
+const port = self as unknown as {
+  onmessage: (e: MessageEvent<{ id: number; job: keyof Jobs; args: never }>) => void;
+  postMessage(message: unknown, transfer?: Transferable[]): void;
+};
+
+port.onmessage = async ({ data: { id, job, args } }) => {
+  try {
+    const run = handlers[job] as (args: never, progress: (done: number, total: number) => void) => Promise<unknown>;
+    const result = await run(args, (done, total) => port.postMessage({ id, done, total }));
+    port.postMessage({ id, result }, result instanceof Uint8Array ? [result.buffer] : []);
+  } catch (e) {
+    port.postMessage({ id, error: (e as Error).message || String(e) });
+  }
+};

@@ -1,14 +1,17 @@
 "use client";
 
-import { useRef, useState } from "react";
-import { deflateSync, inflateSync, strToU8, strFromU8 } from "fflate";
-import { Dropzone } from "@/components/Dropzone";
-import { download, formatSize } from "@/lib/pdf";
+// Browser to browser over WebRTC. The two codes carry only the connection
+// details, and people pass them along themselves: there is no server for files.
 
-// ── signaling codes ─────────────────────────────────────────────────────────
-// The offer/answer SDP is the only thing exchanged out-of-band. We compress it
-// and base64 it so it's a short, copy-pasteable "code". Nothing is sent to any
-// server — the file itself flows peer-to-peer over the WebRTC data channel.
+import { deflateSync, inflateSync, strFromU8, strToU8 } from "fflate";
+import { useEffect, useRef, useState } from "react";
+import { useDesk } from "@/components/Desk";
+import { Drop } from "@/components/Drop";
+import { Pages } from "@/components/Pages";
+import { copyText, Empty, FileCard, Layout, OpenWorkspace, PanelHead } from "@/components/Workspace";
+import { Field, Icon, Note, Segment } from "@/components/ui";
+import { kindOf } from "@/lib/files";
+import { download, formatSize } from "@/lib/pdf";
 
 const b64 = (u8: Uint8Array) => {
   let s = "";
@@ -40,13 +43,16 @@ function waitIce(pc: RTCPeerConnection): Promise<void> {
 type Role = "send" | "receive";
 
 export function ShareTool() {
+  return <OpenWorkspace slug="share">{(file) => <Share file={file} />}</OpenWorkspace>;
+}
+
+function Share({ file }: { file: File | null }) {
+  const desk = useDesk();
   const [role, setRole] = useState<Role>("send");
-  const [file, setFile] = useState<File | null>(null);
   const [myCode, setMyCode] = useState(""); // offer (send) or answer (receive)
   const [theirCode, setTheirCode] = useState("");
   const [status, setStatus] = useState("");
   const [progress, setProgress] = useState(0);
-  const [copied, setCopied] = useState(false);
   const pcRef = useRef<RTCPeerConnection | null>(null);
   const dcRef = useRef<RTCDataChannel | null>(null);
 
@@ -60,17 +66,12 @@ export function ShareTool() {
     setProgress(0);
   };
 
-  const copy = (t: string) => {
-    navigator.clipboard.writeText(t);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1200);
-  };
 
   // ── SENDER ────────────────────────────────────────────────────────────────
   const createInvite = async () => {
     if (!file) return;
     reset();
-    setStatus("preparing invite…");
+    setStatus("Making the invite");
     const pc = new RTCPeerConnection(ICE);
     pcRef.current = pc;
     const dc = pc.createDataChannel("pulp");
@@ -78,27 +79,27 @@ export function ShareTool() {
     dcRef.current = dc;
     dc.onopen = () => sendFile(dc, file);
     pc.onconnectionstatechange = () => {
-      if (pc.connectionState === "failed") setStatus("connection failed — check the codes and try again");
+      if (pc.connectionState === "failed") setStatus("The devices could not connect. Make new codes and try again, or put both on the same Wi-Fi.");
     };
     await pc.setLocalDescription(await pc.createOffer());
     await waitIce(pc);
     setMyCode(encode(pc.localDescription));
-    setStatus("share the invite code, then paste their reply below");
+    setStatus("");
   };
 
   const acceptReply = async () => {
     const pc = pcRef.current;
     if (!pc || !theirCode.trim()) return;
     try {
-      setStatus("connecting…");
+      setStatus("Connecting");
       await pc.setRemoteDescription(decode(theirCode));
     } catch {
-      setStatus("that reply code doesn't look right");
+      setStatus("That is not a reply code. Copy the whole code and paste it again.");
     }
   };
 
   const sendFile = async (dc: RTCDataChannel, f: File) => {
-    setStatus(`connected — sending ${f.name}…`);
+    setStatus(`Sending ${f.name}`);
     dc.send(JSON.stringify({ meta: { name: f.name, size: f.size, type: f.type || "application/octet-stream" } }));
     const buf = new Uint8Array(await f.arrayBuffer());
     dc.bufferedAmountLowThreshold = 1 << 20;
@@ -116,14 +117,14 @@ export function ShareTool() {
       setProgress(Math.min(1, (off + CHUNK) / buf.length));
     }
     dc.send(JSON.stringify({ done: true }));
-    setStatus(`sent ${f.name} ✓`);
+    setStatus(`Sent ${f.name}`);
   };
 
   // ── RECEIVER ──────────────────────────────────────────────────────────────
   const generateReply = async () => {
     if (!theirCode.trim()) return;
     reset();
-    setStatus("preparing reply…");
+    setStatus("Making the reply");
     const pc = new RTCPeerConnection(ICE);
     pcRef.current = pc;
     let received: Uint8Array[] = [];
@@ -140,10 +141,10 @@ export function ShareTool() {
             meta = m.meta;
             received = [];
             got = 0;
-            setStatus(`receiving ${meta!.name}…`);
+            setStatus(`Receiving ${meta!.name}`);
           } else if (m.done && meta) {
             download(new Blob(received as unknown as BlobPart[], { type: meta.type }), meta.name, meta.type);
-            setStatus(`received ${meta.name} · ${formatSize(meta.size)} ✓`);
+            setStatus(`Saved ${meta.name}, ${formatSize(meta.size)}`);
           }
         } else {
           const chunk = new Uint8Array(ev.data as ArrayBuffer);
@@ -156,98 +157,106 @@ export function ShareTool() {
     try {
       await pc.setRemoteDescription(decode(theirCode));
     } catch {
-      setStatus("that invite code doesn't look right");
+      setStatus("That is not an invite code. Copy the whole code and paste it again.");
       return;
     }
     await pc.setLocalDescription(await pc.createAnswer());
     await waitIce(pc);
     setMyCode(encode(pc.localDescription));
-    setStatus("send this reply code back to the sender");
+    setStatus("");
   };
 
+
+  useEffect(() => () => pcRef.current?.close(), []);
+
   const codeBox = (label: string, value: string) => (
-    <div className="space-y-1">
-      <div className="flex items-center justify-between text-xs text-muted-foreground">
-        <span>{label}</span>
-        <button onClick={() => copy(value)} className="hover:text-accent">
-          {copied ? "copied ✓" : "copy"}
-        </button>
-      </div>
-      <textarea readOnly value={value} rows={4} className="w-full border border-border bg-card px-3 py-2 text-[11px] font-mono break-all resize-none" onClick={(e) => e.currentTarget.select()} />
+    <Field label={label}>
+      {(id) => (
+        <>
+          <textarea id={id} readOnly value={value} rows={3} className="field resize-none break-all font-mono !text-[12px]" onFocus={(e) => e.currentTarget.select()} />
+          <button className="btn mt-2 w-full" onClick={async () => desk.toast((await copyText(value)) ? "Code copied" : "Select the code and copy it yourself: this browser blocked it")}>
+            <Icon name="copy" size={17} /> Copy the code
+          </button>
+        </>
+      )}
+    </Field>
+  );
+  const pasteBox = (label: string) => (
+    <Field label={label}>
+      {(id) => <textarea id={id} value={theirCode} onChange={(e) => setTheirCode(e.target.value)} rows={3} className="field resize-none break-all font-mono !text-[12px]" />}
+    </Field>
+  );
+  const main = (label: string, onClick: () => void, disabled = false) => (
+    <div className="act">
+      <button className="btn-primary" data-main onClick={onClick} disabled={disabled}>
+        {label}
+      </button>
     </div>
   );
 
-  const pasteBox = (label: string, ph: string) => (
-    <label className="flex flex-col gap-1 text-sm">
-      <span className="text-xs text-muted-foreground">{label}</span>
-      <textarea value={theirCode} onChange={(e) => setTheirCode(e.target.value)} rows={4} placeholder={ph} className="w-full border border-border bg-card px-3 py-2 text-[11px] font-mono resize-none" />
-    </label>
-  );
+  const stage =
+    role === "receive" ? (
+      <Empty text="The file is saved here when it arrives." />
+    ) : !file ? (
+      <div className="p-4"><Drop title="Choose what to send" level={2} /></div>
+    ) : kindOf(file) === "pdf" || kindOf(file) === "image" ? (
+      <Pages file={file} />
+    ) : (
+      <FileCard file={file} />
+    );
+  const act =
+    role === "send"
+      ? !file
+        ? undefined
+        : myCode
+          ? main("Connect and send", () => void acceptReply(), !theirCode.trim())
+          : main("Make an invite code", () => void createInvite())
+      : myCode
+        ? undefined
+        : main("Make the reply code", () => void generateReply(), !theirCode.trim());
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-center gap-3 text-xs">
-        {(["send", "receive"] as const).map((r) => (
-          <button
-            key={r}
-            onClick={() => {
-              setRole(r);
-              reset();
-              setFile(null);
-            }}
-            className={`px-4 py-1 border ${role === r ? "border-accent text-accent" : "border-border hover:border-accent"}`}
-          >
-            {r}
-          </button>
-        ))}
-      </div>
-
-      {role === "send" ? (
-        <div className="space-y-5">
-          <Dropzone accept="*/*" label={file ? file.name : "any file to send device-to-device"} onFiles={(fs) => setFile(fs[0])} />
-          {file && !myCode && (
-            <button onClick={createInvite} className="bg-accent text-accent-foreground px-4 py-2 text-sm">
-              create invite code
-            </button>
-          )}
-          {myCode && (
-            <>
-              {codeBox("1 · send this invite code to the other device", myCode)}
-              {pasteBox("2 · paste their reply code here", "paste the reply code…")}
-              <button onClick={acceptReply} disabled={!theirCode.trim()} className="bg-accent text-accent-foreground px-4 py-2 text-sm disabled:opacity-40">
-                connect & send
-              </button>
-            </>
-          )}
-        </div>
-      ) : (
-        <div className="space-y-5">
-          {pasteBox("1 · paste the sender's invite code", "paste the invite code…")}
-          {!myCode && (
-            <button onClick={generateReply} disabled={!theirCode.trim()} className="bg-accent text-accent-foreground px-4 py-2 text-sm disabled:opacity-40">
-              generate reply code
-            </button>
-          )}
-          {myCode && codeBox("2 · send this reply code back to the sender", myCode)}
-        </div>
-      )}
-
+    <Layout stage={stage} act={act}>
+      <PanelHead slug="share" />
+      <Segment
+        label="Direction"
+        showLabel={false}
+        value={role}
+        options={[
+          { value: "send", label: "Send" },
+          { value: "receive", label: "Receive" },
+        ]}
+        onChange={(r) => {
+          setRole(r);
+          reset();
+        }}
+      />
       {(status || progress > 0) && (
-        <div className="space-y-2">
+        <div role="status" className="grid gap-2 text-[15px] font-medium">
+          {status}
           {progress > 0 && progress < 1 && (
-            <div className="h-1 w-full bg-border">
-              <div className="h-1 bg-accent transition-all" style={{ width: `${Math.round(progress * 100)}%` }} />
+            <div className="h-2.5 overflow-hidden rounded-full bg-secondary">
+              <div className="h-full rounded-full transition-[width]" style={{ width: `${progress * 100}%`, background: "var(--tint-rose)" }} />
             </div>
           )}
-          {status && <p className="text-xs text-muted-foreground">{status}</p>}
         </div>
       )}
-
-      <p className="text-xs text-muted-foreground">
-        the file streams directly between the two devices over an encrypted WebRTC channel — it never
-        touches a server. a public STUN server is used only to discover network addresses. works best
-        when at least one device isn&rsquo;t behind a strict/symmetric NAT.
-      </p>
-    </div>
+      {role === "send" ? (
+        myCode ? (
+          <>
+            {codeBox("1. Send this code to the other person", myCode)}
+            {pasteBox("2. Paste the reply they send back")}
+          </>
+        ) : (
+          <Note>Open pulp on the other device, choose Receive, and swap two codes by chat. Keep both pages open until it has arrived.</Note>
+        )
+      ) : (
+        <>
+          {pasteBox("1. Paste the invite code")}
+          {myCode && codeBox("2. Send this reply back", myCode)}
+        </>
+      )}
+      <Note>The file goes from one device to the other, encrypted. Google’s public address service helps them find each other and never sees the file.</Note>
+    </Layout>
   );
 }

@@ -4,7 +4,9 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 /* ============================================================================
-   subintern — terminal / TUI design language.
+   pulp: the subintern design language (light, rounded, raised buttons).
+   Tokens, .btn, .card, .chip, [data-tint] and .dither come from subintern-www;
+   change them there first. pulp's own parts start at "pulp" below.
    Two axes: mode (.dark, owned by next-themes) x family (data-palette, owned by
    the theme picker). The base family is "subintern" (cream/ink + blue accent,
    cohesive with subtext) and sets NO data-palette — it's the :root / .dark here.
@@ -26,15 +28,15 @@
   --secondary: 45 22% 90%;
   --secondary-foreground: 30 8% 10%;
   --muted: 45 22% 90%;
-  --muted-foreground: 40 6% 42%;
-  --accent: 217 84% 52%;
+  --muted-foreground: 40 6% 39%;
+  --accent: 217 84% 46%;
   --accent-foreground: 0 0% 98%;
   --destructive: 4 70% 47%;
   --destructive-foreground: 0 0% 98%;
   --border: 45 18% 85%;
   --input: 45 18% 85%;
-  --ring: 217 84% 52%;
-  --radius: 0;
+  --ring: 217 84% 46%;
+  --radius: 0.875rem;
 
   /* legacy --color-* aliases the existing components read (var(--color-fg) …).
      Defined once here; they reference the reactive HSL vars above, so they flip
@@ -47,6 +49,24 @@
   --color-border: hsl(var(--border));
   --color-line: hsl(var(--border));
   --color-tile: hsl(var(--card));
+
+  /* raised surfaces + buttons: derived from the live palette, so they follow
+     .dark and every [data-palette] */
+  --raised: color-mix(in oklab, hsl(var(--background)), #fff 72%);
+  --btn-top: color-mix(in oklab, hsl(var(--background)), #fff 88%);
+  --btn-bottom: color-mix(in oklab, hsl(var(--background)), #fff 35%);
+  --btn-hover: color-mix(in oklab, hsl(var(--background)), #fff 10%);
+  --btn-hi: rgb(255 255 255 / 0.9);
+  --shadow-sm: 0 1px 2px rgb(20 20 20 / 0.06), 0 1px 1px rgb(20 20 20 / 0.04);
+  --shadow-md: 0 10px 30px -12px rgb(20 20 20 / 0.18), 0 2px 6px rgb(20 20 20 / 0.06);
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  /* the four bot colours (subi blue, sumi yellow, kiti green, voxi red) */
+  --tint-blue: #3461d4;
+  --tint-yellow: #efc95c;
+  --tint-green: #73c26b;
+  --tint-rose: #e05265;
+  --tint-mix: 20%;
+  --tint-ground: #ffffff;
 }
 
 .dark {
@@ -72,6 +92,16 @@
   --border: 34 7% 20%;
   --input: 34 7% 20%;
   --ring: 213 90% 64%;
+
+  --raised: color-mix(in oklab, hsl(var(--card)), #fff 3%);
+  --btn-top: color-mix(in oklab, hsl(var(--card)), #fff 9%);
+  --btn-bottom: hsl(var(--card));
+  --btn-hover: color-mix(in oklab, hsl(var(--card)), #fff 4%);
+  --btn-hi: rgb(255 255 255 / 0.07);
+  --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.4);
+  --shadow-md: 0 12px 30px -12px rgb(0 0 0 / 0.6), 0 2px 6px rgb(0 0 0 / 0.3);
+  --tint-mix: 24%;
+  --tint-ground: #131316;
 }
 
 /* === stolen palettes (family x mode) — herdr.dev -> shadcn HSL ==============
@@ -85,7 +115,7 @@ html:not(.dark)[data-palette="tokyo"] {
   --popover: 232 11% 86%; --popover-foreground: 226 53% 26%;
   --primary: 226 53% 26%; --primary-foreground: 230 11% 89%;
   --secondary: 232 11% 86%; --secondary-foreground: 226 53% 26%;
-  --muted: 232 11% 86%; --muted-foreground: 230 20% 51%;
+  --muted: 232 11% 86%; --muted-foreground: 230 20% 41%;
   --accent: 215 81% 55%; --accent-foreground: 230 11% 89%;
   --destructive: 343 91% 56%; --destructive-foreground: 230 11% 89%;
   --border: 229 23% 77%; --input: 229 23% 77%; --ring: 215 81% 55%;
@@ -96,7 +126,7 @@ html.dark[data-palette="tokyo"] {
   --popover: 229 21% 16%; --popover-foreground: 230 100% 92%;
   --primary: 230 100% 92%; --primary-foreground: 235 19% 13%;
   --secondary: 229 21% 16%; --secondary-foreground: 230 100% 92%;
-  --muted: 229 21% 16%; --muted-foreground: 231 20% 54%;
+  --muted: 229 21% 16%; --muted-foreground: 231 20% 60%;
   --accent: 221 89% 72%; --accent-foreground: 235 19% 13%;
   --destructive: 349 89% 72%; --destructive-foreground: 235 19% 13%;
   --border: 226 22% 24%; --input: 226 22% 24%; --ring: 221 89% 72%;
@@ -108,7 +138,7 @@ html:not(.dark)[data-palette="catppuccin"] {
   --popover: 220 22% 92%; --popover-foreground: 240 21% 15%;
   --primary: 240 21% 15%; --primary-foreground: 220 23% 95%;
   --secondary: 220 22% 92%; --secondary-foreground: 240 21% 15%;
-  --muted: 220 22% 92%; --muted-foreground: 233 10% 47%;
+  --muted: 220 22% 92%; --muted-foreground: 233 10% 43%;
   --accent: 220 91% 54%; --accent-foreground: 220 23% 95%;
   --destructive: 347 87% 44%; --destructive-foreground: 220 23% 95%;
   --border: 223 16% 83%; --input: 223 16% 83%; --ring: 220 91% 54%;
@@ -154,7 +184,7 @@ html:not(.dark)[data-palette="rose-pine"] {
   --popover: 28 40% 92%; --popover-foreground: 249 22% 12%;
   --primary: 249 22% 12%; --primary-foreground: 32 57% 95%;
   --secondary: 28 40% 92%; --secondary-foreground: 249 22% 12%;
-  --muted: 28 40% 92%; --muted-foreground: 248 12% 52%;
+  --muted: 28 40% 92%; --muted-foreground: 248 12% 45%;
   --accent: 268 21% 57%; --accent-foreground: 32 57% 95%;
   --destructive: 343 35% 55%; --destructive-foreground: 32 57% 95%;
   --border: 28 23% 87%; --input: 28 23% 87%; --ring: 268 21% 57%;
@@ -188,7 +218,7 @@ html.dark[data-palette="nord"] {
   --popover: 220 17% 25%; --popover-foreground: 0 0% 100%;
   --primary: 0 0% 100%; --primary-foreground: 220 16% 22%;
   --secondary: 220 17% 25%; --secondary-foreground: 0 0% 100%;
-  --muted: 220 17% 25%; --muted-foreground: 220 16% 59%;
+  --muted: 220 17% 25%; --muted-foreground: 220 16% 68%;
   --accent: 193 43% 67%; --accent-foreground: 220 16% 22%;
   --destructive: 354 42% 56%; --destructive-foreground: 220 16% 22%;
   --border: 220 17% 32%; --input: 220 17% 32%; --ring: 193 43% 67%;
@@ -211,7 +241,7 @@ html.dark[data-palette="dracula"] {
   --popover: 233 15% 22%; --popover-foreground: 0 0% 100%;
   --primary: 0 0% 100%; --primary-foreground: 231 15% 18%;
   --secondary: 233 15% 22%; --secondary-foreground: 0 0% 100%;
-  --muted: 233 15% 22%; --muted-foreground: 230 22% 62%;
+  --muted: 233 15% 22%; --muted-foreground: 230 22% 66%;
   --accent: 265 89% 78%; --accent-foreground: 231 15% 18%;
   --destructive: 0 100% 67%; --destructive-foreground: 231 15% 18%;
   --border: 232 14% 31%; --input: 232 14% 31%; --ring: 265 89% 78%;
@@ -223,7 +253,7 @@ html:not(.dark)[data-palette="solarized"] {
   --popover: 46 42% 88%; --popover-foreground: 192 81% 14%;
   --primary: 192 81% 14%; --primary-foreground: 44 87% 94%;
   --secondary: 46 42% 88%; --secondary-foreground: 192 81% 14%;
-  --muted: 46 42% 88%; --muted-foreground: 194 14% 40%;
+  --muted: 46 42% 88%; --muted-foreground: 194 14% 38%;
   --accent: 205 69% 49%; --accent-foreground: 44 87% 94%;
   --destructive: 1 71% 52%; --destructive-foreground: 44 87% 94%;
   --border: 44 27% 78%; --input: 44 27% 78%; --ring: 205 69% 49%;
@@ -234,7 +264,7 @@ html.dark[data-palette="solarized"] {
   --popover: 192 81% 14%; --popover-foreground: 46 42% 88%;
   --primary: 46 42% 88%; --primary-foreground: 192 100% 11%;
   --secondary: 192 81% 14%; --secondary-foreground: 46 42% 88%;
-  --muted: 192 81% 14%; --muted-foreground: 186 8% 55%;
+  --muted: 192 81% 14%; --muted-foreground: 186 8% 59%;
   --accent: 205 69% 49%; --accent-foreground: 192 100% 11%;
   --destructive: 1 71% 52%; --destructive-foreground: 192 100% 11%;
   --border: 192 60% 21%; --input: 192 60% 21%; --ring: 205 69% 49%;
@@ -246,7 +276,7 @@ html:not(.dark)[data-palette="kanagawa"] {
   --popover: 51 50% 79%; --popover-foreground: 240 13% 19%;
   --primary: 240 13% 19%; --primary-foreground: 53 67% 84%;
   --secondary: 51 50% 79%; --secondary-foreground: 240 13% 19%;
-  --muted: 51 50% 79%; --muted-foreground: 42 6% 44%;
+  --muted: 51 50% 79%; --muted-foreground: 42 6% 36%;
   --accent: 218 34% 45%; --accent-foreground: 53 67% 84%;
   --destructive: 352 55% 52%; --destructive-foreground: 53 67% 84%;
   --border: 240 6% 81%; --input: 240 6% 81%; --ring: 218 34% 45%;
@@ -257,7 +287,7 @@ html.dark[data-palette="kanagawa"] {
   --popover: 240 15% 17%; --popover-foreground: 43 57% 89%;
   --primary: 43 57% 89%; --primary-foreground: 240 13% 14%;
   --secondary: 240 15% 17%; --secondary-foreground: 43 57% 89%;
-  --muted: 240 15% 17%; --muted-foreground: 52 6% 53%;
+  --muted: 240 15% 17%; --muted-foreground: 52 6% 54%;
   --accent: 220 54% 67%; --accent-foreground: 240 13% 14%;
   --destructive: 359 52% 51%; --destructive-foreground: 240 13% 14%;
   --border: 240 13% 24%; --input: 240 13% 24%; --ring: 220 54% 67%;
@@ -287,22 +317,16 @@ html.dark[data-palette="kanagawa"] {
   --color-input: hsl(var(--input));
   --color-ring: hsl(var(--ring));
 
-  --font-sans: var(--font-jb), ui-monospace, "SF Mono", Menlo, monospace;
-  --font-mono: var(--font-jb), ui-monospace, "SF Mono", Menlo, monospace;
+  --font-sans: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, monospace;
   --font-display: var(--font-space), system-ui, -apple-system, "Segoe UI", sans-serif;
 }
 
 @layer base {
-  *,
-  *::before,
-  *::after {
-    border-radius: 0 !important; /* square, ever — terminal */
-  }
-
   html {
     background: hsl(var(--background));
     color: hsl(var(--foreground));
-    font-family: var(--font-jb), ui-monospace, "SF Mono", Menlo, monospace;
+    font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
     scroll-behavior: smooth;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
@@ -361,6 +385,188 @@ html.dark[data-palette="kanagawa"] {
   ::view-transition-image-pair(root) {
     isolation: auto;
   }
+  ::view-transition-new(root) {
+    will-change: clip-path;
+    contain: paint;
+  }
+}
+
+/* while the circular reveal runs, silence competing descendant transitions so
+   the snapshot pair is the only thing repainting (set/cleared in ThemeToggle) */
+[data-theme-anim] *,
+[data-theme-anim] *::before,
+[data-theme-anim] *::after {
+  transition: none !important;
+}
+
+@layer components {
+  /* raised pill buttons: lift on hover, press on click */
+  .btn,
+  .btn-primary {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    height: 44px;
+    padding: 0 20px;
+    border-radius: 999px;
+    border: 1px solid hsl(var(--border));
+    font-size: 15px;
+    font-weight: 500;
+    line-height: 1;
+    white-space: nowrap;
+    transition: transform 140ms var(--ease-out), box-shadow 140ms var(--ease-out), background 140ms var(--ease-out);
+  }
+  .btn {
+    color: hsl(var(--foreground));
+    background: linear-gradient(var(--btn-top), var(--btn-bottom));
+    box-shadow: inset 0 1px 0 var(--btn-hi), var(--shadow-sm);
+  }
+  .btn:hover {
+    background: linear-gradient(var(--btn-top), var(--btn-hover));
+  }
+  .btn-primary {
+    color: hsl(var(--primary-foreground));
+    border-color: hsl(var(--primary));
+    background: linear-gradient(color-mix(in oklab, hsl(var(--primary)), hsl(var(--primary-foreground)) 16%), hsl(var(--primary)));
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.16), 0 2px 6px rgb(0 0 0 / 0.22);
+  }
+  .btn-primary:hover {
+    background: linear-gradient(color-mix(in oklab, hsl(var(--primary)), hsl(var(--primary-foreground)) 24%), color-mix(in oklab, hsl(var(--primary)), hsl(var(--primary-foreground)) 6%));
+  }
+  .btn:active,
+  .btn-primary:active {
+    transform: translateY(1px);
+    box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.18);
+  }
+  .btn-sm {
+    height: 38px;
+    padding: 0 16px;
+    font-size: 14px;
+  }
+
+  /* raised white card; .card-link lifts 2px on hover */
+  .card {
+    border-radius: 18px;
+    background: var(--raised);
+    border: 1px solid hsl(var(--border));
+    box-shadow: var(--shadow-sm);
+  }
+  .card-link {
+    transition: transform 160ms var(--ease-out), box-shadow 160ms var(--ease-out);
+  }
+  .card-link:hover {
+    transform: translateY(-2px);
+    box-shadow: var(--shadow-md);
+  }
+
+  /* pastel tint card: the bot colour mixed into white (light) or a neutral
+     near-black (dark), never into the warm page ground, so it stays clean */
+  [data-tint] {
+    --tint: var(--tint-blue);
+    background:
+      radial-gradient(120% 90% at 0% 0%, color-mix(in oklab, var(--tint) 18%, transparent), transparent 60%),
+      color-mix(in oklab, var(--tint) var(--tint-mix), var(--tint-ground));
+    border-color: color-mix(in oklab, var(--tint) 30%, transparent);
+  }
+  [data-tint="green"] { --tint: var(--tint-green); }
+  [data-tint="rose"] { --tint: var(--tint-rose); }
+  [data-tint="yellow"] { --tint: var(--tint-yellow); }
+
+  /* dithered corner in the card's own colour, in place of the soft glow:
+     an ordered-dither mask (public/dither-corner.png) over the tint */
+  .dither {
+    position: relative;
+    isolation: isolate;
+    overflow: hidden;
+  }
+  [data-tint].dither {
+    background: color-mix(in oklab, var(--tint) var(--tint-mix), var(--tint-ground));
+  }
+  .dither::after {
+    content: "";
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    z-index: -1;
+    width: 132px;
+    height: 132px;
+    pointer-events: none;
+    background: var(--tint);
+    opacity: 0.34;
+    transform: scale(-1);
+    -webkit-mask: url(/dither-corner.png) 0 0 / 132px 132px no-repeat;
+    mask: url(/dither-corner.png) 0 0 / 132px 132px no-repeat;
+  }
+  /* other corners, to keep the pattern clear of a card's text */
+  .dither-top::after {
+    top: 0;
+    bottom: auto;
+    transform: scaleX(-1);
+  }
+  .dither-left::after {
+    left: 0;
+    right: auto;
+    transform: scaleY(-1);
+  }
+
+  /* small raised chip; .status adds a coloured dot */
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 11px;
+    border-radius: 999px;
+    font-size: 12.5px;
+    font-weight: 500;
+    color: hsl(var(--foreground));
+    background: linear-gradient(var(--btn-top), var(--btn-bottom));
+    border: 1px solid hsl(var(--border));
+    box-shadow: inset 0 1px 0 var(--btn-hi), var(--shadow-sm);
+  }
+  .status::before {
+    content: "";
+    width: 7px;
+    height: 7px;
+    border-radius: 999px;
+    background: var(--dot, var(--tint-green));
+  }
+  .status[data-state="building"] { --dot: var(--tint-yellow); }
+
+  @media (prefers-reduced-motion: reduce) {
+    .card-link:hover,
+    .btn:active,
+    .btn-primary:active {
+      transform: none;
+    }
+  }
+}
+
+/* shadcn shimmer utility (ui.shadcn.com/docs/utils/shimmer), the parts Trace
+   uses: a highlight sweeps across text while a trace line is running */
+@utility shimmer {
+  background-image: linear-gradient(
+    var(--shimmer-angle, 90deg),
+    currentColor 0%,
+    currentColor 40%,
+    var(--shimmer-color, hsl(var(--foreground))) 50%,
+    currentColor 60%,
+    currentColor 100%
+  );
+  background-size: 200% 100%;
+  background-clip: text;
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  animation: tw-shimmer var(--shimmer-duration, 2s) linear infinite;
+}
+@utility shimmer-none {
+  background-image: none;
+  -webkit-text-fill-color: currentColor;
+  animation: none;
+}
+@keyframes tw-shimmer {
+  from { background-position: 100% 0; }
+  to { background-position: -100% 0; }
 }
 
 @layer utilities {
@@ -380,7 +586,7 @@ html.dark[data-palette="kanagawa"] {
   }
 
   .font-display { font-family: var(--font-space), system-ui, -apple-system, "Segoe UI", sans-serif; }
-  .font-mono-data { font-family: var(--font-jb), ui-monospace, "SF Mono", Menlo, monospace; }
+  .font-mono-data { font-family: ui-monospace, "SF Mono", Menlo, monospace; }
 
   .hero-headline {
     font-family: var(--font-space), system-ui, -apple-system, "Segoe UI", sans-serif;
@@ -395,11 +601,6 @@ html.dark[data-palette="kanagawa"] {
     font-size: clamp(1.35rem, 2.2vw, 1.7rem);
     letter-spacing: -0.01em;
     font-weight: 700;
-  }
-  .section-heading::before {
-    content: "■ ";
-    color: hsl(var(--accent));
-    font-weight: 400;
   }
 
   /* blinking terminal caret */
@@ -434,7 +635,7 @@ html.dark[data-palette="kanagawa"] {
   }
 
   .page-transition {
-    animation: page-enter 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+    animation: page-enter 420ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
   }
   @keyframes page-enter {
     from { opacity: 0; transform: translateY(10px); filter: blur(6px); }
@@ -442,141 +643,308 @@ html.dark[data-palette="kanagawa"] {
   }
 }
 
-/* horizon "sun" dot shimmer (Hero.tsx): slow, stepped, low-fps twinkle.
-   unlayered so the bundler never drops it; per-dot duration/delay set inline.
-   reduced-motion users get a static sun via the base-layer guard above. */
-.sun-dot {
-  opacity: 0.22;
-  animation: sx-sun-twinkle 3s steps(6, end) infinite;
-}
-@keyframes sx-sun-twinkle {
-  0%, 100% { opacity: 0.22; }
-  50% { opacity: 1; }
-}
 
-/* springface wordmark (components/LogoType.tsx). The hook writes a per-letter
-   `--text-shadow`; a transparent ::before clone renders it as a chromatic trail
-   behind each glyph. Reduced-motion users keep the static wght with no trail. */
-.logo-letter {
-  display: inline-block;
+/* ============================================================================
+   pulp: the desk (document on the left, one panel on the right)
+   ============================================================================ */
+
+.top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 64px;
+  padding: 0 16px;
+}
+.brand {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 9px;
+  min-height: 44px;
+  padding: 0 4px 9px;
+  font-family: var(--font-display);
+  font-size: 21px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.1;
+  color: hsl(var(--foreground));
+}
+.icon-btn {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border-radius: 999px;
+  color: hsl(var(--muted-foreground));
+  transition: background 140ms var(--ease-out), color 140ms var(--ease-out);
+}
+.icon-btn:hover:not(:disabled) { background: hsl(var(--foreground) / 0.07); color: hsl(var(--foreground)); }
+.icon-btn:active:not(:disabled) { background: hsl(var(--foreground) / 0.12); }
+.icon-btn:disabled { opacity: 0.35; }
+.btn:disabled, .btn-primary:disabled { opacity: 0.45; pointer-events: none; }
+
+/* --- desk layout --- */
+.desk { display: flex; flex-direction: column; min-height: 100dvh; }
+.desk-main { display: flex; flex-direction: column; flex: 1; gap: 14px; padding: 0 12px 104px; }
+.stage {
   position: relative;
+  border-radius: 24px;
+  border: 1px solid hsl(var(--border));
+  background: hsl(var(--card));
 }
-.logo-letter::before {
-  content: attr(data-letter);
-  position: absolute;
-  left: 0;
-  top: 0;
-  color: transparent;
-  text-shadow: var(--text-shadow, none);
-  font-variation-settings: inherit;
-  pointer-events: none;
-  z-index: -1;
+.panel { display: flex; flex-direction: column; gap: 18px; padding: 4px 4px 0; }
+.panel-body { display: flex; flex-direction: column; gap: 20px; }
+.act {
+  position: fixed;
+  inset: auto 0 0 0;
+  z-index: 30;
+  padding: 10px 14px calc(10px + env(safe-area-inset-bottom));
+  background: hsl(var(--background));
+  border-top: 1px solid hsl(var(--border));
 }
-@media (prefers-reduced-motion: reduce) {
-  .logo-letter::before { text-shadow: none; }
+.act .btn-primary, .act .job { width: 100%; height: 50px; font-size: 16px; }
+
+@media (max-width: 1023px) {
+  .desk-main[data-mode="strip"] .stage { overflow: hidden; }
+  /* the page grid is the work: say what to do first, then show it */
+  .desk-main[data-mode="flow"] .panel { order: -1; }
+}
+@media (min-width: 1024px) {
+  .desk { height: 100dvh; min-height: 0; }
+  .desk-main {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 384px;
+    min-height: 0;
+    gap: 16px;
+    padding: 0 16px 16px;
+  }
+  .stage { min-height: 0; overflow: auto; overscroll-behavior: contain; }
+  .panel {
+    min-height: 0;
+    gap: 0;
+    padding: 0;
+    overflow: hidden;
+    border-radius: 24px;
+    border: 1px solid hsl(var(--border));
+    background: var(--raised);
+    box-shadow: var(--shadow-sm);
+  }
+  .panel-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 22px 22px 26px; }
+  .act { position: static; padding: 14px 18px 18px; background: transparent; }
 }
 
-/* Keep markdown markers inside the transcript's visual gutter. */
-.assistant-markdown [data-streamdown="unordered-list"],
-.assistant-markdown [data-streamdown="ordered-list"] {
-  padding-inline-start: 1.35rem;
-  list-style-position: outside;
+/* --- document pages --- */
+.sheet {
+  position: relative;
+  overflow: hidden;
+  background: #fff;
+  border-radius: 6px;
+  box-shadow: 0 0 0 1px rgb(20 20 20 / 0.08), 0 10px 26px -14px rgb(20 20 20 / 0.35);
+  container-type: inline-size;
+}
+.sheet > canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.pages { display: flex; gap: 12px; padding: 14px; overflow-x: auto; scroll-snap-type: x proximity; }
+.pages > figure { flex: none; width: min(82vw, calc(44dvh * var(--r))); scroll-snap-align: center; }
+.pages > figure:only-child { margin-inline: auto; }
+.pages figcaption { padding-top: 6px; text-align: center; font-size: 12.5px; color: hsl(var(--muted-foreground)); font-variant-numeric: tabular-nums; }
+@media (min-width: 1024px) {
+  .pages { flex-direction: column; align-items: center; gap: 22px; padding: 26px; overflow: visible; }
+  .pages > figure { width: min(100%, 780px, calc((100dvh - 150px) * var(--r) * 1.25)); }
 }
 
-/* iOS web haptic (technique from m1ckc3s/project-fathom): an invisible native
-   switch laid over the sun. iOS plays a real system haptic tick on a direct tap
-   of a native control — the only web haptic iOS allows. Kept transparent (NOT
-   appearance:none — stripping the native look disables the haptic). Our particle
-   burst + audio still fire via pointer events bubbling to the wrapper. */
-.haptic-switch {
-  position: absolute;
-  inset: 0;
+/* --- page grid (organize, split, join, photos) --- */
+.grid-pages { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; padding: 12px; }
+@media (min-width: 640px) { .grid-pages { grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 14px; padding: 18px; } }
+.tile {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 10px 6px;
+  border-radius: 18px;
+  border: 1px solid transparent;
+  background: transparent;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  transition: background 140ms var(--ease-out), border-color 140ms var(--ease-out), box-shadow 140ms var(--ease-out), opacity 140ms var(--ease-out);
+}
+.tile[draggable="true"] { cursor: grab; }
+.tile:hover { background: hsl(var(--background) / 0.75); }
+.tile[data-on="true"] { background: color-mix(in oklab, hsl(var(--accent)) 13%, hsl(var(--background))); border-color: hsl(var(--accent)); }
+.tile[data-lift="true"] { box-shadow: var(--shadow-md); background: var(--raised); opacity: 0.85; }
+.tile[data-over="true"] { border-color: hsl(var(--accent)); }
+.tile[data-gone="true"] .sheet { opacity: 0.22; }
+.tile-foot { display: flex; align-items: center; justify-content: space-between; min-height: 44px; font-size: 13.5px; font-variant-numeric: tabular-nums; }
+.turned { display: grid; place-items: center; aspect-ratio: 0.78; overflow: hidden; }
+
+/* text you can type over, laid exactly on the drawn page */
+.type-run { position: absolute; padding: 0; border: 0; background: transparent; color: transparent; caret-color: #1d4fc4; font-family: Helvetica, Arial, sans-serif; line-height: 1; white-space: pre; border-radius: 2px; cursor: text; }
+.type-run:hover { background: rgb(52 97 212 / 0.13); }
+.type-run:focus, .type-run[data-changed="true"] { background: #fff; color: #111; }
+.type-run:focus { outline: 2px solid #3461d4; outline-offset: 1px; z-index: 1; }
+@media (pointer: coarse) { .type-run { background: rgb(52 97 212 / 0.1); } }
+.look-invert .sheet > canvas { filter: invert(1); }
+.look-invert-gray .sheet > canvas { filter: invert(1) grayscale(1); }
+
+/* --- controls --- */
+.field {
   width: 100%;
-  height: 100%;
-  margin: 0;
-  opacity: 0;
-  touch-action: none;
+  min-height: 46px;
+  padding: 0 14px;
+  border-radius: 14px;
+  border: 1px solid hsl(var(--border));
+  background: color-mix(in oklab, hsl(var(--background)), #fff 60%);
+  box-shadow: inset 0 1px 2px rgb(20 20 20 / 0.08);
+  font-size: 16px;
+  color: hsl(var(--foreground));
+}
+.dark .field { background: color-mix(in oklab, hsl(var(--background)), #000 22%); }
+.field::placeholder { color: hsl(var(--muted-foreground)); opacity: 1; }
+textarea.field { padding: 12px 14px; line-height: 1.5; }
+.label { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 7px; font-size: 14px; font-weight: 550; }
+.label output { font-weight: 450; color: hsl(var(--muted-foreground)); font-variant-numeric: tabular-nums; }
+
+.seg { position: relative; display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; padding: 3px; border-radius: 15px; background: hsl(var(--foreground) / 0.075); }
+.seg-thumb {
+  position: absolute;
+  inset: 3px auto 3px 3px;
+  width: calc((100% - 6px) / var(--n));
+  border-radius: 12px;
+  border: 1px solid hsl(var(--border));
+  background: linear-gradient(var(--btn-top), var(--btn-bottom));
+  box-shadow: inset 0 1px 0 var(--btn-hi), var(--shadow-sm);
+  transform: translateX(calc(var(--at) * 100%));
+  transition: transform 220ms var(--ease-out);
+}
+.seg label {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-height: 44px;
+  padding: 0 6px;
+  border-radius: 12px;
+  font-size: 14px;
+  font-weight: 500;
+  text-align: center;
+  line-height: 1.15;
+  color: hsl(var(--muted-foreground));
   cursor: pointer;
 }
+.seg label:hover, .seg label:has(:checked) { color: hsl(var(--foreground)); }
+.seg input, .pick input { position: absolute; opacity: 0; inset: 0; width: 100%; height: 100%; margin: 0; cursor: pointer; }
+.seg label:has(:focus-visible), .pick:has(:focus-visible) { outline: 2px solid hsl(var(--ring)); outline-offset: 2px; }
 
-/* Journal typography: long-form editorial rhythm inside the terminal system. */
-.journal-prose > p {
-  margin-block: 1.4rem;
-}
-
-.journal-prose > p:first-child {
-  margin-top: 0;
-  font-size: 1.08em;
-  line-height: 1.9;
-}
-
-.journal-prose > h2 {
-  margin-top: 3.5rem;
-  margin-bottom: 1rem;
-  font-family: var(--font-space), system-ui, -apple-system, "Segoe UI", sans-serif;
-  font-size: clamp(1.45rem, 3vw, 1.9rem);
-  font-weight: 700;
-  line-height: 1.12;
-  letter-spacing: -0.025em;
-}
-
-.journal-prose > h2::before {
-  content: "■ ";
-  color: hsl(var(--accent));
-  font-size: 0.62em;
-  vertical-align: 0.16em;
-}
-
-.journal-prose > ul {
-  margin-block: 1.5rem;
-  border-left: 1px solid hsl(var(--border));
-  padding-left: 1.35rem;
-}
-
-.journal-prose > ul > li {
+.pick {
   position: relative;
-  margin-block: 0.65rem;
+  display: grid;
+  grid-template-columns: 22px 1fr auto;
+  align-items: center;
+  gap: 12px;
+  min-height: 60px;
+  padding: 10px 14px 10px 12px;
+  border-radius: 16px;
+  border: 1px solid hsl(var(--border));
+  background: linear-gradient(var(--btn-top), var(--btn-bottom));
+  box-shadow: inset 0 1px 0 var(--btn-hi), var(--shadow-sm);
+  transition: border-color 160ms var(--ease-out), box-shadow 160ms var(--ease-out);
 }
+.pick:has(:checked) { border-color: hsl(var(--foreground)); box-shadow: inset 0 0 0 1px hsl(var(--foreground)); }
+.pick i { width: 20px; height: 20px; border-radius: 99px; border: 1.5px solid hsl(var(--muted-foreground)); transition: border-width 160ms var(--ease-out), border-color 160ms var(--ease-out); }
+.pick:has(:checked) i { border: 6px solid hsl(var(--foreground)); }
 
-.journal-prose > ul > li::before {
-  content: "—";
-  position: absolute;
-  right: calc(100% + 0.45rem);
-  color: hsl(var(--accent));
-}
+.range { -webkit-appearance: none; appearance: none; display: block; width: 100%; height: 44px; margin: 0; background: transparent; cursor: pointer; }
+.range::-webkit-slider-runnable-track { height: 8px; border-radius: 99px; background: linear-gradient(hsl(var(--foreground)), hsl(var(--foreground))) 0 / var(--p) 100% no-repeat, hsl(var(--foreground) / 0.18); }
+.range::-moz-range-track { height: 8px; border-radius: 99px; background: linear-gradient(hsl(var(--foreground)), hsl(var(--foreground))) 0 / var(--p) 100% no-repeat, hsl(var(--foreground) / 0.18); }
+.range::-webkit-slider-thumb { -webkit-appearance: none; width: 26px; height: 26px; margin-top: -9px; border-radius: 99px; border: 1px solid hsl(var(--border)); background: linear-gradient(#fff, #f1f0ec); box-shadow: 0 1px 4px rgb(0 0 0 / 0.3); }
+.range::-moz-range-thumb { width: 24px; height: 24px; border-radius: 99px; border: 1px solid hsl(var(--border)); background: linear-gradient(#fff, #f1f0ec); box-shadow: 0 1px 4px rgb(0 0 0 / 0.3); }
 
-.journal-prose > blockquote {
-  margin-block: 2.25rem;
-  border-block: 1px solid hsl(var(--border));
-  padding-block: 1.4rem;
-  font-family: var(--font-space), system-ui, -apple-system, "Segoe UI", sans-serif;
-  font-size: clamp(1.25rem, 3vw, 1.65rem);
-  font-weight: 600;
-  line-height: 1.35;
-  letter-spacing: -0.02em;
-}
+.switch { display: flex; align-items: center; justify-content: space-between; gap: 14px; min-height: 44px; font-size: 15px; cursor: pointer; }
+.switch input { -webkit-appearance: none; appearance: none; position: relative; flex: none; width: 50px; height: 30px; margin: 0; border-radius: 99px; background: hsl(var(--foreground) / 0.22); transition: background 180ms var(--ease-out); cursor: pointer; }
+.switch input::before { content: ""; position: absolute; top: 3px; left: 3px; width: 24px; height: 24px; border-radius: 99px; background: #fff; box-shadow: 0 1px 3px rgb(0 0 0 / 0.3); transition: transform 180ms var(--ease-out); }
+.switch input:checked { background: hsl(var(--accent)); }
+.switch input:checked::before { transform: translateX(20px); }
 
-/* Contextual follow-ups arrive one-by-one, matching the answer's stream. */
-.ask-next-enter {
-  opacity: 0;
-  transform: translateX(-10px);
-  filter: blur(2px);
-  animation: ask-next-enter 360ms cubic-bezier(0.2, 0, 0, 1) forwards;
-}
+/* a running job fills the button it replaces */
+.job { position: relative; display: flex; align-items: center; overflow: hidden; border-radius: 999px; background: hsl(var(--foreground) / 0.1); }
+.job-fill { position: absolute; inset: 0; transform-origin: 0 50%; background: color-mix(in oklab, var(--tint-yellow) 70%, transparent); transition: transform 260ms linear; }
+.job-fill[data-unknown] { width: 34%; animation: job-slide 1.4s ease-in-out infinite; }
+@keyframes job-slide { from { transform: translateX(-100%); } to { transform: translateX(300%); } }
+.job span { position: relative; flex: 1; min-width: 0; padding-left: 20px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14.5px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.job button { position: relative; height: 100%; padding: 0 20px; font-size: 14.5px; font-weight: 600; }
 
-@keyframes ask-next-enter {
-  to {
-    opacity: 1;
-    transform: translateX(0);
-    filter: blur(0);
-  }
+/* --- tool rows --- */
+.row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 48px;
+  padding: 5px 10px 5px 6px;
+  border-radius: 14px;
+  text-align: left;
+  font-size: 15px;
+  transition: background 130ms var(--ease-out);
 }
+.row:hover, .row[data-at="true"] { background: hsl(var(--foreground) / 0.06); }
+.row:active { background: hsl(var(--foreground) / 0.1); }
+.row-icon { display: grid; place-items: center; flex: none; width: 36px; height: 36px; border-radius: 11px; color: color-mix(in oklab, var(--tint), hsl(var(--foreground)) 45%); background: color-mix(in oklab, var(--tint) 24%, var(--tint-ground)); }
+.row small { display: block; font-size: 13px; color: hsl(var(--muted-foreground)); }
+.next { border: 1px solid hsl(var(--border)); background: linear-gradient(var(--btn-top), var(--btn-bottom)); box-shadow: inset 0 1px 0 var(--btn-hi), var(--shadow-sm); min-height: 60px; padding: 8px 14px 8px 10px; border-radius: 18px; }
+.next:hover { background: linear-gradient(var(--btn-top), var(--btn-hover)); }
 
-@media (prefers-reduced-motion: reduce) {
-  .ask-next-enter {
-    opacity: 1;
-    transform: none;
-    filter: none;
-    animation: none;
-  }
+/* --- the drop card and sumi eating --- */
+.drop {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 18px;
+  padding: 44px 20px 40px;
+  border-radius: 32px;
+  border: 1.5px dashed color-mix(in oklab, var(--tint-yellow), hsl(var(--foreground)) 30%);
+  text-align: center;
+  transition: border-color 160ms var(--ease-out), background 160ms var(--ease-out);
 }
+.drop[data-over="true"] { border-style: solid; --tint-mix: 40%; }
+.host { display: inline-block; transition: transform 260ms var(--ease-out); }
+[data-over="true"] .host { transform: scale(1.1); }
+.host[data-gulp] { animation: gulp 420ms 330ms var(--ease-out) backwards; }
+@keyframes gulp { 0% { transform: none; } 30% { transform: scale(1.16, 0.84) translateY(6%); } 60% { transform: scale(0.94, 1.08); } 100% { transform: none; } }
+.paper {
+  position: fixed;
+  z-index: 60;
+  left: 0;
+  top: 0;
+  width: 66px;
+  height: 84px;
+  margin: -42px 0 0 -33px;
+  display: grid;
+  place-items: end center;
+  padding-bottom: 9px;
+  border-radius: 8px 20px 8px 8px;
+  border: 1px solid hsl(var(--border));
+  background: #fff;
+  color: #222;
+  font-size: 12px;
+  font-weight: 700;
+  box-shadow: var(--shadow-md);
+  pointer-events: none;
+}
+.veil { position: fixed; inset: 12px; z-index: 50; display: grid; place-items: center; align-content: center; gap: 16px; border-radius: 28px; border: 2px dashed hsl(var(--foreground) / 0.45); background: hsl(var(--background) / 0.94); font-family: var(--font-display); font-size: 26px; font-weight: 700; pointer-events: none; }
+
+/* --- dialogs, toast --- */
+dialog.sheet-dialog { margin: auto; width: min(620px, calc(100vw - 24px)); height: min(760px, calc(100dvh - 48px)); max-height: none; padding: 0; overflow: hidden; border-radius: 26px; border: 1px solid hsl(var(--border)); background: hsl(var(--background)); color: hsl(var(--foreground)); box-shadow: 0 30px 80px -20px rgb(0 0 0 / 0.5); }
+dialog.sheet-dialog::backdrop { background: rgb(15 13 10 / 0.42); }
+dialog.sheet-dialog[open] { display: flex; flex-direction: column; animation: page-enter 200ms var(--ease-out); }
+@media (max-width: 639px) { dialog.sheet-dialog { margin: auto 0 0; width: 100vw; max-width: 100vw; height: 88dvh; border-radius: 26px 26px 0 0; } }
+.toast { position: fixed; z-index: 70; left: 50%; bottom: 96px; transform: translateX(-50%); display: flex; align-items: center; gap: 6px; max-width: calc(100vw - 24px); min-height: 48px; padding: 4px 8px 4px 18px; border-radius: 999px; background: hsl(var(--primary)); color: hsl(var(--primary-foreground)); font-size: 14.5px; box-shadow: var(--shadow-md); }
+.toast > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.toast button { height: 40px; padding: 0 12px; font-weight: 650; border-radius: 99px; white-space: nowrap; }
+@media (min-width: 1024px) { .toast { bottom: 28px; } }
+.fade-in { animation: page-enter 260ms var(--ease-out) backwards; }
+.toast.fade-in { animation: toast-in 220ms var(--ease-out) backwards; }
+@keyframes toast-in { from { opacity: 0; transform: translate(-50%, 12px); } }
+@media (prefers-reduced-motion: reduce) { .job-fill[data-unknown] { width: 100%; opacity: 0.5; } }

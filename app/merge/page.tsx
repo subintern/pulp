@@ -1,16 +1,8 @@
-import type { Metadata } from "next";
-import { ToolShell } from "@/components/ToolShell";
 import { MergeTool } from "@/components/tools/MergeTool";
+import { toolMetadata } from "@/lib/tools";
 
-export const metadata: Metadata = {
-  title: "merge — pulp",
-  description: "combine multiple PDFs into one document, in the order you set. runs entirely in your browser — nothing uploads.",
-};
+export const metadata = toolMetadata("merge");
 
 export default function Page() {
-  return (
-    <ToolShell name="merge" blurb="combine multiple PDFs into one document, in the order you set. runs entirely in your browser — nothing uploads.">
-      <MergeTool />
-    </ToolShell>
-  );
+  return <MergeTool />;
 }

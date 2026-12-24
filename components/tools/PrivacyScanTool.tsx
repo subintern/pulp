@@ -1,80 +1,58 @@
 "use client";
 
 import { useState } from "react";
-import { Dropzone } from "@/components/Dropzone";
-import { isPdf } from "@/lib/pdf";
-import { scanPdf, type Finding, type Severity } from "@/lib/scanner";
+import { ToolRow } from "@/components/Finder";
+import { Pages } from "@/components/Pages";
+import { Act, Empty, Layout, PanelHead, useJob, Workspace, type Ready } from "@/components/Workspace";
+import { Note } from "@/components/ui";
+import type { Finding, Severity } from "@/lib/scanner";
+import { tool } from "@/lib/tools";
 
-const SEV_STYLE: Record<Severity, string> = {
-  CRITICAL: "text-destructive",
-  HIGH: "text-accent",
-  MEDIUM: "text-muted-foreground",
+const SEVERITY: Record<Severity, { name: string; tint: string }> = {
+  CRITICAL: { name: "Do not share", tint: "var(--tint-rose)" },
+  HIGH: { name: "Take care", tint: "var(--tint-yellow)" },
+  MEDIUM: { name: "Worth a look", tint: "var(--tint-blue)" },
 };
 
 export function PrivacyScanTool() {
-  const [findings, setFindings] = useState<Finding[] | null>(null);
-  const [progress, setProgress] = useState(0);
-  const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState("");
+  return <Workspace slug="privacy-scan">{(r) => <PrivacyScan key={r.file.name + r.file.size} {...r} />}</Workspace>;
+}
 
-  const run = async (f: File) => {
-    if (!isPdf(f)) return setMsg("that's not a PDF");
-    setBusy(true);
-    setFindings(null);
-    setMsg("");
-    try {
-      const result = await scanPdf(f, setProgress);
-      setFindings(result.findings);
-      setMsg(
-        result.findings.length
-          ? `${result.findings.length} finding${result.findings.length !== 1 ? "s" : ""} across ${result.pageCount} pages`
-          : `clean — nothing detected across ${result.pageCount} pages ✓`
-      );
-    } catch (e) {
-      setMsg(`scan failed: ${(e as Error).message}`);
-    } finally {
-      setBusy(false);
-    }
-  };
-
+function PrivacyScan({ file, info }: Ready) {
+  const job = useJob();
+  const [found, setFound] = useState<Finding[] | null>(null);
+  const run = () =>
+    job.start(async (ctx) => {
+      const { scanPdf } = await import("@/lib/scanner");
+      const { findings } = await scanPdf(file, (pct) => ctx.progress("Checking", pct / 100));
+      ctx.signal.throwIfAborted();
+      setFound(findings);
+    });
+  const locked = info?.locked;
   return (
-    <div className="space-y-6">
-      <Dropzone accept="application/pdf" label="add a PDF to scan for PII" onFiles={(fs) => run(fs[0])} />
-      {busy && (
-        <div className="text-xs text-muted-foreground">
-          scanning… {progress}%
-          <div className="mt-2 h-1 bg-secondary">
-            <div className="h-1 bg-accent transition-all" style={{ width: `${progress}%` }} />
-          </div>
-        </div>
+    <Layout stage={locked ? <Empty icon="lock" text="This PDF needs its password." /> : <Pages file={file} />} act={<Act job={job} label={found ? "Check again" : "Check this PDF"} disabled={locked} why="Unlock it first." onRun={run} />}>
+      <PanelHead slug="privacy-scan" title={found ? (found.length ? `${found.length} ${found.length === 1 ? "thing" : "things"} to look at` : "Nothing found") : undefined} />
+      {!found && <Note>Looks for Aadhaar, PAN, GST, IFSC, passport, card and bank numbers, phones, emails, addresses on the web, birth dates and invisible text.</Note>}
+      {!found && info && !info.hasText && <Note>The pages of this PDF are pictures. Only words that are text can be checked.</Note>}
+      {found?.length === 0 && <Note>{info?.hasText ? "None of the patterns pulp knows are in the text. Read it once yourself too." : "There was no text to check. The pages are pictures, so look through them yourself."}</Note>}
+      {found && found.length > 0 && (
+        <>
+          <ToolRow card tool={tool("redact")} />
+          {found.some((f) => f.page === null) && <ToolRow card tool={tool("inspect")} />}
+          <ul className="grid gap-2">
+            {found.map((f) => (
+              <li key={f.id} className="rounded-2xl border border-border px-4 py-3 text-[14.5px]" style={{ background: `color-mix(in oklab, ${SEVERITY[f.severity].tint} 12%, transparent)` }}>
+                <div className="flex justify-between gap-3 text-[13px] text-muted-foreground">
+                  <span className="font-semibold text-foreground">{f.label}</span>
+                  {f.page ? `page ${f.page}` : "hidden info"}
+                </div>
+                <div className="mt-0.5 break-all font-medium">{f.value}</div>
+                <div className="mt-0.5 text-[13px] text-muted-foreground">{SEVERITY[f.severity].name}</div>
+              </li>
+            ))}
+          </ul>
+        </>
       )}
-      {msg && !busy && <p className="text-xs text-muted-foreground">{msg}</p>}
-      {findings && findings.length > 0 && (
-        <ul className="border border-border divide-y divide-border">
-          {findings.map((f) => (
-            <li key={f.id} className="bg-card px-4 py-3 text-xs">
-              <div className="flex items-center gap-3">
-                <span className={`font-semibold ${SEV_STYLE[f.severity]}`}>■ {f.severity}</span>
-                <span className="font-semibold">{f.label}</span>
-                {f.page && <span className="text-muted-foreground">page {f.page}</span>}
-              </div>
-              <div className="mt-1 break-all">{f.value}</div>
-              <div className="mt-1 text-muted-foreground break-words">{f.context}</div>
-            </li>
-          ))}
-        </ul>
-      )}
-      {findings && findings.length > 0 && (
-        <p className="text-xs text-muted-foreground">
-          to remove metadata findings, run the file through{" "}
-          <a href="/inspect" className="text-accent hover:underline">
-            ./inspect
-          </a>
-          . detection covers aadhaar, PAN, GST, IFSC, passports, luhn-validated cards,
-          bank a/c (keyword-gated), phones, emails, IPs, DOBs, URLs, and invisible
-          text layers.
-        </p>
-      )}
-    </div>
+    </Layout>
   );
 }

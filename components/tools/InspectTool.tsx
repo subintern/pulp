@@ -1,114 +1,49 @@
 "use client";
 
-import { useState } from "react";
-import { Dropzone } from "@/components/Dropzone";
-import { download, formatSize, isPdf, loadPdfLib } from "@/lib/pdf";
-
-interface Meta {
-  [k: string]: string;
-}
+import { useEffect, useState } from "react";
+import { useDesk } from "@/components/Desk";
+import { Pages } from "@/components/Pages";
+import { Act, Layout, PanelHead, useJob, Workspace, type Ready } from "@/components/Workspace";
+import { Note } from "@/components/ui";
+import { bytesOf, engine } from "@/lib/engine";
 
 export function InspectTool() {
-  const [file, setFile] = useState<File | null>(null);
-  const [meta, setMeta] = useState<Meta>({});
-  const [pageCount, setPageCount] = useState(0);
-  const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState("");
+  return <Workspace slug="inspect">{(r) => <Inspect {...r} />}</Workspace>;
+}
 
-  const load = async (f: File) => {
-    if (!isPdf(f)) return setMsg("that's not a PDF");
-    try {
-      const { PDFDocument } = await loadPdfLib();
-      const doc = await PDFDocument.load(await f.arrayBuffer(), {
-        ignoreEncryption: true,
-        updateMetadata: false,
-      });
-      const m: Meta = {};
-      const read = (label: string, fn: () => string | Date | undefined) => {
-        try {
-          const v = fn();
-          if (v) m[label] = v instanceof Date ? v.toISOString() : v;
-        } catch {}
-      };
-      read("Title", () => doc.getTitle());
-      read("Author", () => doc.getAuthor());
-      read("Subject", () => doc.getSubject());
-      read("Keywords", () => doc.getKeywords());
-      read("Creator", () => doc.getCreator());
-      read("Producer", () => doc.getProducer());
-      read("CreationDate", () => doc.getCreationDate());
-      read("ModificationDate", () => doc.getModificationDate());
-      setFile(f);
-      setMeta(m);
-      setPageCount(doc.getPageCount());
-      setMsg("");
-    } catch (e) {
-      setMsg(`couldn't read this PDF: ${(e as Error).message}`);
-    }
-  };
+const isEmptyDate = (v: string) => v.startsWith("1970-01-01T00:00:00");
 
-  const strip = async () => {
-    if (!file) return;
-    setBusy(true);
-    try {
-      const { PDFDocument } = await loadPdfLib();
-      const doc = await PDFDocument.load(await file.arrayBuffer(), { ignoreEncryption: true });
-      doc.setTitle("");
-      doc.setAuthor("");
-      doc.setSubject("");
-      doc.setKeywords([]);
-      doc.setCreator("");
-      doc.setProducer("");
-      doc.setCreationDate(new Date(0));
-      doc.setModificationDate(new Date(0));
-      const bytes = await doc.save();
-      download(bytes, `${file.name.replace(/\.pdf$/i, "")}_clean.pdf`, "application/pdf");
-      setMsg("metadata stripped — clean copy downloaded ✓");
-    } catch (e) {
-      setMsg(`strip failed: ${(e as Error).message}`);
-    } finally {
-      setBusy(false);
-    }
-  };
-
+function Inspect({ file }: Ready) {
+  const desk = useDesk();
+  const job = useJob();
+  const [found, setFound] = useState<[string, string][] | null>(null);
+  useEffect(() => {
+    const stop = new AbortController();
+    bytesOf(file)
+      .then((bytes) => engine("metadata", { bytes }, stop.signal))
+      .then((m) => setFound(m.filter(([, v]) => v.trim() && !isEmptyDate(v))))
+      .catch(() => !stop.signal.aborted && setFound([]));
+    return () => stop.abort();
+  }, [file]);
+  const run = () =>
+    job.start(async (ctx) => {
+      const bytes = await engine("op", { bytes: await bytesOf(file), opId: "stripMetadata", params: {} }, ctx.signal);
+      desk.commit(new File([bytes as BlobPart], file.name, { type: "application/pdf" }), { slug: "inspect", edit: "inspect", title: "Hidden info removed" });
+    });
   return (
-    <div className="space-y-6">
-      <Dropzone accept="application/pdf" label="add a PDF to inspect" onFiles={(fs) => load(fs[0])} />
-      {file && (
-        <>
-          <table className="w-full text-xs border border-border">
-            <tbody className="divide-y divide-border">
-              <tr className="bg-card">
-                <td className="px-4 py-2 text-muted-foreground w-40">File</td>
-                <td className="px-4 py-2">
-                  {file.name} · {formatSize(file.size)} · {pageCount} pages
-                </td>
-              </tr>
-              {Object.entries(meta).map(([k, v]) => (
-                <tr key={k} className="bg-card">
-                  <td className="px-4 py-2 text-muted-foreground">{k}</td>
-                  <td className="px-4 py-2 break-all">{v}</td>
-                </tr>
-              ))}
-              {Object.keys(meta).length === 0 && (
-                <tr className="bg-card">
-                  <td className="px-4 py-2 text-muted-foreground" colSpan={2}>
-                    no document metadata found
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-          <button
-            onClick={strip}
-            disabled={busy}
-            className="bg-primary text-primary-foreground px-6 py-2 text-sm disabled:opacity-40"
-          >
-            {busy ? "stripping…" : "strip metadata & download"}
-          </button>
-        </>
+    <Layout stage={<Pages file={file} />} act={<Act job={job} label="Remove all of it" disabled={!found?.length} why={found ? "Nothing to remove." : undefined} onRun={run} />}>
+      <PanelHead slug="inspect" />
+      {found && found.length > 0 && (
+        <dl className="grid gap-0 overflow-hidden rounded-2xl border border-border">
+          {found.map(([k, v]) => (
+            <div key={k} className="grid grid-cols-[92px_1fr] gap-3 border-b border-border px-4 py-3 text-[14.5px] last:border-0">
+              <dt className="text-muted-foreground">{k}</dt>
+              <dd className="break-words">{/^\d{4}-\d\d-\d\dT/.test(v) ? new Date(v).toLocaleString("en", { dateStyle: "medium", timeStyle: "short" }) : v}</dd>
+            </div>
+          ))}
+        </dl>
       )}
-      {msg && <p className="text-xs text-muted-foreground">{msg}</p>}
-    </div>
+      {found?.length === 0 && <Note>This PDF carries no author, app or dates.</Note>}
+    </Layout>
   );
 }

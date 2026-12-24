@@ -1,58 +1,34 @@
 "use client";
 
-import { useState } from "react";
-import { Dropzone } from "@/components/Dropzone";
-import { download, formatSize, isPdf, loadPdfLib } from "@/lib/pdf";
+import { useDesk } from "@/components/Desk";
+import { Pages } from "@/components/Pages";
+import { Act, Empty, Layout, PanelHead, useJob, Workspace, type Ready } from "@/components/Workspace";
+import { Note } from "@/components/ui";
+import { bytesOf, engine } from "@/lib/engine";
 
 export function RepairTool() {
-  const [file, setFile] = useState<File | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState("");
+  return <Workspace slug="repair">{(r) => <Repair {...r} />}</Workspace>;
+}
 
-  const run = async () => {
-    if (!file) return;
-    setBusy(true);
-    setMsg("");
-    try {
-      const { PDFDocument } = await loadPdfLib();
-      // tolerant load, then a clean rewrite — fixes many broken xref / object streams
-      const doc = await PDFDocument.load(await file.arrayBuffer(), {
-        ignoreEncryption: true,
-        throwOnInvalidObject: false,
-        updateMetadata: false,
-      });
-      const count = doc.getPageCount();
-      const bytes = await doc.save({ useObjectStreams: false });
-      download(bytes, `repaired_${file.name}`, "application/pdf");
-      setMsg(`rebuilt ${count} pages · ${formatSize(file.size)} → ${formatSize(bytes.byteLength)} ✓`);
-    } catch (e) {
-      setMsg(`couldn't repair this file: ${(e as Error).message}`);
-    } finally {
-      setBusy(false);
-    }
-  };
-
+function Repair({ file, info }: Ready) {
+  const desk = useDesk();
+  const job = useJob();
+  const run = () =>
+    job.start(async (ctx) => {
+      let out;
+      try {
+        out = await engine("repair", { bytes: await bytesOf(file) }, ctx.signal);
+      } catch (e) {
+        if (ctx.signal.aborted) throw e;
+        throw new Error("There is not enough left of this file to rebuild it. If you have another copy or the original, start from that.");
+      }
+      const { bytes, pages } = out;
+      desk.commit(new File([bytes as BlobPart], file.name, { type: "application/pdf" }), { slug: "repair", edit: "repair", title: `Rebuilt, ${pages} ${pages === 1 ? "page" : "pages"}` });
+    });
   return (
-    <div className="space-y-6">
-      <Dropzone
-        accept="application/pdf"
-        label={file ? file.name : "drop a broken / won't-open PDF"}
-        onFiles={(fs) => (isPdf(fs[0]) ? (setFile(fs[0]), setMsg("")) : setMsg("that's not a PDF"))}
-      />
-      <div className="flex items-center gap-3">
-        <button
-          onClick={run}
-          disabled={!file || busy}
-          className="bg-accent text-accent-foreground px-4 py-2 text-sm disabled:opacity-40"
-        >
-          {busy ? "repairing…" : "repair"}
-        </button>
-        {msg && <span className="text-xs text-muted-foreground">{msg}</span>}
-      </div>
-      <p className="text-xs text-muted-foreground">
-        re-parses the file tolerantly and writes a clean copy — fixes broken cross-reference tables and
-        malformed object streams. not a miracle worker, but it opens a lot of &ldquo;damaged&rdquo; PDFs.
-      </p>
-    </div>
+    <Layout stage={info?.broken ? <Empty text="This PDF does not open." /> : info?.locked ? <Empty icon="lock" text="This PDF needs its password." /> : <Pages file={file} />} act={<Act job={job} label="Rebuild the file" disabled={info?.locked} why="Unlock it first." onRun={run} />}>
+      <PanelHead slug="repair" />
+      <Note>{info && !info.broken && !info.locked ? "This PDF opens fine here. Rebuild it if another app complains about it." : "Reads what is still there and writes a clean copy."}</Note>
+    </Layout>
   );
 }

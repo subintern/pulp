@@ -1,106 +1,111 @@
 "use client";
 
-import { useState } from "react";
-import { Dropzone } from "@/components/Dropzone";
-import { isPdf, loadPdfjs, tick } from "@/lib/pdf";
-import type { PDFDocumentProxy } from "pdfjs-dist";
+import { useEffect, useState } from "react";
+import { useDesk, useInfo } from "@/components/Desk";
+import { Sheet } from "@/components/Pages";
+import { Act, Layout, PanelHead, useJob, Workspace } from "@/components/Workspace";
+import { Icon, Note } from "@/components/ui";
+import { kindOf } from "@/lib/files";
+import { openDoc } from "@/lib/doc";
 
-interface PageDiff {
+interface Diff {
   page: number;
   added: string[];
   removed: string[];
-  same: boolean;
-}
-
-async function pageText(doc: PDFDocumentProxy, i: number): Promise<string> {
-  const page = await doc.getPage(i);
-  const content = await page.getTextContent();
-  return content.items
-    .map((it) => ("str" in it ? it.str : ""))
-    .join(" ")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
-// split into sentence-ish units and diff as sets (matches the reference's granularity)
-function sentences(t: string): string[] {
-  return t
-    .split(/(?<=[.!?])\s+/)
-    .map((s) => s.trim())
-    .filter(Boolean);
 }
 
 export function CompareTool() {
-  const [a, setA] = useState<File | null>(null);
-  const [b, setB] = useState<File | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState("");
-  const [diffs, setDiffs] = useState<PageDiff[] | null>(null);
+  return <Workspace slug="compare">{() => <Compare />}</Workspace>;
+}
 
-  const run = async () => {
-    if (!a || !b) return;
-    setBusy(true);
-    setMsg("");
-    setDiffs(null);
-    try {
-      const pdfjs = await loadPdfjs();
-      const [da, db] = await Promise.all([
-        pdfjs.getDocument({ data: await a.arrayBuffer() }).promise,
-        pdfjs.getDocument({ data: await b.arrayBuffer() }).promise,
-      ]);
-      const n = Math.max(da.numPages, db.numPages);
-      const out: PageDiff[] = [];
-      for (let i = 1; i <= n; i++) {
-        setMsg(`comparing page ${i} / ${n}…`);
-        const ta = i <= da.numPages ? sentences(await pageText(da, i)) : [];
-        const tb = i <= db.numPages ? sentences(await pageText(db, i)) : [];
-        const setA = new Set(ta);
-        const setB = new Set(tb);
-        const removed = ta.filter((s) => !setB.has(s));
-        const added = tb.filter((s) => !setA.has(s));
-        out.push({ page: i, added, removed, same: !added.length && !removed.length });
-        await tick(0);
+async function sentences(file: File, page: number): Promise<string[]> {
+  const doc = await openDoc(file);
+  if (page > doc.numPages) return [];
+  const { items } = await (await doc.getPage(page)).getTextContent();
+  const text = items.map((it) => ("str" in it ? it.str : "")).join(" ").replace(/\s+/g, " ").trim();
+  return text.split(/(?<=[.!?])\s+/).filter(Boolean);
+}
+
+function Compare() {
+  const desk = useDesk();
+  const job = useJob();
+  const [a, b] = desk.files.filter((f) => kindOf(f) === "pdf");
+  const [diffs, setDiffs] = useState<{ pages: number; list: Diff[] } | null>(null);
+  useEffect(() => setDiffs(null), [a, b]);
+
+  const run = () =>
+    job.start(async (ctx) => {
+      const pages = Math.max((await openDoc(a)).numPages, (await openDoc(b)).numPages);
+      const list: Diff[] = [];
+      for (let page = 1; page <= pages; page++) {
+        ctx.signal.throwIfAborted();
+        ctx.progress(`Page ${page} of ${pages}`, (page - 1) / pages);
+        const [was, now] = [await sentences(a, page), await sentences(b, page)];
+        const [old, fresh] = [new Set(was), new Set(now)];
+        const removed = was.filter((s) => !fresh.has(s));
+        const added = now.filter((s) => !old.has(s));
+        if (removed.length || added.length) list.push({ page, added, removed });
       }
-      setDiffs(out);
-      const changed = out.filter((d) => !d.same).length;
-      setMsg(changed ? `${changed} of ${n} pages differ` : `identical text across ${n} pages ✓`);
-    } catch (e) {
-      setMsg(`compare failed: ${(e as Error).message}`);
-    } finally {
-      setBusy(false);
-    }
-  };
+      setDiffs({ pages, list });
+    });
 
   return (
-    <div className="space-y-6">
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        <Dropzone accept="application/pdf" label={a ? `A · ${a.name}` : "PDF A (original)"} onFiles={(fs) => isPdf(fs[0]) && setA(fs[0])} />
-        <Dropzone accept="application/pdf" label={b ? `B · ${b.name}` : "PDF B (changed)"} onFiles={(fs) => isPdf(fs[0]) && setB(fs[0])} />
-      </div>
-      <div className="flex items-center gap-3">
-        <button onClick={run} disabled={!a || !b || busy} className="bg-accent text-accent-foreground px-4 py-2 text-sm disabled:opacity-40">
-          {busy ? "comparing…" : "compare text"}
+    <Layout
+      mode="flow"
+      stage={
+        diffs?.list.length ? (
+          <div className="grid gap-4 p-4 lg:p-6">
+            {diffs.list.map((d) => (
+              <section key={d.page} className="card p-5 text-[15px] leading-relaxed">
+                <h2 className="mb-2 font-display text-[16px] font-bold">Page {d.page}</h2>
+                {d.removed.map((s, i) => (
+                  <p key={`r${i}`} className="mt-2 rounded-xl px-3 py-2" style={{ background: "color-mix(in oklab, var(--tint-rose) 16%, transparent)" }}>
+                    <del className="no-underline"><b>Removed</b> {s}</del>
+                  </p>
+                ))}
+                {d.added.map((s, i) => (
+                  <p key={`a${i}`} className="mt-2 rounded-xl px-3 py-2" style={{ background: "color-mix(in oklab, var(--tint-green) 20%, transparent)" }}>
+                    <ins className="no-underline"><b>Added</b> {s}</ins>
+                  </p>
+                ))}
+              </section>
+            ))}
+          </div>
+        ) : (
+          <div className="grid gap-4 p-4 sm:grid-cols-2 lg:p-6">
+            <Side file={a} title="Old" />
+            {b ? (
+              <Side file={b} title="New" />
+            ) : (
+              <button className="tile min-h-[220px] items-center !justify-center text-muted-foreground" style={{ borderStyle: "dashed", borderColor: "hsl(var(--border))" }} onClick={desk.pick}>
+                <span className="grid justify-items-center gap-2 text-[15.5px] font-medium">
+                  <Icon name="plus" size={28} />
+                  Add the new version
+                </span>
+              </button>
+            )}
+          </div>
+        )
+      }
+      act={<Act job={job} label="Compare" disabled={!a || !b} why="Add a second PDF." onRun={run} />}
+    >
+      <PanelHead slug="compare" title={diffs ? (diffs.list.length ? `${diffs.list.length} of ${diffs.pages} pages differ` : "The text is the same") : undefined} />
+      {b && (
+        <button className="btn w-fit" onClick={() => desk.setFiles([b, a, ...desk.files.filter((f) => f !== a && f !== b)])}>
+          Swap old and new
         </button>
-        {msg && <span className="text-xs text-muted-foreground">{msg}</span>}
-      </div>
-
-      {diffs && (
-        <div className="space-y-3">
-          {diffs.filter((d) => !d.same).map((d) => (
-            <div key={d.page} className="border border-border bg-card p-3 text-xs space-y-1">
-              <div className="text-muted-foreground mb-1">page {d.page}</div>
-              {d.removed.map((s, i) => (
-                <div key={`r${i}`} className="text-red-500">− {s}</div>
-              ))}
-              {d.added.map((s, i) => (
-                <div key={`a${i}`} className="text-green-500">+ {s}</div>
-              ))}
-            </div>
-          ))}
-          {diffs.every((d) => d.same) && <p className="text-xs text-green-500">no text differences found.</p>}
-        </div>
       )}
-      <p className="text-xs text-muted-foreground">compares the text layer sentence by sentence. both files stay on your device.</p>
+      <Note>Compares the words, sentence by sentence. Pictures and layout are not compared.</Note>
+    </Layout>
+  );
+}
+
+function Side({ file, title }: { file: File; title: string }) {
+  const info = useInfo(file);
+  return (
+    <div className="grid content-start gap-2">
+      <p className="truncate text-[14.5px]"><b>{title}</b> {file.name}</p>
+      {info && info.pages > 0 && <Sheet file={file} page={1} size={info.sizes[0]} />}
     </div>
   );
 }

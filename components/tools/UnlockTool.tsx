@@ -1,97 +1,56 @@
 "use client";
 
 import { useState } from "react";
-import { Dropzone } from "@/components/Dropzone";
-import { download, formatSize, isPdf, loadPdfLib, loadPdfjs, tick } from "@/lib/pdf";
+import { useDesk } from "@/components/Desk";
+import { Pages } from "@/components/Pages";
+import { Act, Empty, Layout, PanelHead, useJob, Workspace, type Ready } from "@/components/Workspace";
+import { Field, Note } from "@/components/ui";
+import { engine } from "@/lib/engine";
+import { openDoc, setPassword } from "@/lib/doc";
+import { pagePictures } from "@/lib/raster";
+import { PasswordInput } from "./EncryptTool";
 
 export function UnlockTool() {
-  const [file, setFile] = useState<File | null>(null);
-  const [password, setPassword] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [progress, setProgress] = useState("");
-  const [msg, setMsg] = useState("");
+  return <Workspace slug="unlock">{(r) => <Unlock {...r} />}</Workspace>;
+}
 
-  const run = async () => {
-    if (!file) return;
-    setBusy(true);
-    setMsg("");
-    setProgress("unlocking…");
-    try {
-      const pdfjs = await loadPdfjs();
-      const { PDFDocument } = await loadPdfLib();
-      const doc = await pdfjs.getDocument({ data: await file.arrayBuffer(), password }).promise;
-      const out = await PDFDocument.create();
-      for (let i = 1; i <= doc.numPages; i++) {
-        setProgress(`page ${i} / ${doc.numPages}…`);
-        const page = await doc.getPage(i);
-        const scale = 2;
-        const vp = page.getViewport({ scale });
-        const canvas = document.createElement("canvas");
-        canvas.width = vp.width;
-        canvas.height = vp.height;
-        await page.render({
-          canvasContext: canvas.getContext("2d", { alpha: false })!,
-          viewport: vp,
-        } as Parameters<typeof page.render>[0]).promise;
-        const jpg = canvas.toDataURL("image/jpeg", 0.95);
-        const embedded = await out.embedJpg(jpg);
-        out.addPage([vp.width / scale, vp.height / scale]).drawImage(embedded, {
-          x: 0,
-          y: 0,
-          width: vp.width / scale,
-          height: vp.height / scale,
-        });
-        await tick(0);
+function Unlock({ file, info }: Ready) {
+  const desk = useDesk();
+  const job = useJob();
+  const [password, setInput] = useState("");
+  const needs = info?.locked ?? false;
+  const free = info !== null && !info.locked && !info.restricted;
+
+  const run = () => {
+    if (!info || (needs && !password)) return;
+    void job.start(async (ctx) => {
+      if (needs) {
+        setPassword(file, password);
+        try {
+          await openDoc(file);
+        } catch (e) {
+          throw (e as Error).name === "PasswordException" ? new Error("That is not the password. Check capitals and try again.") : e;
+        }
       }
-      const bytes = await out.save();
-      download(bytes, `unlocked_${file.name}`, "application/pdf");
-      setMsg(`unlocked ${doc.numPages} pages · ${formatSize(bytes.byteLength)} ✓`);
-    } catch (e) {
-      const m = (e as Error).message || "";
-      setMsg(
-        /password/i.test(m)
-          ? "wrong password (or this PDF needs one)"
-          : `unlock failed: ${m}`
-      );
-    } finally {
-      setBusy(false);
-      setProgress("");
-    }
+      const pages = await pagePictures(file, ctx, { scale: 2, quality: 0.95, label: "Unlocking" });
+      const bytes = await engine("assemble", { pages }, ctx.signal);
+      desk.commit(new File([bytes as BlobPart], file.name, { type: "application/pdf" }), {
+        slug: "unlock",
+        edit: "unlock",
+        title: "It opens without a password now",
+        note: "The pages are pictures in this copy, so the text can’t be selected.",
+      });
+    });
   };
-
   return (
-    <div className="space-y-6">
-      <Dropzone
-        accept="application/pdf"
-        label={file ? file.name : "drop a password-protected PDF"}
-        onFiles={(fs) => (isPdf(fs[0]) ? (setFile(fs[0]), setMsg("")) : setMsg("that's not a PDF"))}
-      />
-      <label className="flex flex-col gap-1 text-sm max-w-sm">
-        <span className="text-xs text-muted-foreground">password</span>
-        <input
-          type="password"
-          value={password}
-          onChange={(e) => setPassword(e.target.value)}
-          onKeyDown={(e) => e.key === "Enter" && !busy && run()}
-          className="border border-border bg-card px-3 py-2 text-sm"
-          placeholder="the PDF's open password"
-        />
-      </label>
-      <div className="flex items-center gap-3">
-        <button
-          onClick={run}
-          disabled={!file || busy}
-          className="bg-accent text-accent-foreground px-4 py-2 text-sm disabled:opacity-40"
-        >
-          {busy ? "unlocking…" : "unlock"}
-        </button>
-        {progress && <span className="text-xs text-accent">{progress}</span>}
-        {msg && <span className="text-xs text-muted-foreground">{msg}</span>}
-      </div>
-      <p className="text-xs text-muted-foreground">
-        removes the password by rebuilding the PDF from rendered pages — the output is unencrypted and
-        text becomes flat images. everything runs on your device; the password is never sent anywhere.
-      </p>
-    </div>
+    <Layout
+      stage={needs ? <Empty icon="lock" text="This PDF needs its password." /> : <Pages file={file} />}
+      act={<Act job={job} label={needs ? "Unlock" : "Make an open copy"} disabled={!info || free || (needs && !password)} why={free ? "This PDF has no password." : undefined} onRun={run} />}
+    >
+      <PanelHead slug="unlock" />
+      {needs && <Field label="Password">{(id) => <PasswordInput id={id} value={password} onChange={setInput} onEnter={run} autoFocus />}</Field>}
+      {info?.restricted && <Note>You can read this PDF, but editing is switched off. The copy has no limits.</Note>}
+      {!free && <Note>The copy is made of pictures of the pages, so its text can’t be selected.</Note>}
+    </Layout>
   );
 }
