@@ -85,7 +85,7 @@ function Split({ file, info }: { file: File; info: DocInfo }) {
     <Layout
       mode="flow"
       stage={
-        <div className="grid-pages">
+        <div className="grid-pages" data-few={total <= 6 || undefined}>
           {info.sizes.map((size, i) => {
             const part = mode === "cut" ? partOf(i) : mode === "ranges" ? ranges.findIndex((r) => r.includes(i)) : mode === "every" ? i : -1;
             const on = mode === "pick" && picked.has(i);

@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { useTheme } from "next-themes";
 import { useEffect, useRef, useState } from "react";
 import Bot from "./Bot";
@@ -10,6 +11,7 @@ import { ThemeToggle } from "./theme/ThemeToggle";
 import { formatSize } from "@/lib/pdf";
 import { kindOf } from "@/lib/files";
 import { DEFAULT_PALETTE, PALETTE_STORAGE_KEY, PALETTES } from "@/lib/themes";
+import { TOOLS } from "@/lib/tools";
 
 export function Top() {
   const desk = useDesk();
@@ -56,25 +58,28 @@ function DocBar() {
   const desk = useDesk();
   const { file, files, active } = desk;
   const info = useInfo(file);
+  const slug = usePathname().slice(1);
+  const together = files.length > 1 && !!TOOLS.find((t) => t.slug === slug)?.many;
+  const steps = files.length > 1 && !together;
   if (!file) return null;
   const isPdf = kindOf(file) === "pdf";
   return (
     <div className="flex min-h-[52px] items-center gap-1 rounded-full border border-border bg-[var(--raised)] py-1 pl-5 pr-1 shadow-sm">
-      {files.length > 1 && (
+      {steps && (
         <button className="icon-btn -ml-3" aria-label="Previous file" disabled={active === 0} onClick={() => desk.setActive(active - 1)}>
           <Icon name="chevron-left" size={18} />
         </button>
       )}
       <div className="min-w-0 flex-1 leading-tight lg:max-w-[320px]" data-doc>
-        <div className="truncate text-[14.5px] font-semibold">{file.name}</div>
+        <div className="truncate text-[14.5px] font-semibold">{together ? `${files.length} files` : file.name}</div>
         <div className="truncate text-[12.5px] tabular-nums text-muted-foreground">
-          {files.length > 1 && `${active + 1} of ${files.length} · `}
-          {info && info.pages > 0 && `${info.pages} ${info.pages === 1 ? "page" : "pages"} · `}
-          {info?.locked && "locked · "}
-          {formatSize(file.size)}
+          {steps && `${active + 1} of ${files.length} · `}
+          {!together && info && info.pages > 0 && `${info.pages} ${info.pages === 1 ? "page" : "pages"} · `}
+          {!together && info?.locked && "locked · "}
+          {formatSize(together ? files.reduce((n, f) => n + f.size, 0) : file.size)}
         </div>
       </div>
-      {files.length > 1 && (
+      {steps && (
         <button className="icon-btn" aria-label="Next file" disabled={active === files.length - 1} onClick={() => desk.setActive(active + 1)}>
           <Icon name="chevron-right" size={18} />
         </button>
@@ -92,7 +97,7 @@ function DocBar() {
           Save
         </button>
       )}
-      <button className="icon-btn" aria-label={`Close ${file.name}`} onClick={desk.clear} disabled={desk.busy}>
+      <button className="icon-btn" aria-label={together ? "Close all files" : `Close ${file.name}`} onClick={desk.clear} disabled={desk.busy}>
         <Icon name="x" size={19} />
       </button>
     </div>

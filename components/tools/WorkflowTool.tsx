@@ -107,10 +107,10 @@ function Workflow({ file }: { file: File }) {
       {!job.running && (
         <div>
           <div className="label">Add a step</div>
-          <div className="flex flex-wrap gap-2">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1">
             {Object.keys(OPS).map((id) => (
-              <button key={id} className="btn" onClick={() => change([...steps, { opId: id, params: id === "crop" ? { top: 28, right: 28, bottom: 28, left: 28 } : undefined }])}>
-                <Icon name="plus" size={16} />
+              <button key={id} className="row" style={{ paddingLeft: 12 }} onClick={() => change([...steps, { opId: id, params: id === "crop" ? { top: 28, right: 28, bottom: 28, left: 28 } : undefined }])}>
+                <Icon name="plus" size={17} className="text-muted-foreground" />
                 {NAMES[id]}
               </button>
             ))}

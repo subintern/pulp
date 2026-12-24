@@ -3,7 +3,9 @@
 // and the Ghostscript/pdf.js workers are cached, the tools keep working with
 // no network at all. No file bytes are ever cached or uploaded — only assets.
 
-const VERSION = "pulp-v1";
+// Raise this when a file in public/ changes: those have no hash in their name,
+// and the cache below serves them first.
+const VERSION = "pulp-v2";
 const CORE = ["/", "/manifest.webmanifest", "/icon-192.png", "/icon-512.png"];
 
 self.addEventListener("install", (event) => {
@@ -40,6 +42,21 @@ self.addEventListener("fetch", (event) => {
           return res;
         })
         .catch(async () => (await caches.match(request)) || (await caches.match("/")))
+    );
+    return;
+  }
+
+  // page data for moving between tools: without this an offline visitor would
+  // get a full reload there and lose the open file
+  if (url.searchParams.has("_rsc")) {
+    event.respondWith(
+      fetch(request)
+        .then((res) => {
+          const copy = res.clone();
+          caches.open(VERSION).then((c) => c.put(request, copy));
+          return res;
+        })
+        .catch(async () => (await caches.match(request)) || Response.error())
     );
     return;
   }

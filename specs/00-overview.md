@@ -4,7 +4,8 @@
 
 **pulp** ("paper, pulped") is a fully client-side PDF toolkit. Every operation
 runs in the visitor's browser — no uploads, no server-side processing, no
-accounts, no limits. Close the tab and nothing persists.
+accounts, no limits. Close the tab and nothing readable stays behind (a reload of the
+same tab finds the open files again, see `lib/keep.ts`).
 
 ## how the engines work
 
@@ -20,7 +21,9 @@ The three that are not thin wrappers:
 - **Compress is real Ghostscript compiled to WASM** (~14MB `gs-worker.wasm` +
   Emscripten loader), driven from `public/background-worker.js`, which builds
   `-sDEVICE=pdfwrite` distiller args (per-channel image DPI, `-dJPEGQ`,
-  Bicubic downsampling, font subsetting). Three presets (light/medium/heavy =
+  Bicubic downsampling, font subsetting). JPEGs are re-encoded
+  (`-dPassThroughJPEGImages=false` plus a QFactor per preset): without that a photo scan came
+  back larger than it went in and the original was returned. Three presets (light/medium/heavy =
   `/printer` 300dpi q80 · `/ebook` 150dpi q60 · `/screen` 72dpi q40) plus a
   target-size mode that walks a 6-step quality ladder until the output fits.
 - **Encryption is a hand-written PDF Standard Security Handler R3** (MD5 + RC4
@@ -35,10 +38,16 @@ expression, visual page picking, explode-all, merge-selected), organize renders
 0.2-scale thumbnails and rebuilds via `copyPages` + `setRotation`, pdf→jpg uses
 scale presets 2/4.17/6.94/8.33 (≈144/300/500/600 DPI).
 
+## the workspace
+
+The front page takes a file and suggests next steps for it. The document then stays open while the
+visitor moves between tools; every result is the input of the next step and can be undone. Each
+tool still has its own URL and opens on its own. `AGENTS.md` maps the code.
+
 ## pulp v0 scope
 
 Next.js 16 static-ish app, npm deps (`pdf-lib`, `pdfjs-dist`) rather than CDN
-globals, terminal/TUI tokens inherited from `www/`.
+globals, Subintern design tokens from `subintern-www`.
 
 Ten tools:
 
@@ -66,7 +75,6 @@ logic is our own TypeScript.
 
 - **local-only is the product.** No `/api` routes touch file bytes. The privacy
   claim must stay verifiable from the network tab.
-- one client component per tool, shared plumbing in `lib/pdf.ts` +
-  `components/` (dropzone, file list, download button).
+- one client component per tool inside the shared workspace (`components/Workspace.tsx`).
 - pdf.js worker served from `public/pdf.worker.min.mjs` (copied from
   `pdfjs-dist` at postinstall) — no CDN dependency.

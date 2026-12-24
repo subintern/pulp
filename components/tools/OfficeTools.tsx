@@ -8,7 +8,7 @@ import { useDesk } from "@/components/Desk";
 import { Act, FileCard, Layout, PanelHead, useJob, Workspace } from "@/components/Workspace";
 import { Note } from "@/components/ui";
 import { baseName } from "@/lib/files";
-import { engine, type JobContext } from "@/lib/engine";
+import { engine, type JobContext, Say } from "@/lib/engine";
 import { loadDocxPreview, loadXLSX, pagesToPdf } from "@/lib/office";
 
 /** Quotes, escaped quotes and line breaks inside fields, as spreadsheets write them. */
@@ -72,7 +72,7 @@ function Table({ slug, file, read }: { slug: "csv-to-pdf" | "excel-to-pdf"; file
       ctx.progress("Reading the table");
       const all = await read();
       ctx.signal.throwIfAborted();
-      if (!all.length) throw new Error(slug === "csv-to-pdf" ? "This CSV has no rows." : "The first sheet is empty.");
+      if (!all.length) throw new Say(slug === "csv-to-pdf" ? "This CSV has no rows." : "The first sheet is empty.");
       setRows(all);
     });
     // read once per file: the parent keys this component on it
@@ -123,7 +123,7 @@ function Table({ slug, file, read }: { slug: "csv-to-pdf" | "excel-to-pdf"; file
 }
 
 async function wordToPdf(file: File, ctx: JobContext): Promise<Uint8Array> {
-  if (/\.doc$/i.test(file.name)) throw new Error("pulp reads .docx, not the older .doc. Open it in Word, save it as .docx and add that.");
+  if (/\.doc$/i.test(file.name)) throw new Say("pulp reads .docx, not the older .doc. Open it in Word, save it as .docx and add that.");
   ctx.progress("Loading the Word reader");
   const preview = await loadDocxPreview();
   ctx.signal.throwIfAborted();

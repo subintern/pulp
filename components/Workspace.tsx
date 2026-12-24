@@ -5,7 +5,7 @@ import Bot from "./Bot";
 import { useDesk, useInfo, saveName, type Done } from "./Desk";
 import { Drop } from "./Drop";
 import { Finder, ToolRow } from "./Finder";
-import { Pages } from "./Pages";
+import { Empty, Pages } from "./Pages";
 import { Icon, Note, Segment } from "./ui";
 import { download, formatSize } from "@/lib/pdf";
 import { kindOf, KIND_NAME, suggest, type DocInfo } from "@/lib/files";
@@ -73,7 +73,7 @@ export function useJob(): Job {
 }
 
 /** The one main button. While it works it turns into progress with a way out. */
-export function Act({ job, label, onRun, disabled, why }: { job: Job; label: string; onRun: () => void; disabled?: boolean; why?: string }) {
+export function Act({ job, label, onRun, disabled, why, extra }: { job: Job; label: string; onRun: () => void; disabled?: boolean; why?: string; extra?: ReactNode }) {
   return (
     <div className="act">
       {job.error && (
@@ -87,12 +87,13 @@ export function Act({ job, label, onRun, disabled, why }: { job: Job; label: str
           <div className="job-fill" data-unknown={job.done === undefined ? "" : undefined} style={job.done === undefined ? undefined : { transform: `scaleX(${job.done})` }} />
           <span>
             {job.label}
-            {job.done !== undefined && `, ${Math.round(job.done * 100)}%`}
+            {job.done !== undefined && !/ of \d/.test(job.label) && `, ${Math.round(job.done * 100)}%`}
           </span>
           <button onClick={job.cancel}>Cancel</button>
         </div>
       ) : (
         <>
+          {extra}
           {disabled && why && <p className="mb-2 text-center text-[13.5px] text-muted-foreground">{why}</p>}
           <button className="btn-primary" data-main onClick={onRun} disabled={disabled}>
             {label}
@@ -158,7 +159,7 @@ export function Workspace({ slug, children }: { slug: string; children: (r: Read
   if (kind === "pdf" && info && !t.opensLocked && (info.locked || info.restricted)) return <Locked slug={slug} info={info} />;
   if (kind === "pdf" && info?.broken && slug !== "repair" && !t.accepts.includes("other")) {
     return (
-      <Layout stage={<Empty text="This PDF does not open." />}>
+      <Layout stage={<Pages file={file} />}>
         <PanelHead slug={slug} />
         <Note>The file is damaged, so there are no pages to work on. Rebuilding it often helps.</Note>
         <ToolRow card tool={tool("repair")} />
@@ -217,17 +218,17 @@ function Mismatch({ slug, kind }: { slug: string; kind: Kind }) {
       <Note>
         This tool opens {WANTS[t.accepts[0]].replace(/^an? /, "")}s. You have {kind === "excel" ? "an" : "a"} {KIND_NAME[kind]} open.
       </Note>
-      {wantsPdf && turn && <ToolRow card tool={tool(turn)} why="then come back here" />}
+      {wantsPdf && turn && <ToolRow card tool={tool(turn)} why="then come back here" then={slug} />}
     </Layout>
   );
 }
 
 function Locked({ slug, info }: { slug: string; info: DocInfo }) {
   const desk = useDesk();
-  const ours = desk.edits.at(-1) === "encrypt";
+  const ours = desk.canUndo && desk.edits.at(-1) === "encrypt";
   return (
     <Layout
-      stage={info.locked ? <Empty icon="lock" text="This PDF needs its password." /> : <Pages file={desk.file!} />}
+      stage={<Pages file={desk.file!} />}
       act={
         ours ? (
           <div className="act">
@@ -248,17 +249,6 @@ function Locked({ slug, info }: { slug: string; info: DocInfo }) {
         </>
       )}
     </Layout>
-  );
-}
-
-export function Empty({ text, icon = "file" }: { text: string; icon?: "file" | "lock" }) {
-  return (
-    <div className="grid h-full min-h-[34dvh] place-items-center p-6">
-      <div className="grid justify-items-center gap-3 text-center text-muted-foreground">
-        <Icon name={icon} size={42} />
-        <p className="max-w-[34ch] text-[15.5px]">{text}</p>
-      </div>
-    </div>
   );
 }
 
@@ -298,10 +288,9 @@ function Result({ done }: { done: Done }) {
   const [side, setSide] = useState<"before" | "after">("after");
   const out = done.output;
   const name = out?.name ?? saveName(file, desk.edits);
-  const next = suggest(desk.files, desk.active, info)
-    .filter((s) => s.slug !== done.slug && !desk.edits.includes(s.slug))
-    .slice(0, 3);
-  const locked = desk.edits.at(-1) === "encrypt";
+  const next = suggest(desk.files, desk.active, info).filter((s) => s.slug !== done.slug && s.slug !== desk.wanted && !desk.edits.includes(s.slug));
+  if (desk.wanted) next.unshift({ slug: desk.wanted, why: "where you were" });
+  const locked = desk.canUndo && desk.edits.at(-1) === "encrypt";
 
   const save = async () => {
     if (!out) return desk.save();
@@ -368,7 +357,7 @@ function Result({ done }: { done: Done }) {
       {!locked && next.length > 0 && (
         <div className="grid gap-2">
           <h2 className="mt-2 font-display text-[17px] font-bold">Next</h2>
-          {next.map((s) => (
+          {next.slice(0, 3).map((s) => (
             <ToolRow key={s.slug} card tool={tool(s.slug)} why={s.why} />
           ))}
           <button className="row" style={{ paddingLeft: 14 }} onClick={() => void desk.go("")}>
@@ -419,7 +408,7 @@ export function Home() {
             </>
           }
         >
-          <p className="text-[17px] leading-relaxed text-muted-foreground">Photos, Word, Excel and CSV files work too.</p>
+          <p className="text-balance text-[17px] leading-relaxed text-muted-foreground">Photos, Word, Excel and CSV files work too.</p>
         </Drop>
         <Facts />
         <div className="mt-9">
@@ -428,7 +417,7 @@ export function Home() {
       </main>
     );
   }
-  if (desk.edits.at(-1) === "encrypt") {
+  if (desk.canUndo && desk.edits.at(-1) === "encrypt") {
     return (
       <Layout
         stage={<Pages file={file} />}
@@ -456,13 +445,7 @@ export function Home() {
   return (
     <Layout
       stage={
-        kind === "pdf" ? (
-          info?.locked ? <Empty icon="lock" text="This PDF needs its password." /> : info?.broken ? <Empty text="This PDF does not open. It may be damaged." /> : <Pages file={file} />
-        ) : kind === "image" ? (
-          <Pages file={file} />
-        ) : (
-          <FileCard file={file} />
-        )
+        kind === "pdf" || kind === "image" ? <Pages file={file} /> : <FileCard file={file} />
       }
     >
       <PanelHead title={files.length > 1 ? `What next with these ${files.length}?` : "What next?"} />

@@ -3,9 +3,9 @@
 import { useState } from "react";
 import { useDesk } from "@/components/Desk";
 import { Pages } from "@/components/Pages";
-import { Act, Empty, Layout, PanelHead, useJob, Workspace, type Ready } from "@/components/Workspace";
+import { Act, Layout, PanelHead, useJob, Workspace, type Ready } from "@/components/Workspace";
 import { Field, Note } from "@/components/ui";
-import { engine } from "@/lib/engine";
+import { engine, Say } from "@/lib/engine";
 import { openDoc, setPassword } from "@/lib/doc";
 import { pagePictures } from "@/lib/raster";
 import { PasswordInput } from "./EncryptTool";
@@ -29,7 +29,7 @@ function Unlock({ file, info }: Ready) {
         try {
           await openDoc(file);
         } catch (e) {
-          throw (e as Error).name === "PasswordException" ? new Error("That is not the password. Check capitals and try again.") : e;
+          throw (e as Error).name === "PasswordException" ? new Say("That is not the password. Check capitals and try again.") : e;
         }
       }
       const pages = await pagePictures(file, ctx, { scale: 2, quality: 0.95, label: "Unlocking" });
@@ -44,7 +44,7 @@ function Unlock({ file, info }: Ready) {
   };
   return (
     <Layout
-      stage={needs ? <Empty icon="lock" text="This PDF needs its password." /> : <Pages file={file} />}
+      stage={<Pages file={file} />}
       act={<Act job={job} label={needs ? "Unlock" : "Make an open copy"} disabled={!info || free || (needs && !password)} why={free ? "This PDF has no password." : undefined} onRun={run} />}
     >
       <PanelHead slug="unlock" />

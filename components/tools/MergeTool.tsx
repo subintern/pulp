@@ -101,7 +101,7 @@ function Join() {
                 <li
                   key={`${f.name}-${f.size}-${f.lastModified}-${files.indexOf(f)}`}
                   className="tile !flex-row items-center gap-4 !bg-[var(--raised)] !p-2.5"
-                  style={{ borderColor: "hsl(var(--border))" }}
+                  style={{ borderColor: "hsl(var(--border))", gap: 16 }}
                   data-lift={touch.lifted === i}
                   draggable
                   onDragStart={() => (drag.current = i)}
@@ -142,6 +142,7 @@ function Join() {
       act={
         <Act
           job={job}
+          extra={view === "pages" ? <ChosenPages {...deck} /> : undefined}
           label={files.length > 1 ? `Join ${files.length} files` : "Join"}
           disabled={!ready || bad.length > 0 || kept.length === 0 || files.length < 2}
           why={bad.length ? `${bad[0].name} is locked or damaged. Take it out to join the rest.` : files.length < 2 ? "Add at least one more file." : undefined}
@@ -160,7 +161,6 @@ function Join() {
         onChange={setView}
       />
       {view === "files" ? <Note>The top file comes first.</Note> : <Note>Drag pages into order, or choose some to turn or delete.</Note>}
-      {view === "pages" && <ChosenPages {...deck} />}
     </Layout>
   );
 }

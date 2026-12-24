@@ -742,9 +742,11 @@ html.dark[data-palette="kanagawa"] {
   box-shadow: 0 0 0 1px rgb(20 20 20 / 0.08), 0 10px 26px -14px rgb(20 20 20 / 0.35);
   container-type: inline-size;
 }
+.sheet[data-blank]::before { content: ""; position: absolute; inset: 0; background: linear-gradient(100deg, transparent 30%, rgb(20 20 20 / 0.06) 50%, transparent 70%) 0 0 / 300% 100%; animation: sheet-wait 1.4s linear infinite; }
+@keyframes sheet-wait { from { background-position: 100% 0; } to { background-position: 0 0; } }
 .sheet > canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
 .pages { display: flex; gap: 12px; padding: 14px; overflow-x: auto; scroll-snap-type: x proximity; }
-.pages > figure { flex: none; width: min(82vw, calc(44dvh * var(--r))); scroll-snap-align: center; }
+.pages > figure { flex: none; width: min(78vw, calc(36dvh * var(--r))); scroll-snap-align: center; }
 .pages > figure:only-child { margin-inline: auto; }
 .pages figcaption { padding-top: 6px; text-align: center; font-size: 12.5px; color: hsl(var(--muted-foreground)); font-variant-numeric: tabular-nums; }
 @media (min-width: 1024px) {
@@ -755,6 +757,8 @@ html.dark[data-palette="kanagawa"] {
 /* --- page grid (organize, split, join, photos) --- */
 .grid-pages { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; padding: 12px; }
 @media (min-width: 640px) { .grid-pages { grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 14px; padding: 18px; } }
+@media (min-width: 640px) { .grid-pages[data-few] { grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); } }
+.btn-tight { padding: 0 15px; }
 .tile {
   position: relative;
   display: flex;
@@ -818,6 +822,8 @@ textarea.field { padding: 12px 14px; line-height: 1.5; }
   transform: translateX(calc(var(--at) * 100%));
   transition: transform 220ms var(--ease-out);
 }
+.dark .seg { background: rgb(0 0 0 / 0.38); }
+.dark .seg-thumb { background: linear-gradient(color-mix(in oklab, hsl(var(--card)), #fff 17%), color-mix(in oklab, hsl(var(--card)), #fff 11%)); }
 .seg label {
   position: relative;
   display: grid;
@@ -855,6 +861,9 @@ textarea.field { padding: 12px 14px; line-height: 1.5; }
 .pick:has(:checked) i { border: 6px solid hsl(var(--foreground)); }
 
 .range { -webkit-appearance: none; appearance: none; display: block; width: 100%; height: 44px; margin: 0; background: transparent; cursor: pointer; }
+.range:focus-visible { outline: none; }
+.range:focus-visible::-webkit-slider-thumb { outline: 2px solid hsl(var(--ring)); outline-offset: 2px; }
+.range:focus-visible::-moz-range-thumb { outline: 2px solid hsl(var(--ring)); outline-offset: 2px; }
 .range::-webkit-slider-runnable-track { height: 8px; border-radius: 99px; background: linear-gradient(hsl(var(--foreground)), hsl(var(--foreground))) 0 / var(--p) 100% no-repeat, hsl(var(--foreground) / 0.18); }
 .range::-moz-range-track { height: 8px; border-radius: 99px; background: linear-gradient(hsl(var(--foreground)), hsl(var(--foreground))) 0 / var(--p) 100% no-repeat, hsl(var(--foreground) / 0.18); }
 .range::-webkit-slider-thumb { -webkit-appearance: none; width: 26px; height: 26px; margin-top: -9px; border-radius: 99px; border: 1px solid hsl(var(--border)); background: linear-gradient(#fff, #f1f0ec); box-shadow: 0 1px 4px rgb(0 0 0 / 0.3); }
@@ -869,6 +878,7 @@ textarea.field { padding: 12px 14px; line-height: 1.5; }
 /* a running job fills the button it replaces */
 .job { position: relative; display: flex; align-items: center; overflow: hidden; border-radius: 999px; background: hsl(var(--foreground) / 0.1); }
 .job-fill { position: absolute; inset: 0; transform-origin: 0 50%; background: color-mix(in oklab, var(--tint-yellow) 70%, transparent); transition: transform 260ms linear; }
+.dark .job-fill { background: color-mix(in oklab, var(--tint-yellow) 36%, transparent); }
 .job-fill[data-unknown] { width: 34%; animation: job-slide 1.4s ease-in-out infinite; }
 @keyframes job-slide { from { transform: translateX(-100%); } to { transform: translateX(300%); } }
 .job span { position: relative; flex: 1; min-width: 0; padding-left: 20px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14.5px; font-weight: 500; font-variant-numeric: tabular-nums; }

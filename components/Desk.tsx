@@ -17,6 +17,7 @@ import {
 } from "react";
 import Bot from "./Bot";
 import { download } from "@/lib/pdf";
+import { keep, restoreKept } from "@/lib/keep";
 import { ACCEPT, baseName, kindOf, type DocInfo } from "@/lib/files";
 import { TOOLS } from "@/lib/tools";
 
@@ -75,7 +76,9 @@ interface DeskValue extends Snapshot {
   clear: () => void;
   save: () => Promise<void>;
   /** open a tool, first keeping any page changes that are still in the air */
-  go: (slug: string) => Promise<void>;
+  go: (slug: string, then?: string) => Promise<void>;
+  /** the tool the visitor was on before a detour through a converter */
+  wanted: string | null;
   /** page tools register how to keep their unsaved changes */
   pending: RefObject<(() => Promise<File | null>) | null>;
   pick: () => void;
@@ -128,6 +131,7 @@ export function Desk({ children }: { children: ReactNode }) {
   const [toastState, setToast] = useState<ToastState | null>(null);
   const [finder, setFinder] = useState(false);
   const [saved, setSaved] = useState<File | null>(null);
+  const [wanted, setWanted] = useState<string | null>(null);
   const pending = useRef<(() => Promise<File | null>) | null>(null);
   const input = useRef<HTMLInputElement>(null);
 
@@ -234,8 +238,9 @@ export function Desk({ children }: { children: ReactNode }) {
   }, [toast]);
 
   const go = useCallback(
-    async (to: string) => {
+    async (to: string, then?: string) => {
       setFinder(false);
+      setWanted(then ?? null);
       if (to === live.current.slug) {
         setDone(null);
         return;
@@ -261,6 +266,22 @@ export function Desk({ children }: { children: ReactNode }) {
   }, []);
   const pick = useCallback(() => input.current?.click(), []);
   const dismiss = useCallback(() => setDone(null), []);
+
+  // a reload of this tab finds the files again
+  const settled = useRef(false);
+  useEffect(() => {
+    restoreKept()
+      .then((was) => {
+        if (was && !live.current.snap.files.length) setSnap(was);
+      })
+      .catch(() => {}) // unreadable copy: start empty
+      .finally(() => (settled.current = true));
+  }, []);
+  useEffect(() => {
+    if (!settled.current && !snap.files.length) return;
+    const t = setTimeout(() => keep(snap).catch(() => {}), 400); // storage full or blocked: only the reload safety is lost
+    return () => clearTimeout(t);
+  }, [snap]);
 
   // drop and paste work anywhere on any page
   useEffect(() => {
@@ -345,7 +366,7 @@ export function Desk({ children }: { children: ReactNode }) {
 
   const value: DeskValue = {
     ...snap, file, done, canUndo: past.length > 0, unsaved, busy, setBusy, arrival, dragging, open, setFiles, setActive,
-    commit, finish: setDone, dismiss, undo, clear, save, go, pending, pick, toast, finder, setFinder,
+    commit, finish: setDone, dismiss, undo, clear, save, go, wanted, pending, pick, toast, finder, setFinder,
   };
 
   return (

@@ -13,7 +13,7 @@ export interface Jobs {
   metadata: { in: { bytes: Uint8Array }; out: [string, string][] };
   photos: { in: { files: File[]; scan?: { gray: boolean; brightness: number; contrast: number } }; out: Uint8Array };
   assemble: { in: { source?: Uint8Array; pages: ({ copy: number } | { jpeg: Uint8Array; width: number; height: number })[] }; out: Uint8Array };
-  retype: { in: { bytes: Uint8Array; edits: { page: number; x: number; y: number; size: number; width: number; text: string }[] }; out: Uint8Array };
+  retype: { in: { bytes: Uint8Array; edits: { page: number; x: number; y: number; size: number; width: number; text: string; font: "sans" | "serif" | "mono" }[] }; out: Uint8Array };
   table: { in: { rows: string[][] }; out: Uint8Array };
   write: { in: { text: string; markdown: boolean; dark: boolean }; out: Uint8Array };
 }
@@ -84,7 +84,7 @@ let gsReady: Promise<void> | null = null;
 export function primeCompressor(onProgress?: (done: number) => void): Promise<void> {
   gsReady ??= (async () => {
     const res = await fetch("/gs-worker.wasm");
-    if (!res.ok || !res.body) throw new Error("Failed to load the compressor.");
+    if (!res.ok || !res.body) throw new Error("Failed to load the compressor");
     const reader = res.body.getReader();
     let got = 0;
     for (;;) {
@@ -102,7 +102,7 @@ async function shrinkOnce(bytes: Uint8Array, rung: CompressRung, ctx: JobContext
   ctx.progress(label);
   return runCompress(bytes, rung, {
     signal: ctx.signal,
-    onPage: (page, total) => ctx.progress(total ? `${label}, page ${page} of ${total}` : label, total ? page / total : undefined),
+    onPage: (page, total) => ctx.progress(total > 1 ? `${label}, page ${page} of ${total}` : label, total > 1 ? (page - 1) / total : undefined),
   });
 }
 
@@ -147,8 +147,12 @@ export async function runSteps(bytes: Uint8Array, steps: WorkflowStep[], ctx: Jo
   return current;
 }
 
+/** An error already written for the visitor. */
+export class Say extends Error {}
+
 /** Say what went wrong and what to do, in words a visitor can act on. */
 export function explain(e: unknown): string {
+  if (e instanceof Say) return e.message;
   const m = (e as Error)?.message ?? String(e);
   if (/encrypted|password/i.test(m)) return "This PDF is locked. Remove its password first, then try again.";
   if (/WinAnsi|cannot encode/i.test(m)) return "Some letters here are not in pulp’s built-in font, which covers Western European text. Remove them (for example ₹, emoji or Hindi) and try again.";
@@ -156,5 +160,5 @@ export function explain(e: unknown): string {
   if (/failed to (load|fetch)|network|dynamically imported/i.test(m)) return "A part of pulp could not be loaded. Check your connection and try again.";
   if (/could not be decoded|decode/i.test(m)) return "This browser can’t open that picture. Save it as JPG or PNG and add it again.";
   if (/no PDF header|failed to parse|invalid (pdf|object)|expected instance|trailer|xref/i.test(m)) return "This PDF is damaged. Run “Fix a broken PDF” on it first.";
-  return m.endsWith(".") ? m : `That did not work: ${m}. Try again, or run “Fix a broken PDF” on the file first.`;
+  return `That did not work: ${m}. Try again, or run “Fix a broken PDF” on the file first.`;
 }

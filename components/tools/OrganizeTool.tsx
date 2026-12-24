@@ -53,6 +53,7 @@ function Organize({ file, info }: { file: File; info: DocInfo }) {
       act={
         <Act
           job={job}
+          extra={<ChosenPages {...deck} />}
           label="Apply changes"
           disabled={!changed || !kept.length}
           why={kept.length ? undefined : "Keep at least one page."}
@@ -65,12 +66,9 @@ function Organize({ file, info }: { file: File; info: DocInfo }) {
         <span className="pointer-coarse:hidden">Drag a page to move it. Click pages to choose several.</span>
         <span className="hidden pointer-coarse:inline">Hold a page, then drag it. Tap pages to choose several.</span>
       </Note>
-      <ChosenPages {...deck} />
-      {changed && (
-        <button className="btn w-fit" onClick={() => setCards(cardsOf(file, info.sizes))}>
-          Put everything back
-        </button>
-      )}
+      <button className="btn w-fit" disabled={!changed} onClick={() => setCards(cardsOf(file, info.sizes))}>
+        Put everything back
+      </button>
     </Layout>
   );
 }

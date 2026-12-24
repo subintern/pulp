@@ -7,7 +7,7 @@ import { Act, Layout, PanelHead, useJob, Workspace } from "@/components/Workspac
 import { Field, Picks, Segment } from "@/components/ui";
 import { formatSize } from "@/lib/pdf";
 import { COMPRESS_PRESETS } from "@/lib/ops";
-import { bytesOf, primeCompressor, shrink, shrinkTo } from "@/lib/engine";
+import { bytesOf, primeCompressor, shrink, shrinkTo, Say } from "@/lib/engine";
 
 export function CompressTool() {
   return <Workspace slug="compress">{({ file }) => <Compress file={file} />}</Workspace>;
@@ -30,7 +30,7 @@ function Compress({ file }: { file: File }) {
       const input = await bytesOf(file);
       const out = mode === "level" ? await shrink(input, COMPRESS_PRESETS[level], ctx) : await shrinkTo(input, target, ctx);
       if (out.length >= file.size) {
-        throw new Error(
+        throw new Say(
           mode === "target" && file.size <= target
             ? `It is already ${formatSize(file.size)}, under your ${mb} MB.`
             : level === "heavy" || mode === "target"

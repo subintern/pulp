@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useInfo } from "./Desk";
+import { Icon } from "./ui";
 import { kindOf } from "@/lib/files";
 
 /** One page, drawn only while it is near the screen. */
@@ -21,6 +22,7 @@ export function Sheet({
   const box = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const [near, setNear] = useState(false);
+  const [blank, setBlank] = useState(true);
 
   useEffect(() => {
     const io = new IntersectionObserver(([e]) => setNear(e.isIntersecting), { rootMargin: "500px" });
@@ -37,6 +39,7 @@ export function Sheet({
       c.width = src.width;
       c.height = src.height;
       c.getContext("2d")!.drawImage(src, 0, 0);
+      setBlank(false);
     };
     const px = box.current!.clientWidth * Math.min(2, devicePixelRatio);
     import("@/lib/doc").then(async (m) => {
@@ -51,7 +54,7 @@ export function Sheet({
   }, [near, file, page]);
 
   return (
-    <div ref={box} className="sheet" style={{ aspectRatio: `${size[0]} / ${size[1]}`, ...style }}>
+    <div ref={box} className="sheet" data-blank={blank || undefined} style={{ aspectRatio: `${size[0]} / ${size[1]}`, ...style }}>
       <canvas ref={canvas} role="img" aria-label={`Page ${page}`} width={1} height={1} />
       {children}
     </div>
@@ -63,6 +66,8 @@ export function Pages({ file, over }: { file: File; over?: (page: number, size: 
   const info = useInfo(file);
   if (kindOf(file) === "image") return <Picture file={file} />;
   if (!info) return <Waiting />;
+  if (info.locked) return <Empty icon="lock" text="This PDF needs its password." />;
+  if (info.broken) return <Empty text="This PDF does not open. It may be damaged." />;
   return (
     <div className="pages">
       {info.sizes.map((size, i) => (
@@ -77,6 +82,17 @@ export function Pages({ file, over }: { file: File; over?: (page: number, size: 
           )}
         </figure>
       ))}
+    </div>
+  );
+}
+
+export function Empty({ text, icon = "file" }: { text: string; icon?: "file" | "lock" }) {
+  return (
+    <div className="grid h-full min-h-[34dvh] place-items-center p-6">
+      <div className="grid justify-items-center gap-3 text-center text-muted-foreground">
+        <Icon name={icon} size={42} />
+        <p className="max-w-[34ch] text-[15.5px]">{text}</p>
+      </div>
     </div>
   );
 }

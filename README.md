@@ -20,7 +20,7 @@ npm install        # postinstall copies the pdf.js worker into public/
 npm run dev
 ```
 
-32 tools, grouped roughly as:
+32 tools, among them:
 
 - **structure** — merge, split, organize (visual reorder/rotate/delete), rotate, crop, resize, repair
 - **size & conversion** — compress (real Ghostscript, compiled to WASM), images→pdf, pdf→images, word/excel↔pdf, csv→pdf, create (markdown→pdf), scan (photos → clean document)
@@ -29,6 +29,8 @@ npm run dev
 - **plumbing** — workflow (chain tools into one pipeline), share (device-to-device over WebRTC, no server)
 
 Notable: compression is **actual Ghostscript** running as WASM in a worker, not a re-encode hack — typically ~90% off an image-heavy scan. The privacy scanner is India-aware (Aadhaar, PAN, GST, IFSC) alongside Luhn-validated cards and context-gated bank accounts.
+
+The web tools share one workspace: the file stays open while you switch tools, each result feeds the next step, and every step can be undone.
 
 ## The CLI
 
@@ -71,7 +73,7 @@ Worth knowing before you trust it with something important:
 
 ```
 app/            32 tool pages (thin — one server component each)
-components/     the tool UIs
+components/     the workspace (Desk, Workspace, Pages) and the tool UIs
 lib/            THE ENGINE — ops, PII scanner, encryption, pdf plumbing
 cli/            headless frontend over lib/ (Bun; see cli/README.md)
 skills/         agent-facing skill doc

@@ -5,9 +5,11 @@ uploads. Read `specs/00-overview.md` first.
 
 ## stack
 
-- Next.js 16 + React 19 + Tailwind v4, same as `www/`. Design tokens
-  (`app/globals.css`, theme components, fonts) are copied from `www/` — www
-  stays canonical; re-sync from there, don't fork the token system.
+- Next.js 16 + React 19 + Tailwind v4, same as `subintern-www`. Design tokens, `.btn`,
+  `.card`, `.chip`, `[data-tint]`, `.dither` (`app/globals.css`), the bots
+  (`components/Bot.tsx`, `bot.module.css`, `BotEyes.tsx`) and `ThemeToggle` are copied from
+  there. Change them there first, then re-sync; never draw a bot by hand. pulp's own styles
+  start at the "pulp" banner in `globals.css`.
 - `pdf-lib` (document surgery) + `pdfjs-dist` (render / text extraction), both
   npm deps. The pdf.js worker is copied to `public/pdf.worker.min.mjs` by the
   `postinstall` script — if rendering silently hangs, check that file exists
@@ -20,11 +22,35 @@ uploads. Read `specs/00-overview.md` first.
   (The `cli/` runs locally on the user's machine, so it keeps the *spirit* —
   nothing is uploaded — but it does touch bytes outside a browser. Don't let
   that leak back into the web app.)
-- One tool = one client component in `components/tools/` + one thin
-  `app/<tool>/page.tsx` (server component with metadata). Shared plumbing goes
-  in `lib/pdf.ts`, `components/Dropzone.tsx`, `components/ToolShell.tsx`.
-- pdf.js and pdf-lib are loaded via dynamic `import()` inside tool components
-  so the landing page ships none of it.
+- pdf.js and pdf-lib load only after a file arrives (`import()` in `lib/pdf.ts`, `Desk`,
+  `Pages`; tool pages are separate route chunks). The front page ships neither.
+- Copy is plain and short: say what a person gets, not which engine does it. Keep a precise
+  fact only where it changes a decision (the encryption strength, dpi, "text becomes a picture").
+
+## how the web app works
+
+One workspace, not 32 pages. `components/Desk.tsx` sits in the root layout and holds the open
+files, the undo stack and the last result, so client navigation between tools keeps the document.
+
+- `lib/tools.ts`: the registry. Name, group, icon, accepted file kinds, search words and page
+  metadata for every tool, plus the "pulp can't do that" answers. A new tool starts here.
+- `app/<slug>/page.tsx` is a thin server component. The tool in `components/tools/` wraps its UI
+  in `<Workspace slug>` (asks for a file, handles wrong, locked and damaged files, shows the
+  result) and returns a `<Layout stage act>`: pages on the left, one panel on the right, one
+  main button (`<Act>`) that turns into progress with Cancel.
+- Finishing: `desk.commit(file, …)` when the PDF changed (it becomes the open file and can be
+  undone), `desk.finish({ output })` when the result is something else (text, Word, ZIP).
+  Tools never download by themselves; the visitor presses Save.
+- `desk.pending`: a tool with unapplied page changes registers how to keep them, so switching
+  tools or pressing Save applies them.
+- `lib/engine.ts` calls `lib/engine.worker.ts` (pdf-lib work) and Ghostscript. Aborting the signal
+  ends the worker. Throw `Say` for a message already written for the visitor; `explain()`
+  translates everything else.
+- `lib/doc.ts`: one open pdf.js document per file and a cache of drawn pages, shared by all tools.
+- `lib/files.ts` `suggest()`: which next steps a file gets.
+- `lib/keep.ts`: a reload of the same tab finds the files again. The copy in IndexedDB is encrypted
+  with a key in sessionStorage, so it is unreadable once the tab is closed.
+- `public/` files have no hash in their names: raise `VERSION` in `public/sw.js` when one changes.
 
 ## dev
 

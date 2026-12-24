@@ -15,7 +15,7 @@ export const GROUP_TINT: Record<Group, string> = {
   read: "blue",
 };
 
-export function ToolRow({ tool, why, card, at }: { tool: Tool; why?: string; card?: boolean; at?: boolean }) {
+export function ToolRow({ tool, why, card, at, then }: { tool: Tool; why?: string; card?: boolean; at?: boolean; then?: string }) {
   const desk = useDesk();
   return (
     <Link
@@ -27,7 +27,7 @@ export function ToolRow({ tool, why, card, at }: { tool: Tool; why?: string; car
       onClick={(e) => {
         if (e.metaKey || e.ctrlKey || e.shiftKey) return;
         e.preventDefault();
-        void desk.go(tool.slug);
+        void desk.go(tool.slug, then);
       }}
     >
       <span className="row-icon" style={{ "--tint": `var(--tint-${GROUP_TINT[tool.group]})` } as React.CSSProperties}>

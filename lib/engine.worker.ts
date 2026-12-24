@@ -2,7 +2,7 @@
 // cancelled by ending this worker. Runs in the visitor's browser like the rest.
 
 import { zipSync } from "fflate";
-import { degrees, PDFDocument, rgb, StandardFonts, type PDFPage } from "pdf-lib";
+import { degrees, PDFDocument, rgb, StandardFonts, type PDFFont, type PDFPage } from "pdf-lib";
 import { encryptPdf } from "@/lib/encrypt";
 import type { Jobs } from "@/lib/engine";
 import { OPS } from "@/lib/ops";
@@ -178,9 +178,12 @@ const handlers: Handlers = {
 
   retype: async ({ bytes, edits }) => {
     const doc = await PDFDocument.load(bytes);
-    const font = await doc.embedFont(StandardFonts.Helvetica);
+    const faces = { sans: StandardFonts.Helvetica, serif: StandardFonts.TimesRoman, mono: StandardFonts.Courier };
+    const fonts = new Map<string, PDFFont>();
     const pages = doc.getPages();
     for (const e of edits) {
+      let font = fonts.get(e.font);
+      if (!font) fonts.set(e.font, (font = await doc.embedFont(faces[e.font])));
       // cover the old words with white, then write the new ones on the same line
       pages[e.page].drawRectangle({
         x: e.x - 1,

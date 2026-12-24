@@ -48,7 +48,7 @@ function Rotate({ file, info }: Ready) {
       mode="flow"
       stage={
         info ? (
-          <div className="grid-pages">
+          <div className="grid-pages" data-few={info.pages <= 6 || undefined}>
             {info.sizes.map((size, i) => (
               <div key={i} className="tile">
                 <TurnedSheet file={file} page={i + 1} size={size} turn={turn === 270 ? -90 : turn} />

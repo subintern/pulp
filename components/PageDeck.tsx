@@ -94,7 +94,7 @@ export function PageDeck({
 
   return (
     <>
-      <div className="grid-pages">
+      <div className="grid-pages" data-few={cards.length <= 6 || undefined}>
         {cards.map((c, i) => (
           <div
             key={c.id}
@@ -185,13 +185,13 @@ export function ChosenPages({ cards, onChange, selected, onSelect }: Parameters<
   const live = cards.filter((c) => selected.has(c.id) && !c.gone);
   if (!live.length) return null;
   return (
-    <div className="fade-in flex flex-wrap items-center gap-2">
-      <span className="mr-1 w-full text-[14.5px] font-semibold">{plural(live.length)} chosen</span>
-      <button className="btn" onClick={() => onChange(cards.map((c) => (selected.has(c.id) ? { ...c, turn: c.turn + 90 } : c)))}>
+    <div className="fade-in mb-3 flex items-center gap-2">
+      <span className="mr-auto text-[14.5px] font-semibold tabular-nums">{plural(live.length)}</span>
+      <button className="btn btn-tight" onClick={() => onChange(cards.map((c) => (selected.has(c.id) ? { ...c, turn: c.turn + 90 } : c)))}>
         <Icon name="rotate-cw" size={17} /> Turn
       </button>
       <button
-        className="btn"
+        className="btn btn-tight"
         onClick={() => {
           onChange(cards.map((c) => (selected.has(c.id) ? { ...c, gone: true } : c)));
           onSelect(new Set());
@@ -200,7 +200,7 @@ export function ChosenPages({ cards, onChange, selected, onSelect }: Parameters<
       >
         <Icon name="trash-2" size={17} /> Delete
       </button>
-      <button className="btn" onClick={() => onSelect(new Set())}>
+      <button className="btn btn-tight" onClick={() => onSelect(new Set())}>
         Clear
       </button>
     </div>
