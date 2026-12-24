@@ -42,8 +42,13 @@ export function RedactTool() {
 let nextMark = 1;
 const marksOf = (hits: Hit[], from: string): Mark[] => hits.map((h) => ({ id: nextMark++, page: h.page, boxes: h.boxes, text: h.text, from, on: true }));
 
-/** A little wider than the letters, so no edge of a glyph shows. */
-const padded = (b: Box): Box => ({ x: b.x - b.h * 0.12, y: b.y - b.h * 0.08, w: b.w + b.h * 0.24, h: b.h * 1.16 });
+/** A little wider than the letters, so no edge of a glyph shows. Measured by the height of
+ * the letters, which is the narrow side of the box also when the text runs up the page. */
+function padded(b: Box, [w, h]: [number, number]): Box {
+  const letters = Math.min(b.w * w, b.h * h);
+  const [px, py] = [(letters * 0.1) / w, (letters * 0.08) / h];
+  return { x: b.x - px, y: b.y - py, w: b.w + 2 * px, h: b.h + 2 * py };
+}
 
 function Redact({ file, info }: { file: File; info: DocInfo }) {
   const desk = useDesk();
@@ -143,7 +148,7 @@ function Redact({ file, info }: { file: File; info: DocInfo }) {
   const run = () =>
     job.start(async (ctx) => {
       const covered = [...new Set(on.map((m) => m.page))].sort((a, b) => a - b);
-      const boxesOn = (page: number) => on.filter((m) => m.page === page).flatMap((m) => (m.from ? m.boxes.map(padded) : m.boxes));
+      const boxesOn = (page: number) => on.filter((m) => m.page === page).flatMap((m) => (m.from ? m.boxes.map((b) => padded(b, info.sizes[page - 1])) : m.boxes));
       const check = (f: File) => prove(f, on, covered, boxesOn, info.pages, ctx);
       const asFile = (bytes: Uint8Array) => new File([bytes as BlobPart], file.name, { type: "application/pdf" });
 
@@ -210,7 +215,7 @@ function Redact({ file, info }: { file: File; info: DocInfo }) {
               {marks
                 .filter((m) => m.page === at + 1)
                 .map((m) =>
-                  (m.from ? m.boxes.map(padded) : m.boxes).map((b, i) => (
+                  (m.from ? m.boxes.map((b) => padded(b, info.sizes[at])) : m.boxes).map((b, i) => (
                     <button
                       key={`${m.id}-${i}`}
                       className="mark"
