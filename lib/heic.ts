@@ -15,7 +15,7 @@ export async function readable(file: File): Promise<File> {
     (await createImageBitmap(file)).close();
     return file; // Safari opens HEIC by itself
   } catch {
-    const convert = await loadScript<HeicTo>(DECODER, "HeicTo");
+    const convert = await loadScript<HeicTo>(DECODER, "HeicTo", "sha256-AkzuiCnhVGHjiJRIxeUbb5etVNRODSSF6JlDSpnCKh8=");
     const jpg = await convert({ blob: file, type: "image/jpeg", quality: 0.92 });
     return new File([jpg], file.name.replace(/\.hei[cf]$/i, ".jpg"), { type: "image/jpeg" });
   }

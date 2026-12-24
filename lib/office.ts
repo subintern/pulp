@@ -11,52 +11,22 @@ import { loadScript } from "@/lib/cdn";
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 export const loadHtml2canvas = () =>
-  loadScript<any>("https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js", "html2canvas");
+  loadScript<any>("https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js", "html2canvas", "sha256-6H5VB5QyLldKH9oMFUmjxw2uWpPZETQXpCkBaDjquMs=");
 export const loadJsPdf = () =>
-  loadScript<any>("https://cdn.jsdelivr.net/npm/jspdf@2.5.2/dist/jspdf.umd.min.js", "jspdf");
+  loadScript<any>("https://cdn.jsdelivr.net/npm/jspdf@2.5.2/dist/jspdf.umd.min.js", "jspdf", "sha256-hbosw/+FiiD6Sf5uRXvshj6kC1Wp83JeWKlA5i9vYaQ=");
 export const loadXLSX = () =>
   loadScript<any>(
     "https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js",
-    "XLSX"
+    "XLSX",
+    "sha256-zAFRMKqFIefwiPiImOupSczcv7ON8L0Sm0S3Jzw6b0E="
   );
 export const loadDocx = () =>
-  loadScript<any>("https://cdn.jsdelivr.net/npm/docx@8.5.0/build/index.umd.js", "docx");
+  loadScript<any>("https://cdn.jsdelivr.net/npm/docx@8.5.0/build/index.umd.js", "docx", "sha256-AtVo0gPAGArzdgm89f9sCRnSIPkzqIyoluugVWoI+q0=");
 
-// docx-preview renders a .docx faithfully (headers, footers, fonts, real page
-// geometry) — unlike mammoth, which extracts semantic content only. Its UMD
-// global is also `docx`, colliding with the docx library above (pdf → word),
-// so it gets a dedicated loader keyed on `renderAsync` instead of the bare
-// global, with stash/restore around the script injection.
-let docxPreviewPromise: Promise<any> | null = null;
-export function loadDocxPreview(): Promise<any> {
-  if (docxPreviewPromise) return docxPreviewPromise;
-  docxPreviewPromise = (async () => {
-    await loadScript<any>("https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js", "JSZip");
-    const w = window as unknown as Record<string, any>;
-    if (w.docx?.renderAsync) return w.docx;
-    const stashed = w.docx;
-    delete w.docx;
-    try {
-      await new Promise<void>((resolve, reject) => {
-        const el = document.createElement("script");
-        el.src = "https://cdn.jsdelivr.net/npm/docx-preview@0.3.5/dist/docx-preview.min.js";
-        el.async = true;
-        el.onload = () => resolve();
-        el.onerror = () => reject(new Error("failed to load docx-preview"));
-        document.head.appendChild(el);
-      });
-      const preview = w.docx;
-      if (!preview?.renderAsync) throw new Error("docx-preview global not found after loading");
-      return preview;
-    } finally {
-      // never leave docx-preview on window.docx — loadDocx (the docx library)
-      // keys on that same global; this module's cache serves repeat calls.
-      if (stashed) w.docx = stashed;
-      else delete w.docx;
-    }
-  })();
-  docxPreviewPromise.catch(() => (docxPreviewPromise = null));
-  return docxPreviewPromise;
+// Both libraries publish window.docx. loadScript keeps each result by URL.
+export async function loadDocxPreview() {
+  await loadScript("https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js", "JSZip", "sha256-rMfkFFWoB2W1/Zx+4bgHim0WC7vKRVrq6FTeZclH1Z4=");
+  return loadScript<any>("https://cdn.jsdelivr.net/npm/docx-preview@0.3.5/dist/docx-preview.min.js", "docx", "sha256-zwIBvGFRUu/Tlcph+IeApdGtEu3apYPUWrDE5AW5j9w=");
 }
 
 interface TextRun {

@@ -12,6 +12,10 @@ if [ ! -d "$SRC" ]; then
   git clone --filter=blob:none https://github.com/anomalyco/darkline "$SRC"
   git -C "$SRC" checkout --detach "$COMMIT"
 fi
+if [ "$(git -C "$SRC" rev-parse HEAD)" != "$COMMIT" ]; then
+  echo "The cached text engine is not at $COMMIT. Point ENGINE_SRC at the pinned checkout." >&2
+  exit 1
+fi
 rm -rf "$SRC/crates/pulp-pdf"
 mkdir -p "$SRC/crates/pulp-pdf"
 cp -R "$HERE/Cargo.toml" "$HERE/src" "$HERE/tests" "$SRC/crates/pulp-pdf/"

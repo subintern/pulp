@@ -6,6 +6,15 @@ import type { Kind } from "@/lib/tools";
 export const ACCEPT =
   "application/pdf,.pdf,image/*,.heic,.heif,.doc,.docx,.xls,.xlsx,.xlsm,.csv,text/csv,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 
+// Two different files can have the same name, size and modification time.
+const ids = new WeakMap<File, number>();
+let nextId = 1;
+export function fileId(file: File) {
+  let id = ids.get(file);
+  if (!id) ids.set(file, (id = nextId++));
+  return id;
+}
+
 export function kindOf(f: File): Kind {
   if (f.type === "application/pdf" || /\.pdf$/i.test(f.name)) return "pdf";
   if (f.type.startsWith("image/") || /\.(jpe?g|png|webp|gif|bmp|avif|heic|heif|tiff?)$/i.test(f.name)) return "image";

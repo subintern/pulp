@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import Bot from "./Bot";
 import { useDesk, useInfo, saveName, type Done } from "./Desk";
 import { Drop } from "./Drop";
@@ -9,7 +9,7 @@ import { Empty, Pages } from "./Pages";
 import { StageTools } from "./Reader";
 import { Icon, Note, Segment } from "./ui";
 import { download, formatSize } from "@/lib/pdf";
-import { kindOf, KIND_NAME, suggest, type DocInfo } from "@/lib/files";
+import { fileId, kindOf, KIND_NAME, suggest, type DocInfo } from "@/lib/files";
 import { tool, type Kind } from "@/lib/tools";
 import type { JobContext } from "@/lib/engine";
 import { explain } from "@/lib/say";
@@ -33,8 +33,11 @@ export function useJob(): Job {
 
   useEffect(
     () => () => {
-      stop.current?.abort();
-      setBusy(false);
+      if (stop.current) {
+        stop.current.abort();
+        stop.current = null;
+        setBusy(false);
+      }
     },
     [setBusy]
   );
@@ -175,7 +178,7 @@ export function Workspace({ slug, children }: { slug: string; children: (r: Read
       </Layout>
     );
   }
-  return <>{children({ file, info })}</>;
+  return <Fragment key={t.many ? slug : fileId(file)}>{children({ file, info })}</Fragment>;
 }
 
 /** Tools that have something to show before there is a file. */
@@ -184,7 +187,7 @@ export const OPENS_EMPTY = new Set(["create", "share"]);
 /** The frame for those: a result when there is one, otherwise the tool itself. */
 export function OpenWorkspace({ slug, children }: { slug: string; children: (file: File | null) => ReactNode }) {
   const { file, done } = useDesk();
-  return done?.slug === slug ? <Result done={done} /> : <>{children(file)}</>;
+  return done?.slug === slug ? <Result done={done} /> : <Fragment key={slug === "share" && file ? fileId(file) : slug}>{children(file)}</Fragment>;
 }
 
 const WANTS: Record<string, string> = { pdf: "a PDF", image: "a photo", word: "a Word file", excel: "an Excel file", csv: "a CSV file", other: "any file" };

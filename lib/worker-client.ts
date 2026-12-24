@@ -5,6 +5,7 @@ type JobMap<J> = { [K in keyof J]: { in: unknown; out: unknown } };
 
 export function workerClient<J extends JobMap<J>>(make: () => Worker) {
   let worker: Worker | null = null;
+  let busy = false;
   let nextId = 1;
 
   const warm = () => {
@@ -24,16 +25,21 @@ export function workerClient<J extends JobMap<J>>(make: () => Worker) {
       reject(new DOMException("Stopped", "AbortError"));
       return promise;
     }
-    const w = warm();
+    // Cancelling a job terminates its worker. Overlapping jobs need separate workers.
+    const shared = !busy;
+    const w = shared ? warm() : make();
+    if (shared) busy = true;
     const id = nextId++;
     const finish = () => {
       w.removeEventListener("message", onMessage);
       w.removeEventListener("error", onError);
       signal?.removeEventListener("abort", onAbort);
+      if (shared) busy = false;
+      else w.terminate();
     };
     const kill = (why: Error) => {
       finish();
-      w.terminate();
+      if (shared) w.terminate();
       if (worker === w) worker = null;
       reject(why);
     };

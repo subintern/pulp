@@ -2,10 +2,10 @@
 // cancelled by ending this worker. Runs in the visitor's browser like the rest.
 
 import { zipSync } from "fflate";
-import { degrees, PDFDocument, rgb, StandardFonts, type PDFFont, type PDFPage } from "pdf-lib";
+import { degrees, PDFDocument, PDFName, PDFRawStream, rgb, StandardFonts, type PDFFont, type PDFPage } from "pdf-lib";
 import { encryptPdf } from "@/lib/encrypt";
 import type { Jobs } from "@/lib/engine";
-import { OPS, shownToPage } from "@/lib/ops";
+import { hasEmbeddedFiles, OPS, shownToPage } from "@/lib/ops";
 import { rowsToPdf } from "@/lib/table-pdf";
 import { writePdf } from "@/lib/write-pdf";
 
@@ -99,6 +99,8 @@ const handlers: Handlers = {
     return { bytes: await doc.save({ useObjectStreams: false }), pages };
   },
 
+  hasEmbeddedFiles: ({ bytes }) => hasEmbeddedFiles(bytes),
+
   metadata: async ({ bytes }) => {
     const doc = await PDFDocument.load(bytes, { ignoreEncryption: true, updateMetadata: false });
     const out: [string, string][] = [];
@@ -118,6 +120,9 @@ const handlers: Handlers = {
     read("Saved by", () => doc.getProducer());
     read("Created", () => doc.getCreationDate());
     read("Changed", () => doc.getModificationDate());
+    if (doc.catalog.has(PDFName.of("Metadata")) || doc.context.enumerateIndirectObjects().some(([, obj]) => obj instanceof PDFRawStream && obj.dict.get(PDFName.of("Type")) === PDFName.of("Metadata"))) {
+      out.push(["XMP", "Embedded metadata"]);
+    }
     return out;
   },
 
@@ -161,17 +166,11 @@ const handlers: Handlers = {
     return doc.save();
   },
 
-  assemble: async ({ source, pages }) => {
-    const src = source ? await PDFDocument.load(source) : null;
+  assemble: async ({ pages }) => {
     const out = await PDFDocument.create();
     for (const p of pages) {
-      if ("copy" in p) {
-        const [page] = await out.copyPages(src!, [p.copy]);
-        out.addPage(page);
-      } else {
-        const pic = await out.embedJpg(p.jpeg);
-        out.addPage([p.width, p.height]).drawImage(pic, { x: 0, y: 0, width: p.width, height: p.height });
-      }
+      const pic = await out.embedJpg(p.jpeg);
+      out.addPage([p.width, p.height]).drawImage(pic, { x: 0, y: 0, width: p.width, height: p.height });
     }
     return out.save();
   },

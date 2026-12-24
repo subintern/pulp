@@ -14,6 +14,7 @@ import {
   PDFHexString,
   PDFName,
   PDFNumber,
+  type PDFObject,
   PDFRawStream,
   PDFString,
 } from "pdf-lib";
@@ -112,12 +113,6 @@ export class RC4 {
   }
 }
 
-export function hexToBytes(hex: string): Uint8Array {
-  const out = new Uint8Array(hex.length / 2);
-  for (let i = 0; i < out.length; i++) out[i] = parseInt(hex.substr(i * 2, 2), 16);
-  return out;
-}
-
 export function bytesToHex(bytes: Uint8Array): string {
   return Array.from(bytes).map((b) => b.toString(16).padStart(2, "0")).join("");
 }
@@ -212,30 +207,29 @@ function encryptObject(
 }
 
 function encryptStringsInObject(
-  obj: unknown,
+  obj: PDFObject,
   objNum: number,
   gen: number,
   key: Uint8Array
-): void {
-  if (!obj) return;
-  if (obj instanceof PDFString) {
-    const bytes = obj.asBytes();
-    const enc = encryptObject(bytes, objNum, gen, key);
-    (obj as unknown as { value: string }).value = bytesToHex(enc);
-  } else if (obj instanceof PDFHexString) {
-    const bytes = hexToBytes(obj.asString());
-    const enc = encryptObject(bytes, objNum, gen, key);
-    (obj as unknown as { value: string }).value = bytesToHex(enc);
-  } else if (obj instanceof PDFDict) {
+): PDFObject {
+  // Ciphertext is arbitrary bytes. Hex digits inside a literal (...) string
+  // would decrypt as twice as many bytes, corrupting titles and form values.
+  if (obj instanceof PDFString || obj instanceof PDFHexString) {
+    return PDFHexString.of(bytesToHex(encryptObject(obj.asBytes(), objNum, gen, key)));
+  }
+  if (obj instanceof PDFDict) {
     for (const [name, value] of obj.entries()) {
-      const n = name.asString();
-      if (n !== "/Length" && n !== "/Filter" && n !== "/DecodeParms") {
-        encryptStringsInObject(value, objNum, gen, key);
-      }
+      const encrypted = encryptStringsInObject(value, objNum, gen, key);
+      if (encrypted !== value) obj.set(name, encrypted);
     }
   } else if (obj instanceof PDFArray) {
-    for (const item of obj.asArray()) encryptStringsInObject(item, objNum, gen, key);
+    for (let i = 0; i < obj.size(); i++) {
+      const value = obj.get(i);
+      const encrypted = encryptStringsInObject(value, objNum, gen, key);
+      if (encrypted !== value) obj.set(i, encrypted);
+    }
   }
+  return obj;
 }
 
 export async function encryptPdf(
@@ -244,7 +238,6 @@ export async function encryptPdf(
   ownerPassword: string | null = null
 ): Promise<Uint8Array> {
   const doc = await PDFDocument.load(bytes, {
-    ignoreEncryption: true,
     updateMetadata: false,
   });
   const context = doc.context;
@@ -252,13 +245,9 @@ export async function encryptPdf(
 
   // Reuse the document ID if present, else mint one — it salts the key.
   let idBytes: Uint8Array;
-  const existingId = trailer.ID;
-  if (existingId && Array.isArray((existingId as PDFArray).asArray?.() ?? existingId)) {
-    const arr = (existingId as PDFArray).asArray
-      ? (existingId as PDFArray).asArray()
-      : (existingId as unknown[]);
-    const first = String(arr[0]).replace(/^<|>$/g, "");
-    idBytes = hexToBytes(first);
+  const first = trailer.ID instanceof PDFArray ? trailer.ID.get(0) : null;
+  if (first instanceof PDFString || first instanceof PDFHexString) {
+    idBytes = first.asBytes();
   } else {
     idBytes = new Uint8Array(16);
     crypto.getRandomValues(idBytes);
@@ -285,8 +274,11 @@ export async function encryptPdf(
         gen,
         key
       );
+      encryptStringsInObject(obj.dict, objNum, gen, key);
+      continue;
     }
-    encryptStringsInObject(obj, objNum, gen, key);
+    const encrypted = encryptStringsInObject(obj, objNum, gen, key);
+    if (encrypted !== obj) context.assign(ref, encrypted);
   }
 
   const encryptDict = context.obj({

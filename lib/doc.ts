@@ -4,7 +4,7 @@
 
 import type { PDFDocumentProxy } from "pdfjs-dist";
 import { loadPdfjs } from "@/lib/pdf";
-import type { DocInfo } from "@/lib/files";
+import { fileId, type DocInfo } from "@/lib/files";
 
 const MAX_DOCS = 8;
 const docs = new Map<File, Promise<PDFDocumentProxy>>();
@@ -29,11 +29,12 @@ export function openDoc(file: File): Promise<PDFDocumentProxy> {
     return pdfjs.getDocument({ data: await file.arrayBuffer(), password: passwords.get(file) }).promise;
   })();
   docs.set(file, opening);
-  opening.catch(() => docs.delete(file));
+  opening.catch(() => { if (docs.get(file) === opening) docs.delete(file); });
   if (docs.size > MAX_DOCS) {
     const [oldFile, old] = docs.entries().next().value!;
     docs.delete(oldFile);
-    old.then((d) => d.destroy()).catch(() => {});
+    // A merge can be reading more than MAX_DOCS at once.
+    old.then(async (d) => { await infos.get(oldFile); await d.destroy(); }).catch(() => {});
   }
   return opening;
 }
@@ -42,20 +43,10 @@ export function getInfo(file: File): Promise<DocInfo> {
   const hit = infos.get(file);
   if (hit) return hit;
   const reading = (async (): Promise<DocInfo> => {
-    const none: DocInfo = { pages: 0, sizes: [], locked: false, restricted: false, hasText: false, broken: false };
-    let doc: PDFDocumentProxy;
-    try {
-      doc = await openDoc(file);
-    } catch (e) {
-      return (e as Error).name === "PasswordException" ? { ...none, locked: true } : { ...none, broken: true };
-    }
+    const doc = await openDoc(file);
     const sizes: [number, number][] = [];
     let chars = 0;
     for (let i = 1; i <= doc.numPages; i++) {
-      if (i > 80) {
-        sizes.push(sizes[0]); // corrected when the page is drawn
-        continue;
-      }
       const page = await doc.getPage(i);
       const vp = page.getViewport({ scale: 1 });
       sizes.push([vp.width, vp.height]);
@@ -66,7 +57,10 @@ export function getInfo(file: File): Promise<DocInfo> {
     }
     const allowed = await doc.getPermissions();
     return { pages: doc.numPages, sizes, locked: false, restricted: allowed !== null, hasText: chars >= 20, broken: false };
-  })();
+  })().catch((e): DocInfo => {
+    const locked = (e as Error).name === "PasswordException";
+    return { pages: 0, sizes: [], locked, restricted: false, hasText: false, broken: !locked };
+  });
   infos.set(file, reading);
   return reading;
 }
@@ -80,8 +74,6 @@ export function markLocked(file: File, info: DocInfo, password: string) {
 // --- drawn pages --------------------------------------------------------------
 
 const drawn = new Map<string, HTMLCanvasElement>();
-const ids = new WeakMap<File, number>();
-let nextId = 1;
 let area = 0;
 let running = 0;
 const waiting: (() => void)[] = [];
@@ -98,9 +90,7 @@ async function slot<T>(fn: () => Promise<T>): Promise<T> {
 }
 
 function key(file: File, page: number, px: number) {
-  let id = ids.get(file);
-  if (!id) ids.set(file, (id = nextId++));
-  return `${id}:${page}:${px}`;
+  return `${fileId(file)}:${page}:${px}`;
 }
 
 const bucket = (px: number) => Math.min(2400, Math.ceil(px / 200) * 200);

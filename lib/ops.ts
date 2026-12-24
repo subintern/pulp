@@ -139,6 +139,18 @@ export function shownToPage(turn: number, box: { x: number; y: number; width: nu
   return { x: box.x + vx, y: box.y + box.height - vy };
 }
 
+/** Associated files (/AF) need not appear in the PDF.js attachment list. */
+export async function hasEmbeddedFiles(bytes: Uint8Array): Promise<boolean> {
+  const { PDFDocument, PDFDict, PDFName, PDFRawStream } = await loadPdfLib();
+  const doc = await PDFDocument.load(bytes, { updateMetadata: false, throwOnInvalidObject: true });
+  for (const [, obj] of doc.context.enumerateIndirectObjects()) {
+    const dict = obj instanceof PDFRawStream ? obj.dict : obj instanceof PDFDict ? obj : null;
+    if (!dict) continue;
+    if (dict.has(PDFName.of("AF")) || dict.has(PDFName.of("EF")) || dict.get(PDFName.of("Type")) === PDFName.of("EmbeddedFile")) return true;
+  }
+  return false;
+}
+
 // --- the op registry --------------------------------------------------------
 
 export const OPS: Record<string, Op> = {
@@ -161,19 +173,23 @@ export const OPS: Record<string, Op> = {
     desc: "clear title/author/producer and other document info",
     defaults: {},
     run: async (bytes) => {
-      const { PDFDocument } = await loadPdfLib();
-      const doc = await PDFDocument.load(bytes, { ignoreEncryption: true });
-      doc.setTitle("");
-      doc.setAuthor("");
-      doc.setSubject("");
-      doc.setKeywords([]);
-      doc.setCreator("");
-      doc.setProducer("");
-      const epoch = new Date(0);
-      try {
-        doc.setCreationDate(epoch);
-        doc.setModificationDate(epoch);
-      } catch {}
+      const { PDFDocument, PDFDict, PDFName, PDFRawStream, PDFRef } = await loadPdfLib();
+      const doc = await PDFDocument.load(bytes, { updateMetadata: false });
+      const { context } = doc;
+      const info = context.trailerInfo.Info;
+      if (info instanceof PDFRef) context.delete(info);
+      delete context.trailerInfo.Info;
+      // pdf-lib saves even unreferenced objects. Remove both XMP references and
+      // streams, including those attached to individual pages and images.
+      const metadata = PDFName.of("Metadata");
+      for (const [ref, obj] of context.enumerateIndirectObjects()) {
+        const dict = obj instanceof PDFRawStream ? obj.dict : obj instanceof PDFDict ? obj : null;
+        if (!dict) continue;
+        const xmp = dict.get(metadata);
+        if (xmp instanceof PDFRef && context.lookup(xmp) instanceof PDFRawStream) context.delete(xmp);
+        dict.delete(metadata);
+        if (obj instanceof PDFRawStream && dict.get(PDFName.of("Type")) === metadata) context.delete(ref);
+      }
       return doc.save();
     },
   },

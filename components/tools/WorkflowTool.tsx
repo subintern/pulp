@@ -52,13 +52,13 @@ function Workflow({ file }: { file: File }) {
       const saved = JSON.parse(localStorage.getItem(SAVED) ?? "null") as WorkflowStep[] | null;
       if (Array.isArray(saved) && saved.length && saved.every((s) => OPS[s.opId])) setSteps(saved);
     } catch {
-      localStorage.removeItem(SAVED); // unreadable: start from the preset
+      // Storage may be blocked. Keep the preset.
     }
   }, [setSteps]);
 
   const change = (next: WorkflowStep[]) => {
     setSteps(next);
-    localStorage.setItem(SAVED, JSON.stringify(next));
+    try { localStorage.setItem(SAVED, JSON.stringify(next)); } catch { /* keep the steps in memory */ }
   };
   const move = (i: number, d: number) => {
     const next = [...steps];

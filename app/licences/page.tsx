@@ -24,18 +24,24 @@ const PARTS: Part[] = [
     does: "changes and removes text",
     texts: [["MIT", "/licences/reader-ops-MIT.txt"], ["Apache-2.0", "/licences/reader-ops-APACHE.txt"], ["Texts of the crates below", "/licences/text-engine-crates.txt"]],
   },
-  { name: "Liberation, Carlito and Caladea fonts", url: "https://github.com/liberationfonts", licence: "OFL-1.1, Apache-2.0", does: "fill in letters a PDF’s font lacks", texts: [["Liberation", "/licences/font-Liberation.txt"], ["Carlito", "/licences/font-Carlito.txt"], ["Caladea", "/licences/font-Caladea.txt"]] },
+  { name: "Liberation, Carlito and Caladea fonts", url: "https://github.com/liberationfonts", licence: "OFL-1.1", does: "fill in letters a PDF’s font lacks", texts: [["Liberation", "/licences/font-Liberation.txt"], ["Carlito", "/licences/font-Carlito.txt"], ["Caladea", "/licences/font-Caladea.txt"]] },
   { name: "PDF.js", url: "https://github.com/mozilla/pdf.js", licence: "Apache-2.0", does: "shows PDFs and reads their text" },
   { name: "pdf-lib", url: "https://github.com/Hopding/pdf-lib", licence: "MIT", does: "puts PDFs together" },
   { name: "Tesseract.js", url: "https://github.com/naptha/tesseract.js", licence: "Apache-2.0", does: "reads scans" },
-  { name: "heic-to, libheif", url: "https://github.com/hoppergee/heic-to", licence: "LGPL-3.0", does: "opens iPhone photos" },
+  {
+    name: "heic-to 1.3.0 and libheif 1.20.2",
+    url: "https://github.com/hoppergee/heic-to/tree/v1.3.0",
+    licence: "LGPL-3.0",
+    does: "open iPhone photos",
+    texts: [["LGPL and GPL", "/licences/LGPL-3.0.txt"], ["heic-to source and build instructions", "https://github.com/hoppergee/heic-to/tree/v1.3.0#how-to-build-libheifjs-from-libheif-on-mac"], ["libheif source", "https://github.com/strukturag/libheif/tree/v1.20.2"]],
+  },
   { name: "docx, docx-preview, JSZip", url: "https://github.com/dolanmiu/docx", licence: "MIT, Apache-2.0", does: "write and read Word files" },
   { name: "SheetJS", url: "https://sheetjs.com", licence: "Apache-2.0", does: "writes and reads Excel files" },
   { name: "html2canvas, jsPDF", url: "https://github.com/parallax/jsPDF", licence: "MIT", does: "print Word files to PDF" },
   { name: "fflate", url: "https://github.com/101arrowz/fflate", licence: "MIT", does: "packs ZIP files" },
   { name: "React, Next.js, next-themes", url: "https://github.com/vercel/next.js", licence: "MIT", does: "run the site" },
   { name: "Lucide icons", url: "https://lucide.dev", licence: "ISC", does: "draw the icons" },
-  { name: "Space Grotesk", url: "https://github.com/floriankarsten/space-grotesk", licence: "OFL-1.1", does: "is the heading font" },
+  { name: "Space Grotesk", url: "https://github.com/floriankarsten/space-grotesk", licence: "OFL-1.1", does: "is the heading font", texts: [["Font licence", "/licences/font-SpaceGrotesk.txt"]] },
 ];
 
 export default function Page() {

@@ -13,6 +13,7 @@ import { openDoc, rasterPage } from "@/lib/doc";
 import { pdfText, warmPdfText } from "@/lib/pdf-text";
 import { pagePictures } from "@/lib/raster";
 import { PATTERNS } from "@/lib/scanner";
+import { Say } from "@/lib/say";
 import { findAll, pageWords, wordRule, wordsInside, type Box, type Hit, type Rule } from "@/lib/text";
 
 interface Mark {
@@ -147,9 +148,14 @@ function Redact({ file, info }: { file: File; info: DocInfo }) {
 
   const run = () =>
     job.start(async (ctx) => {
-      const covered = [...new Set(on.map((m) => m.page))].sort((a, b) => a - b);
+      // A click on Black out can beat the text lookup for the last hand-drawn box.
+      const marks = await Promise.all(on.map(async (m) => m.from || m.text ? m : {
+        ...m, text: wordsInside(await pageWords(file, m.page), m.boxes[0]),
+      }));
+      ctx.signal.throwIfAborted();
+      const covered = [...new Set(marks.map((m) => m.page))].sort((a, b) => a - b);
       const boxesOn = (page: number) => on.filter((m) => m.page === page).flatMap((m) => (m.from ? m.boxes.map((b) => padded(b, info.sizes[page - 1])) : m.boxes));
-      const check = (f: File) => prove(f, on, covered, boxesOn, info.pages, ctx);
+      const check = (f: File) => prove(f, marks, covered, boxesOn, info.pages, ctx);
       const asFile = (bytes: Uint8Array) => new File([bytes as BlobPart], file.name, { type: "application/pdf" });
 
       // first choice: take the words and pixels out of the page and leave the rest as it is
@@ -161,19 +167,24 @@ function Redact({ file, info }: { file: File; info: DocInfo }) {
           const [w, h] = info.sizes[page - 1];
           return { page: page - 1, rects: boxesOn(page).map((b): [number, number, number, number] => [b.x * w, b.y * h, (b.x + b.w) * w, (b.y + b.h) * h]) };
         });
-        const { bytes } = await pdfText("remove", { bytes: await bytesOf(file), areas, terms: [...new Set(on.map((m) => m.text).filter(Boolean))] }, ctx.signal);
-        next = asFile(bytes);
-        proof = await check(next);
+        const { bytes } = await pdfText("remove", { bytes: await bytesOf(file), areas, terms: [...new Set(marks.map((m) => m.text).filter(Boolean))] }, ctx.signal);
+        if (!(await engine("hasEmbeddedFiles", { bytes }, ctx.signal))) {
+          next = asFile(bytes);
+          proof = await check(next);
+        }
       } catch {
         ctx.signal.throwIfAborted();
         next = null;
       }
 
-      // the engine refused, or something was still there: turn those pages into pictures
+      // An unmarked page can still reference the original via shared resources,
+      // links or form widgets. Never copy any source objects into the fallback.
       const pictured = !next || !proof?.solid;
-      if (pictured) next = asFile(await asPictures(file, covered, boxesOn, info.pages, ctx));
+      if (pictured) next = asFile(await asPictures(file, boxesOn, ctx));
       const result = next as File;
       const final = pictured || !proof ? await check(result) : proof;
+      ctx.signal.throwIfAborted();
+      if (!final.solid) throw new Say("The new file failed the blackout check. Enlarge the boxes and try again.");
 
       desk.commit(result, {
         slug: "redact",
@@ -182,7 +193,6 @@ function Redact({ file, info }: { file: File; info: DocInfo }) {
         note: (
           <Proof
             {...final}
-            covered={covered}
             pictured={pictured}
             onAgain={(text) => {
               desk.intent.current = { tool: "redact", find: text };
@@ -287,7 +297,7 @@ function Redact({ file, info }: { file: File; info: DocInfo }) {
       ) : (
         <Note>Or drag over names, numbers or pictures on the page.</Note>
       )}
-      <Note>What is under a box is taken out of the file, not covered.</Note>
+      <Note>Review the marked areas before saving. If the file can’t be edited safely, every page becomes a picture.</Note>
     </Layout>
   );
 }
@@ -302,20 +312,21 @@ interface Checked {
 }
 
 /** The older way: draw the pages, paint the boxes, keep only the picture. */
-async function asPictures(file: File, covered: number[], boxesOn: (page: number) => Box[], pages: number, ctx: JobContext): Promise<Uint8Array> {
+async function asPictures(file: File, boxesOn: (page: number) => Box[], ctx: JobContext): Promise<Uint8Array> {
   const pictures = await pagePictures(file, ctx, {
     scale: 3,
     quality: 0.95,
-    pages: covered,
     label: "Blacking out",
     paint: (canvas, page) => {
       const g = canvas.getContext("2d")!;
       g.fillStyle = "#000";
-      for (const b of boxesOn(page)) g.fillRect(b.x * canvas.width, b.y * canvas.height, b.w * canvas.width, b.h * canvas.height);
+      for (const b of boxesOn(page)) {
+        const x = Math.floor(b.x * canvas.width), y = Math.floor(b.y * canvas.height);
+        g.fillRect(x, y, Math.ceil((b.x + b.w) * canvas.width) - x, Math.ceil((b.y + b.h) * canvas.height) - y);
+      }
     },
   });
-  const all = Array.from({ length: pages }, (_, i) => (covered.includes(i + 1) ? pictures[covered.indexOf(i + 1)] : { copy: i }));
-  return engine("assemble", { source: await bytesOf(file), pages: all }, ctx.signal);
+  return engine("assemble", { pages: pictures }, ctx.signal);
 }
 
 interface Bookmark {
@@ -330,6 +341,13 @@ async function hiddenText(file: File, pages: number): Promise<string> {
   const { info, metadata } = await doc.getMetadata();
   for (const v of Object.values(info as Record<string, unknown>)) if (typeof v === "string") out.push(v);
   if (metadata) out.push(...Object.values(metadata.getAll() as Record<string, unknown>).map(String));
+  const fields = await doc.getFieldObjects();
+  for (const entries of Object.values(fields ?? {})) {
+    for (const field of entries) {
+      const { value, defaultValue } = field as { value?: unknown; defaultValue?: unknown };
+      for (const v of [value, defaultValue]) if (v != null) out.push(String(v));
+    }
+  }
   const walk = (items: Bookmark[] | null) => {
     for (const i of items ?? []) {
       out.push(i.title);
@@ -339,7 +357,8 @@ async function hiddenText(file: File, pages: number): Promise<string> {
   walk((await doc.getOutline()) as Bookmark[] | null);
   for (let n = 1; n <= pages; n++) {
     for (const a of await (await doc.getPage(n)).getAnnotations()) {
-      for (const v of [a.contentsObj?.str, a.fieldValue, a.alternativeText, a.url]) if (typeof v === "string") out.push(v);
+      if (a.file) throw new Error("The PDF still contains a file attachment");
+      for (const v of [a.contentsObj?.str, a.titleObj?.str, a.fieldValue, a.alternativeText, a.url]) if (v != null) out.push(String(v));
     }
   }
   return out.join("\n");
@@ -349,6 +368,9 @@ async function hiddenText(file: File, pages: number): Promise<string> {
 async function prove(next: File, marks: Mark[], covered: number[], boxesOn: (page: number) => Box[], pages: number, ctx: JobContext): Promise<Checked> {
   ctx.progress("Checking the new file");
   const doc = await openDoc(next);
+  if (doc.numPages !== pages || Object.keys((await doc.getAttachments()) ?? {}).length) {
+    throw new Error("The new PDF has missing pages or attachments to remove");
+  }
   let solid = true;
   for (const page of covered) {
     ctx.signal.throwIfAborted();
@@ -363,7 +385,7 @@ async function prove(next: File, marks: Mark[], covered: number[], boxesOn: (pag
     }
   }
   const hidden = await hiddenText(next, pages);
-  const texts = [...new Map(marks.filter((m) => m.text.length > 2).map((m) => [m.text.toLowerCase(), m.text])).values()];
+  const texts = [...new Map(marks.filter((m) => m.text.trim()).map((m) => [m.text.toLowerCase(), m.text])).values()];
   const checked: Checked = { gone: [], left: [], solid };
   for (const [i, text] of texts.entries()) {
     ctx.progress("Checking the new file", i / texts.length);
@@ -384,19 +406,14 @@ const quoted = (texts: string[]) => {
   return some.join(", ") + (texts.length > 3 ? ` and ${texts.length - 3} more` : "");
 };
 
-function Proof({ gone, left, solid, covered, pictured, onAgain }: Checked & { covered: number[]; pictured: boolean; onAgain: (text: string) => void }) {
-  const pages = `${covered.length === 1 ? "Page" : "Pages"} ${covered.slice(0, 8).join(", ")}${covered.length > 8 ? "…" : ""}`;
+function Proof({ gone, left, pictured, onAgain }: Checked & { pictured: boolean; onAgain: (text: string) => void }) {
   return (
     <span className="grid gap-3" data-proof>
       <span className="flex gap-2.5 text-foreground">
-        <Icon name={solid ? "check" : "triangle-alert"} size={19} className="mt-0.5 shrink-0" />
-        <span>
-          {solid
-            ? `Checked in the new file: nothing can be read under the boxes.${gone.length ? ` ${quoted(gone)} ${gone.length === 1 ? "is" : "are"} gone from the whole file.` : ""}`
-            : "Something can still be read under a box in the new file. Do not share it. Undo and try again."}
-        </span>
+        <Icon name={left.length ? "triangle-alert" : "check"} size={19} className="mt-0.5 shrink-0" />
+        <span>Checked the black boxes in the new PDF.{!pictured && gone.length > 0 && ` No matches for ${quoted(gone)} in searchable text or the properties checked.`}</span>
       </span>
-      {pictured && <span>{pages} {covered.length === 1 ? "is a picture" : "are pictures"} now: pulp could not cut the words out of this PDF. The other text there can’t be selected any more.</span>}
+      {pictured && <span>All pages are now pictures. Text can’t be selected. Check the other pages for visible copies.</span>}
       {left.map((l) => (
         <span key={l.text} className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-2xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-foreground">
           <span className="min-w-0 flex-1">

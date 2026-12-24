@@ -97,7 +97,7 @@ interface DeskValue {
   /** pages shown light on dark, on screen only */
   night: boolean;
   setNight: (v: boolean) => void;
-  save: () => Promise<void>;
+  save: () => Promise<File | undefined>;
   /** open a tool, first keeping any page changes that are still in the air */
   go: (slug: string, then?: string) => Promise<void>;
   /** the tool the visitor was on before a detour through a converter */
@@ -173,10 +173,12 @@ export function Desk({ children }: { children: ReactNode }) {
   const live = useRef({ table, file, slug });
   live.current = { table, file, slug };
 
-  useEffect(() => setNightState(localStorage.getItem(NIGHT) === "1"), []);
+  useEffect(() => {
+    try { setNightState(localStorage.getItem(NIGHT) === "1"); } catch { /* storage is optional */ }
+  }, []);
   const setNight = useCallback((v: boolean) => {
     setNightState(v);
-    localStorage.setItem(NIGHT, v ? "1" : "0");
+    try { localStorage.setItem(NIGHT, v ? "1" : "0"); } catch { /* keep the setting in memory */ }
   }, []);
   useEffect(() => setFind(null), [file]);
 
@@ -210,6 +212,7 @@ export function Desk({ children }: { children: ReactNode }) {
         await pending.current();
         pending.current = null;
       }
+      setToast(null);
       setDone(null);
       setTable((t) => ({ docs: [...t.docs, ...files.map((f) => ({ file: f, edits: [], past: [] }))], active: t.docs.length }));
       if (!first) return;
@@ -225,7 +228,8 @@ export function Desk({ children }: { children: ReactNode }) {
   );
 
   const commit = useCallback<DeskValue["commit"]>((next, { edit, from, ...rest }) => {
-    const before = live.current.file;
+    if (live.current.file !== file || live.current.slug !== slug) return;
+    const before = file;
     setTable((t) => {
       if (from) {
         // made out of several files: it takes their place, and undo brings them back
@@ -240,7 +244,11 @@ export function Desk({ children }: { children: ReactNode }) {
     });
     setDone({ ...rest, before: from || !before || kindOf(before) !== "pdf" || LOOKS_SAME.has(edit) ? undefined : before });
     setToast(null);
-  }, []);
+  }, [file, slug]);
+
+  const finish = useCallback((result: Done) => {
+    if (live.current.file === file && live.current.slug === slug) setDone(result);
+  }, [file, slug]);
 
   const undo = useCallback(() => {
     pending.current = null;
@@ -293,6 +301,7 @@ export function Desk({ children }: { children: ReactNode }) {
     download(out, name, "application/pdf");
     setTable((old) => ({ ...old, docs: old.docs.map((d) => (d.file === out ? { ...d, saved: out } : d)) }));
     toast(`Saved ${name}`);
+    return out;
   }, [toast]);
 
   const go = useCallback(
@@ -344,8 +353,7 @@ export function Desk({ children }: { children: ReactNode }) {
   }, []);
   useEffect(() => {
     if (!settled.current && !table.docs.length) return;
-    const t = setTimeout(() => keep(table).catch(() => {}), 400); // storage full or blocked: only the reload safety is lost
-    return () => clearTimeout(t);
+    void keep(table).catch(() => {}); // storage full or blocked: only the reload safety is lost
   }, [table]);
 
   // drop and paste work anywhere on any page
@@ -407,12 +415,19 @@ export function Desk({ children }: { children: ReactNode }) {
   useEffect(() => {
     const src = new URLSearchParams(location.search).get("src");
     if (!src || !/^https:\/\//i.test(src)) return;
-    const name = decodeURIComponent(src.split("?")[0].split("/").pop() || "file");
+    const leaf = src.split(/[?#]/)[0].split("/").pop() || "file";
+    let name = leaf;
+    try { name = decodeURIComponent(leaf); } catch { /* a literal percent in a filename */ }
+    name = name.replace(/[\\/]/g, "_");
     const stop = new AbortController();
-    fetch(src, { signal: stop.signal })
+    fetch(src, { signal: stop.signal, referrerPolicy: "no-referrer", cache: "no-store" })
       .then(async (res) => {
         if (!res.ok) throw new Error(String(res.status));
         const blob = await res.blob();
+        stop.signal.throwIfAborted();
+        const address = new URL(location.href);
+        address.searchParams.delete("src");
+        history.replaceState(history.state, "", address);
         await open([new File([blob], name, { type: blob.type })]);
       })
       .catch((e) => {
@@ -441,7 +456,7 @@ export function Desk({ children }: { children: ReactNode }) {
 
   const value: DeskValue = {
     files, active: table.active, file, edits, done, canUndo: (doc?.past.length ?? 0) > 0, unsaved, isUnsaved, busy, setBusy, arrival, dragging, open,
-    setFiles, setActive, commit, finish: setDone, dismiss, undo, close, save, go, wanted, pending, intent, find, setFind, night, setNight, pick, toast, finder, setFinder,
+    setFiles, setActive, commit, finish, dismiss, undo, close, save, go, wanted, pending, intent, find, setFind, night, setNight, pick, toast, finder, setFinder,
   };
 
   return (
@@ -471,8 +486,8 @@ export function Desk({ children }: { children: ReactNode }) {
         <AskSave
           name={closing.name}
           onSave={async () => {
-            await save();
-            shut(live.current.file!);
+            const saved = await save();
+            if (saved) shut(saved);
           }}
           onDrop={() => shut(closing)}
           onStay={() => setClosing(null)}

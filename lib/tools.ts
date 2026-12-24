@@ -62,9 +62,9 @@ export const TOOLS: Tool[] = [
   { slug: "csv-to-pdf", name: "CSV to PDF", about: "Print a CSV as a table.", group: "convert", icon: "clipboard-list", accepts: ["csv"], words: "csv table data rows convert comma" },
   { slug: "create", name: "Write a new PDF", about: "Type or paste text and save it as a PDF.", group: "convert", icon: "pen-line", accepts: [], words: "create new blank write type markdown text note notes letter md txt" },
 
-  { slug: "encrypt", name: "Add a password", about: "Nobody opens the file without it.", group: "protect", icon: "lock", accepts: PDF, words: "encrypt password protect lock secure security private secret" },
+  { slug: "encrypt", name: "Add a password", about: "Require a password to open the PDF in a reader.", group: "protect", icon: "lock", accepts: PDF, words: "encrypt password protect lock secure security private secret" },
   { slug: "unlock", name: "Remove a password", about: "Enter the password once and get a copy that opens without it.", group: "protect", icon: "lock-open", accepts: PDF, opensLocked: true, words: "unlock decrypt remove password open locked forgot restriction permission" },
-  { slug: "redact", name: "Black out parts", about: "Drag over names or numbers. They are gone from the file, not just covered.", group: "protect", icon: "eraser", accepts: PDF, words: "find redact black out blackout hide cover censor remove erase name number sensitive delete text" },
+  { slug: "redact", name: "Black out parts", about: "Mark names, numbers or pictures to remove from the page.", group: "protect", icon: "eraser", accepts: PDF, words: "find redact black out blackout hide cover censor remove erase name number sensitive delete text" },
   { slug: "privacy-scan", name: "Find private details", about: "Looks for ID, card, bank and phone numbers before you share.", group: "protect", icon: "shield-alert", accepts: PDF, opensLocked: true, words: "privacy scan pii private personal details aadhaar pan card gst bank phone email sensitive check before sharing" },
   { slug: "inspect", name: "Remove hidden info", about: "See the author, app and dates stored in the file, and clear them.", group: "protect", icon: "info", accepts: PDF, words: "metadata inspect properties author title date hidden info information strip clean remove anonymous" },
   { slug: "share", name: "Send to another device", about: "Goes straight from this browser to the other one.", group: "protect", icon: "send", accepts: ANY, opensLocked: true, words: "share send transfer device phone laptop airdrop peer friend" },
@@ -86,7 +86,7 @@ export function tool(slug: string): Tool {
 
 export function toolMetadata(slug: string): Metadata {
   const t = tool(slug);
-  const description = `${t.about} Runs in your browser: the file never leaves your device.`;
+  const description = slug === "share" ? t.about : `${t.about} Runs in your browser: the file never leaves your device.`;
   return { title: `${t.name} · pulp`, description, openGraph: { title: `${t.name} · pulp`, description } };
 }
 

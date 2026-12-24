@@ -6,7 +6,7 @@ import { Pages } from "@/components/Pages";
 import { Act, Layout, PanelHead, useJob, Workspace, type Ready } from "@/components/Workspace";
 import { Field, Icon, Note, Switch } from "@/components/ui";
 import { bytesOf, engine } from "@/lib/engine";
-import { getInfo, markLocked } from "@/lib/doc";
+import { markLocked, openDoc } from "@/lib/doc";
 
 export function EncryptTool() {
   return <Workspace slug="encrypt">{(r) => <Encrypt {...r} />}</Workspace>;
@@ -36,28 +36,32 @@ export function PasswordInput({ id, value, onChange, onEnter, autoFocus }: { id:
   );
 }
 
-function Encrypt({ file }: Ready) {
+function Encrypt({ file, info }: Ready) {
   const desk = useDesk();
   const job = useJob();
   const [password, setPassword] = useState("");
   const [separate, setSeparate] = useState(false);
   const [owner, setOwner] = useState("");
+  const invalid = [password, ...(separate ? [owner] : [])].some((s) => s.length > 32 || /[^ -~]/.test(s));
+  const disabled = !info || !password || invalid || (separate && !owner);
   const run = () => {
-    if (!password) return;
+    if (disabled || !info) return;
     void job.start(async (ctx) => {
       const bytes = await engine("encrypt", { bytes: await bytesOf(file), open: password, owner: separate ? owner : "" }, ctx.signal);
       const next = new File([bytes as BlobPart], file.name, { type: "application/pdf" });
-      markLocked(next, await getInfo(file), password);
+      markLocked(next, info, password);
+      await openDoc(next);
+      ctx.signal.throwIfAborted();
       desk.commit(next, { slug: "encrypt", edit: "encrypt", title: "Password added", note: "Send the password separately from the file. pulp can’t recover it." });
     });
   };
   return (
-    <Layout stage={<Pages file={file} />} act={<Act job={job} label="Add the password" disabled={!password} onRun={run} />}>
+    <Layout stage={<Pages file={file} />} act={<Act job={job} label="Add the password" disabled={disabled} why={invalid ? "Use up to 32 English letters, digits, spaces or keyboard symbols per password." : undefined} onRun={run} />}>
       <PanelHead slug="encrypt" />
       <Field label="Password to open it">{(id) => <PasswordInput id={id} value={password} onChange={setPassword} onEnter={run} />}</Field>
       <Switch label="Separate owner password" checked={separate} onChange={setSeparate} />
       {separate && <Field label="Owner password">{(id) => <PasswordInput id={id} value={owner} onChange={setOwner} onEnter={run} />}</Field>}
-      <Note>Works in every PDF reader. It uses 128-bit RC4, the older PDF standard: it keeps people out of the file, but not an expert with time. For that, use an AES tool.</Note>
+      <Note>This uses the older 128-bit RC4 standard. For sensitive documents, use a PDF tool with AES encryption.</Note>
     </Layout>
   );
 }

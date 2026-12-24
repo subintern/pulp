@@ -69,9 +69,11 @@ function Split({ file, info }: { file: File; info: DocInfo }) {
       }
       const { download, tick } = await import("@/lib/pdf");
       for (const f of out) {
+        ctx.signal.throwIfAborted();
         download(f.bytes, f.name, "application/pdf");
         await tick(120);
       }
+      ctx.signal.throwIfAborted();
       desk.toast(`Saved ${out.length} files`);
     });
 

@@ -12,8 +12,9 @@ export interface Jobs {
   encrypt: { in: { bytes: Uint8Array; open: string; owner: string }; out: Uint8Array };
   repair: { in: { bytes: Uint8Array }; out: { bytes: Uint8Array; pages: number } };
   metadata: { in: { bytes: Uint8Array }; out: [string, string][] };
+  hasEmbeddedFiles: { in: { bytes: Uint8Array }; out: boolean };
   photos: { in: { files: File[]; scan?: { gray: boolean; brightness: number; contrast: number } }; out: Uint8Array };
-  assemble: { in: { source?: Uint8Array; pages: ({ copy: number } | { jpeg: Uint8Array; width: number; height: number })[] }; out: Uint8Array };
+  assemble: { in: { pages: { jpeg: Uint8Array; width: number; height: number }[] }; out: Uint8Array };
   retype: { in: { bytes: Uint8Array; edits: { page: number; x: number; y: number; size: number; width: number; text: string; font: "sans" | "serif" | "mono" }[] }; out: Uint8Array };
   /** a transparent picture at spots given as fractions of the page as shown: x, y are its middle */
   place: { in: { bytes: Uint8Array; png: Uint8Array; spots: { page: number; x: number; y: number; w: number; h: number }[] }; out: Uint8Array };

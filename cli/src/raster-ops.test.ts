@@ -3,8 +3,9 @@ import { chmod, mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { createCanvas } from "@napi-rs/canvas";
-import { PDFDocument, StandardFonts } from "pdf-lib";
+import { PDFDict, PDFDocument, PDFName, PDFString, StandardFonts } from "pdf-lib";
 import { encryptPdf } from "@/lib/encrypt";
+import { hasEmbeddedFiles } from "@/lib/ops";
 import {
   imagesToPdf,
   invertPdf,
@@ -82,6 +83,26 @@ describe("canvas-backed operations", () => {
     });
     expect(result.redactions).toBe(4);
     expect(await allText(result.bytes)).toBe("");
+  });
+
+  test("detects associated files outside the attachments name tree", async () => {
+    const plain = await secretPdf();
+    expect(await hasEmbeddedFiles(plain)).toBe(false);
+    const doc = await PDFDocument.load(plain);
+    const stream = doc.context.register(doc.context.stream("private copy"));
+    const spec = doc.context.obj({ Type: "Filespec", F: PDFString.of("form.txt"), EF: { F: stream } });
+    doc.catalog.set(PDFName.of("AF"), doc.context.obj([spec]));
+    expect(await hasEmbeddedFiles(await doc.save())).toBe(true);
+  });
+
+  test("password protection preserves literal PDF strings and document IDs", async () => {
+    const doc = await PDFDocument.load(await secretPdf());
+    doc.context.trailerInfo.ID = doc.context.obj([PDFString.of("original-id"), PDFString.of("revision-id")]);
+    doc.context.lookup(doc.context.trailerInfo.Info!, PDFDict).set(PDFName.of("Title"), PDFString.of("Intake form"));
+    const encrypted = await encryptPdf(await doc.save(), "open-this", "owner-pass");
+    const opened = await openPdf(encrypted, "open-this");
+    expect((await opened.getMetadata()).info).toMatchObject({ Title: "Intake form" });
+    await opened.destroy();
   });
 
   test("unlocks an encrypted PDF into flat image pages", async () => {

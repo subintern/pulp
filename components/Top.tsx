@@ -153,7 +153,7 @@ function Look() {
   const choose = (id: string) => {
     setPalette(id);
     applyPalette(id);
-    localStorage.setItem(PALETTE_STORAGE_KEY, id);
+    try { localStorage.setItem(PALETTE_STORAGE_KEY, id); } catch { /* keep the setting in memory */ }
   };
   const dark = resolvedTheme === "dark";
 

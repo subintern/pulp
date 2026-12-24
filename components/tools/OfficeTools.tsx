@@ -136,6 +136,7 @@ async function wordToPdf(file: File, ctx: JobContext): Promise<Uint8Array> {
   try {
     await preview.renderAsync(await file.arrayBuffer(), holder, undefined, {
       inWrapper: false,
+      renderAltChunks: false, // never put embedded HTML into a same-origin iframe
       breakPages: true,
       renderHeaders: true,
       renderFooters: true,
@@ -164,6 +165,7 @@ function Word({ file }: { file: File }) {
   const run = () =>
     job.start(async (ctx) => {
       const bytes = await wordToPdf(file, ctx);
+      ctx.signal.throwIfAborted();
       desk.commit(new File([bytes as BlobPart], `${baseName(file.name)}.pdf`, { type: "application/pdf" }), { slug: "word-to-pdf", edit: "word-to-pdf", from: [file], title: "Your document is a PDF" });
     });
   return (

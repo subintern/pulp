@@ -78,6 +78,7 @@ function PdfToImages({ file, info }: Ready) {
         files.length === 1
           ? new File([files[0].bytes as BlobPart], files[0].name, { type: `image/${type}` })
           : new File([(await engine("zip", { files }, ctx.signal)) as BlobPart], `${baseName(file.name)}-pages.zip`, { type: "application/zip" });
+      ctx.signal.throwIfAborted();
       desk.finish({ slug: "pdf-to-images", title: files.length === 1 ? "One picture, ready" : `${files.length} pictures, ready`, output });
     });
   return (
@@ -167,7 +168,11 @@ function Export({ file, info, slug, label, note, make }: Ready & { slug: string;
   const job = useJob();
   const empty = info !== null && !info.hasText;
   return (
-    <Layout stage={<Pages file={file} />} act={<Act job={job} label={label} disabled={empty} onRun={() => job.start(async (ctx) => desk.finish({ slug, ...(await make(file, ctx)) }))} />}>
+    <Layout stage={<Pages file={file} />} act={<Act job={job} label={label} disabled={empty} onRun={() => job.start(async (ctx) => {
+      const result = await make(file, ctx);
+      ctx.signal.throwIfAborted();
+      desk.finish({ slug, ...result });
+    })} />}>
       <PanelHead slug={slug} />
       {!empty && note && <Note>{note}</Note>}
       <NoText info={info} />
@@ -183,8 +188,46 @@ interface Reader {
   recognize: (image: HTMLCanvasElement) => Promise<{ data: { text: string } }>;
   terminate: () => Promise<unknown>;
 }
+type Logger = (m: { status: string; progress: number }) => void;
 interface Tesseract {
-  createWorker: (lang: string, engine: number, options: { logger: (m: { status: string; progress: number }) => void }) => Promise<Reader>;
+  createWorker: (lang: string, engine: number, options: {
+    logger: Logger; workerPath: string; workerBlobURL: boolean; corePath: string; langPath: string; cacheMethod: string;
+    errorHandler: (reason: unknown) => void;
+  }) => Promise<Reader>;
+}
+
+// Tesseract normally imports worker code and language data from the CDN itself,
+// outside the script tag's integrity check. Verify them before starting it.
+async function startReader(signal: AbortSignal, logger: Logger) {
+  const asset = async (path: string, hash: string) => {
+    const res = await fetch(`https://cdn.jsdelivr.net/npm/${path}`, { signal, integrity: `sha256-${hash}`, referrerPolicy: "no-referrer" });
+    if (!res.ok) throw new Error("Failed to load the reader");
+    return res.blob();
+  };
+  const [tesseract, worker, core, english] = await Promise.all([
+    loadScript<Tesseract>(TESSERACT, "Tesseract", "sha256-vjl+kD8mGZ1Ci1KOjYNM3KgGT5XIIGj6NOyMTTT9nek="),
+    asset("tesseract.js@5.1.0/dist/worker.min.js", "K8yI77iX5qOVF6BTJbleFaWeK64cdN7j3q+1pWrvhG8="),
+    asset("tesseract.js-core@5.1.0/tesseract-core-simd-lstm.wasm.js", "GHl+75a6t4djbEC1PvqkRc9cocl6vXNcT9jcPQNlKVk="),
+    asset("@tesseract.js-data/eng@1.0.0/4.0.0_best_int/eng.traineddata.gz", "RbTLNGckrBd08cNvQvGCuIe82yjr5j5v/5CsQfP8/5E="),
+  ]);
+  signal.throwIfAborted();
+  const workerPath = URL.createObjectURL(worker);
+  const corePath = URL.createObjectURL(core);
+  const langPath = URL.createObjectURL(english);
+  try {
+    // Tesseract appends a filename to langPath and tests corePath for a .js
+    // suffix. Fragments let it do both without changing the verified blob URLs.
+    const failure = Promise.withResolvers<never>();
+    const ready = tesseract.createWorker("eng", 1, {
+      logger, workerPath, workerBlobURL: false, corePath: `${corePath}#core.js`, langPath: `${langPath}#eng`,
+      cacheMethod: "none", errorHandler: failure.reject,
+    });
+    return await Promise.race([ready, failure.promise]);
+  } finally {
+    URL.revokeObjectURL(workerPath);
+    URL.revokeObjectURL(corePath);
+    URL.revokeObjectURL(langPath);
+  }
 }
 
 export function OcrTool() {
@@ -197,13 +240,10 @@ function Ocr({ file, info }: Ready) {
   const run = () =>
     job.start(async (ctx) => {
       ctx.progress("Loading the reader, first time only");
-      const T = await loadScript<Tesseract>(TESSERACT, "Tesseract");
       const doc = await openDoc(file);
       let page = 0;
-      const reader = await T.createWorker("eng", 1, {
-        logger: (m) => {
-          if (m.status === "recognizing text") ctx.progress(`Reading page ${page} of ${doc.numPages}`, (page - 1 + m.progress) / doc.numPages);
-        },
+      const reader = await startReader(ctx.signal, (m) => {
+        if (m.status === "recognizing text") ctx.progress(`Reading page ${page} of ${doc.numPages}`, (page - 1 + m.progress) / doc.numPages);
       });
       const stop = () => void reader.terminate();
       ctx.signal.addEventListener("abort", stop);
@@ -215,9 +255,11 @@ function Ocr({ file, info }: Ready) {
           // about 2000 px across reads best; huge photo pages must not grow further
           const { width } = (await doc.getPage(page)).getViewport({ scale: 1 });
           const canvas = await rasterPage(doc, page, { scale: Math.min(3, Math.max(0.5, 2000 / width)) });
+          ctx.signal.throwIfAborted();
           const { data } = await Promise.race([reader.recognize(canvas), new Promise<never>((_, no) => ctx.signal.addEventListener("abort", () => no(ctx.signal.reason)))]);
           pages.push(data.text.trim());
         }
+        ctx.signal.throwIfAborted();
         const words = pages.join(" ").split(/\s+/).filter(Boolean).length;
         desk.finish({ slug: "ocr", ...textFile(file, pages), title: words ? `${words.toLocaleString("en")} words found` : "No words found" });
       } finally {
