@@ -142,7 +142,7 @@ export function Desk({ children }: { children: ReactNode }) {
   const toast = useCallback((text: string, action?: ToastState["action"]) => setToast({ id: Date.now(), text, action }), []);
   useEffect(() => {
     if (!toastState) return;
-    const t = setTimeout(() => setToast(null), toastState.action ? 8000 : 4000);
+    const t = setTimeout(() => setToast(null), toastState.action ? 8000 : 2600);
     return () => clearTimeout(t);
   }, [toastState]);
 
@@ -355,6 +355,14 @@ export function Desk({ children }: { children: ReactNode }) {
       });
     return () => stop.abort();
   }, [open, toast]);
+
+  // the worker that edits PDFs starts once the pages are on screen
+  const opened = snap.files.length > 0 && !arrival;
+  useEffect(() => {
+    if (!opened) return;
+    const t = setTimeout(() => void import("@/lib/engine").then((m) => m.warmEngine()).catch(() => {}), 1200); // offline: the tool reports it if it matters
+    return () => clearTimeout(t);
+  }, [opened]);
 
   const unsaved = snap.edits.length > 0 && saved !== file;
   useEffect(() => {

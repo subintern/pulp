@@ -8,7 +8,8 @@ import { Act, Layout, PanelHead, useJob, Workspace } from "@/components/Workspac
 import { Icon, Note, Segment } from "@/components/ui";
 import { baseName, kindOf, type DocInfo } from "@/lib/files";
 import { formatSize } from "@/lib/pdf";
-import { bytesOf, engine, explain } from "@/lib/engine";
+import { bytesOf, engine } from "@/lib/engine";
+import { explain } from "@/lib/say";
 import { getInfo } from "@/lib/doc";
 import { useTouchReorder } from "@/lib/use-touch-reorder";
 
@@ -94,14 +95,14 @@ function Join() {
         view === "pages" ? (
           <PageDeck {...deck} />
         ) : (
-          <ol className="grid gap-2.5 p-3 sm:p-5">
+          <ol className="grid grid-cols-1 gap-2.5 p-3 sm:p-5">
             {files.map((f, i) => {
               const info = infos.get(f);
               return (
                 <li
                   key={`${f.name}-${f.size}-${f.lastModified}-${files.indexOf(f)}`}
                   className="tile !flex-row items-center gap-4 !bg-[var(--raised)] !p-2.5"
-                  style={{ borderColor: "hsl(var(--border))", gap: 16 }}
+                  style={{ borderColor: "hsl(var(--border))", gap: 14 }}
                   data-lift={touch.lifted === i}
                   draggable
                   onDragStart={() => (drag.current = i)}
@@ -114,7 +115,7 @@ function Join() {
                   onDragEnd={() => (drag.current = null)}
                   {...touch.bind(i)}
                 >
-                  <div className="grid h-[92px] w-[74px] shrink-0 place-items-center overflow-hidden">
+                  <div className="grid h-[74px] w-[58px] shrink-0 sm:h-[92px] sm:w-[74px] place-items-center overflow-hidden">
                     {info && info.pages > 0 && <Sheet file={f} page={1} size={info.sizes[0]} style={{ width: `${Math.min(1, info.sizes[0][0] / info.sizes[0][1] / 0.8) * 100}%` }} />}
                   </div>
                   <div className="min-w-0 flex-1">
@@ -123,7 +124,7 @@ function Join() {
                       {info ? (info.locked || info.restricted ? "Locked" : info.broken ? "Does not open" : `${info.pages} ${info.pages === 1 ? "page" : "pages"}`) : "Reading"}, {formatSize(f.size)}
                     </div>
                   </div>
-                  <span className="flex max-sm:flex-col">
+                  <span className="flex max-sm:-mr-3 max-sm:flex-col">
                     <TileButton icon="arrow-up" label={`Move ${f.name} up`} disabled={i === 0} onClick={() => move(i, i - 1)} />
                     <TileButton icon="arrow-down" label={`Move ${f.name} down`} disabled={i === files.length - 1} onClick={() => move(i, i + 1)} />
                   </span>

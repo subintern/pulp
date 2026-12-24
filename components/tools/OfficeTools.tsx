@@ -8,7 +8,8 @@ import { useDesk } from "@/components/Desk";
 import { Act, FileCard, Layout, PanelHead, useJob, Workspace } from "@/components/Workspace";
 import { Note } from "@/components/ui";
 import { baseName } from "@/lib/files";
-import { engine, type JobContext, Say } from "@/lib/engine";
+import { engine, type JobContext } from "@/lib/engine";
+import { Say } from "@/lib/say";
 import { loadDocxPreview, loadXLSX, pagesToPdf } from "@/lib/office";
 
 /** Quotes, escaped quotes and line breaks inside fields, as spreadsheets write them. */

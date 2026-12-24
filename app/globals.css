@@ -708,6 +708,8 @@ html.dark[data-palette="kanagawa"] {
   .desk-main[data-mode="strip"] .stage { overflow: hidden; }
   /* the page grid is the work: say what to do first, then show it */
   .desk-main[data-mode="flow"] .panel { order: -1; }
+  .desk-main[data-mode="flow"] .pick { min-height: 48px; padding-block: 6px; }
+  .desk-main[data-mode="flow"] .pick span span + span { display: none; }
 }
 @media (min-width: 1024px) {
   .desk { height: 100dvh; min-height: 0; }
@@ -718,6 +720,7 @@ html.dark[data-palette="kanagawa"] {
     gap: 16px;
     padding: 0 16px 16px;
   }
+  .stage:focus-visible { outline-offset: -3px; }
   .stage { min-height: 0; overflow: auto; overscroll-behavior: contain; }
   .panel {
     min-height: 0;
@@ -835,9 +838,10 @@ textarea.field { padding: 12px 14px; line-height: 1.5; }
   font-weight: 500;
   text-align: center;
   line-height: 1.15;
-  color: hsl(var(--muted-foreground));
+  color: hsl(var(--foreground) / 0.74);
   cursor: pointer;
 }
+.stage .seg { background: color-mix(in oklab, hsl(var(--card)), hsl(var(--foreground)) 9%); box-shadow: 0 0 0 4px hsl(var(--card)); }
 .seg label:hover, .seg label:has(:checked) { color: hsl(var(--foreground)); }
 .seg input, .pick input { position: absolute; opacity: 0; inset: 0; width: 100%; height: 100%; margin: 0; cursor: pointer; }
 .seg label:has(:focus-visible), .pick:has(:focus-visible) { outline: 2px solid hsl(var(--ring)); outline-offset: 2px; }

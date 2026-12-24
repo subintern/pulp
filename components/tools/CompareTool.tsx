@@ -42,8 +42,8 @@ function Compare() {
         ctx.progress(`Page ${page} of ${pages}`, (page - 1) / pages);
         const [was, now] = [await sentences(a, page), await sentences(b, page)];
         const [old, fresh] = [new Set(was), new Set(now)];
-        const removed = was.filter((s) => !fresh.has(s));
-        const added = now.filter((s) => !old.has(s));
+        const removed = [...old].filter((s) => !fresh.has(s));
+        const added = [...fresh].filter((s) => !old.has(s));
         if (removed.length || added.length) list.push({ page, added, removed });
       }
       setDiffs({ pages, list });

@@ -82,7 +82,6 @@ export function PageDeck({
     onChange(rest);
   };
   const onKey = (e: KeyboardEvent, i: number) => {
-    if (e.target !== e.currentTarget) return;
     if (e.key === " " || e.key === "Enter") toggle(cards[i].id);
     else if (e.key === "r") change(i, { turn: cards[i].turn + 90 });
     else if (e.key === "Delete" || e.key === "Backspace") remove(i);
@@ -99,17 +98,12 @@ export function PageDeck({
           <div
             key={c.id}
             className="tile"
-            role="checkbox"
-            aria-checked={selected.has(c.id)}
-            aria-label={`Page ${i + 1}${c.gone ? ", deleted" : ""}`}
-            tabIndex={0}
             draggable
             data-on={selected.has(c.id)}
             data-lift={lift === i || lifted === i}
             data-over={over === i}
             data-gone={c.gone}
             onClick={() => toggle(c.id)}
-            onKeyDown={(e) => onKey(e, i)}
             onDragStart={(e) => {
               e.dataTransfer.effectAllowed = "move";
               drag.current = i;
@@ -131,7 +125,9 @@ export function PageDeck({
             }}
             {...bind(i)}
           >
-            <TurnedSheet file={c.file} page={c.page} size={c.size} turn={c.turn} />
+            <div role="checkbox" aria-checked={selected.has(c.id)} aria-label={`Page ${i + 1}${c.gone ? ", deleted" : ""}`} tabIndex={0} className="rounded-lg" onKeyDown={(e) => onKey(e, i)}>
+              <TurnedSheet file={c.file} page={c.page} size={c.size} turn={c.turn} />
+            </div>
             <div className="tile-foot">
               <span className={selected.has(c.id) ? "font-semibold text-accent" : "text-muted-foreground"}>{c.gone ? "Deleted" : i + 1}</span>
               <span className="-mr-2 flex">

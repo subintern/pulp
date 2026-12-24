@@ -11,6 +11,7 @@ import { download, formatSize } from "@/lib/pdf";
 import { kindOf, KIND_NAME, suggest, type DocInfo } from "@/lib/files";
 import { tool, type Kind } from "@/lib/tools";
 import type { JobContext } from "@/lib/engine";
+import { explain } from "@/lib/say";
 
 // --- running something ----------------------------------------------------------
 
@@ -53,7 +54,7 @@ export function useJob(): Job {
           },
         });
       } catch (e) {
-        if (!ctl.signal.aborted) error = (await import("@/lib/engine")).explain(e);
+        if (!ctl.signal.aborted) error = explain(e);
       }
       if (stop.current !== ctl) return;
       stop.current = null;
@@ -113,7 +114,7 @@ export function Act({ job, label, onRun, disabled, why, extra }: { job: Job; lab
 export function Layout({ stage, mode = "strip", children, act }: { stage: ReactNode; mode?: "strip" | "flow"; children: ReactNode; act?: ReactNode }) {
   return (
     <main className="desk-main" data-mode={mode}>
-      <div className="stage">{stage}</div>
+      <div className="stage" role="region" aria-label="Document" tabIndex={0}>{stage}</div>
       <section className="panel">
         <div className="panel-body">{children}</div>
         {act}
@@ -190,6 +191,9 @@ function ToolFront({ slug }: { slug: string }) {
         <p className="max-w-[46ch] text-[17px] leading-relaxed text-muted-foreground">{t.about}</p>
       </Drop>
       <Facts />
+      <div className="mt-9">
+        <Finder wide />
+      </div>
     </main>
   );
 }
@@ -350,8 +354,8 @@ function Result({ done }: { done: Done }) {
           </button>
         ) : null}
         <button className="btn" onClick={() => (out ? desk.dismiss() : desk.undo())}>
-          <Icon name="undo-2" size={17} />
-          {out ? "Change settings" : "Undo"}
+          <Icon name={out ? "arrow-left" : "undo-2"} size={17} />
+          {out ? "Back" : "Undo"}
         </button>
       </div>
       {!locked && next.length > 0 && (

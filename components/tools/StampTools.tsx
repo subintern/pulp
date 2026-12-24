@@ -173,7 +173,7 @@ export function WatermarkTool() {
 
 function Watermark({ file }: Ready) {
   const [text, setText] = useKept("wm.text", "CONFIDENTIAL");
-  const [opacity, setOpacity] = useKept("wm.opacity", 0.15);
+  const [opacity, setOpacity] = useKept("wm.opacity", 0.3);
   const [size, setSize] = useKept("wm.size", 60);
   const { job, run } = useOp("watermark", file);
   return (

@@ -4,7 +4,8 @@ import { useDesk } from "@/components/Desk";
 import { Pages } from "@/components/Pages";
 import { Act, Layout, PanelHead, useJob, Workspace, type Ready } from "@/components/Workspace";
 import { Note } from "@/components/ui";
-import { bytesOf, engine, Say } from "@/lib/engine";
+import { bytesOf, engine } from "@/lib/engine";
+import { Say } from "@/lib/say";
 
 export function RepairTool() {
   return <Workspace slug="repair">{(r) => <Repair {...r} />}</Workspace>;

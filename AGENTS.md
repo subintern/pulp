@@ -45,7 +45,7 @@ files, the undo stack and the last result, so client navigation between tools ke
   tools or pressing Save applies them.
 - `lib/engine.ts` calls `lib/engine.worker.ts` (pdf-lib work) and Ghostscript. Aborting the signal
   ends the worker. Throw `Say` for a message already written for the visitor; `explain()`
-  translates everything else.
+  translates everything else (both in `lib/say.ts`).
 - `lib/doc.ts`: one open pdf.js document per file and a cache of drawn pages, shared by all tools.
 - `lib/files.ts` `suggest()`: which next steps a file gets.
 - `lib/keep.ts`: a reload of the same tab finds the files again. The copy in IndexedDB is encrypted

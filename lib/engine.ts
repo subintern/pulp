@@ -29,6 +29,11 @@ const stopped = () => new DOMException("Stopped", "AbortError");
 let worker: Worker | null = null;
 let nextId = 1;
 
+/** Start the worker while the visitor is still reading, so the first step is quick. */
+export function warmEngine() {
+  worker ??= new Worker(new URL("./engine.worker.ts", import.meta.url), { type: "module" });
+}
+
 export function engine<K extends keyof Jobs>(
   job: K,
   args: Jobs[K]["in"],
@@ -37,8 +42,8 @@ export function engine<K extends keyof Jobs>(
 ): Promise<Jobs[K]["out"]> {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) return reject(stopped());
-    worker ??= new Worker(new URL("./engine.worker.ts", import.meta.url), { type: "module" });
-    const w = worker;
+    warmEngine();
+    const w = worker!;
     const id = nextId++;
     const finish = () => {
       w.removeEventListener("message", onMessage);
@@ -80,9 +85,11 @@ export const bytesOf = async (file: Blob) => new Uint8Array(await file.arrayBuff
 const GS_SIZE = 16_300_000;
 let gsReady: Promise<void> | null = null;
 
-/** Fetch Ghostscript once, with progress, so the first run is not a silent wait. */
+/** Fetch Ghostscript once, with progress, so the first run is not a silent wait (and works offline later). */
 export function primeCompressor(onProgress?: (done: number) => void): Promise<void> {
   gsReady ??= (async () => {
+    void fetch("/background-worker.js");
+    void fetch("/gs-worker.js");
     const res = await fetch("/gs-worker.wasm");
     if (!res.ok || !res.body) throw new Error("Failed to load the compressor");
     const reader = res.body.getReader();
@@ -145,20 +152,4 @@ export async function runSteps(bytes: Uint8Array, steps: WorkflowStep[], ctx: Jo
     }
   }
   return current;
-}
-
-/** An error already written for the visitor. */
-export class Say extends Error {}
-
-/** Say what went wrong and what to do, in words a visitor can act on. */
-export function explain(e: unknown): string {
-  if (e instanceof Say) return e.message;
-  const m = (e as Error)?.message ?? String(e);
-  if (/encrypted|password/i.test(m)) return "This PDF is locked. Remove its password first, then try again.";
-  if (/WinAnsi|cannot encode/i.test(m)) return "Some letters here are not in pulp’s built-in font, which covers Western European text. Remove them (for example ₹, emoji or Hindi) and try again.";
-  if (/memory|allocation|array length|too large/i.test(m)) return "The file is too big for this browser tab. Close other tabs, or split the PDF and do it in parts.";
-  if (/failed to (load|fetch)|network|dynamically imported/i.test(m)) return "A part of pulp could not be loaded. Check your connection and try again.";
-  if (/could not be decoded|decode/i.test(m)) return "This browser can’t open that picture. Save it as JPG or PNG and add it again.";
-  if (/no PDF header|failed to parse|invalid (pdf|object)|expected instance|trailer|xref/i.test(m)) return "This PDF is damaged. Run “Fix a broken PDF” on it first.";
-  return `That did not work: ${m}. Try again, or run “Fix a broken PDF” on the file first.`;
 }

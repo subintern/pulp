@@ -7,7 +7,8 @@ import { Act, Layout, PanelHead, useJob, Workspace } from "@/components/Workspac
 import { Field, Picks, Segment } from "@/components/ui";
 import { formatSize } from "@/lib/pdf";
 import { COMPRESS_PRESETS } from "@/lib/ops";
-import { bytesOf, primeCompressor, shrink, shrinkTo, Say } from "@/lib/engine";
+import { bytesOf, primeCompressor, shrink, shrinkTo } from "@/lib/engine";
+import { Say } from "@/lib/say";
 
 export function CompressTool() {
   return <Workspace slug="compress">{({ file }) => <Compress file={file} />}</Workspace>;

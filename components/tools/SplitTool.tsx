@@ -119,7 +119,7 @@ function Split({ file, info }: { file: File; info: DocInfo }) {
                   {mode === "cut" && !last && (
                     <span className={`flex items-center gap-1.5 text-[13px] font-semibold ${cuts.has(i) ? "text-foreground" : "text-muted-foreground"}`}>
                       <Icon name="scissors" size={16} />
-                      {cuts.has(i) ? "Cut here" : "Cut"}
+                      <span className="max-sm:hidden">{cuts.has(i) ? "Cut here" : "Cut"}</span>
                     </span>
                   )}
                   {on && <Icon name="check" size={18} className="text-accent" />}
