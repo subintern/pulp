@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, type ReactNode } from "react";
+import { useDesk } from "./Desk";
 import { Sheet } from "./Pages";
 import { Icon } from "./ui";
 import type { DocInfo } from "@/lib/files";
@@ -8,6 +9,11 @@ import type { DocInfo } from "@/lib/files";
 /** One big page with steps to the next, for tools you draw or type on. */
 export function OnePage({ file, info, at, onAt, marks, children }: { file: File; info: DocInfo; at: number; onAt: (i: number) => void; marks?: (page: number) => boolean; children: (size: [number, number]) => ReactNode }) {
   const size = info.sizes[at];
+  const { find } = useDesk();
+  const hit = find?.hits[find.at]?.page;
+  useEffect(() => {
+    if (hit) onAt(hit - 1);
+  }, [hit, find?.at, onAt]);
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLElement && /^(INPUT|TEXTAREA)$/.test(e.target.tagName)) return;
@@ -40,8 +46,4 @@ export function OnePage({ file, info, at, onAt, marks, children }: { file: File;
       </div>
     </div>
   );
-}
-
-export function usePageAt(): [number, (i: number) => void] {
-  return useState(0);
 }

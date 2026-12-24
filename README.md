@@ -1,6 +1,6 @@
 # pulp
 
-**Paper, pulped.** A PDF toolkit that runs entirely on your machine — 32 tools in the browser at **[pulp.subintern.com](https://pulp.subintern.com)**, and useful headless equivalents for 31 of them in a CLI your shell (or your agent) can drive. The remaining tool, interactive WebRTC sharing, has no meaningful single-process CLI equivalent.
+**Paper, pulped.** A PDF toolkit that runs entirely on your machine — 33 tools in the browser at **[pulp.subintern.com](https://pulp.subintern.com)**, and useful headless equivalents for 31 of them in a CLI your shell (or your agent) can drive. Two stay in the browser: interactive WebRTC sharing, and placing a signature on the page.
 
 The one claim the whole project is built around: **no file bytes ever leave the device.** No upload, no API route that accepts a file, no telemetry on file contents. Everything below happens in your browser tab or on your own machine.
 
@@ -8,7 +8,7 @@ The one claim the whole project is built around: **no file bytes ever leave the 
 
 |  | what it is |
 |---|---|
-| **web** (`app/`, `components/`) | 32 tools at [pulp.subintern.com](https://pulp.subintern.com). Next.js 16, installable as a PWA, works offline. |
+| **web** (`app/`, `components/`) | 33 tools at [pulp.subintern.com](https://pulp.subintern.com). Next.js 16, installable as a PWA, works offline. |
 | **cli** (`cli/`) | The same operations as shell commands. Built for humans *and* for agents with a bash tool. See [`cli/README.md`](cli/README.md). |
 
 Portable ops and the PII ruleset live in **`lib/`**, written as `bytes in → bytes out` so both surfaces import the same behavior. Headless runtime adapters live under `cli/src/`: pdf.js for text and page geometry, `@napi-rs/canvas` for browser-canvas equivalents, and local executables for Ghostscript compression, Tesseract OCR, and faithful LibreOffice conversion.
@@ -20,12 +20,13 @@ npm install        # postinstall copies the pdf.js worker into public/
 npm run dev
 ```
 
-32 tools, among them:
+33 tools, among them:
 
+- **on the page** — find, change text where it stands, sign or stamp, drag page numbers and watermarks into place
 - **structure** — merge, split, organize (visual reorder/rotate/delete), rotate, crop, resize, repair
 - **size & conversion** — compress (real Ghostscript, compiled to WASM), images→pdf, pdf→images, word/excel↔pdf, csv→pdf, create (markdown→pdf), scan (photos → clean document)
 - **text** — extract text, OCR (on-device), edit text in place, compare two PDFs
-- **privacy & security** — privacy scan (PII detection), redact (permanent, not just black rectangles), inspect/strip metadata, encrypt (RC4-128), unlock, fingerprint
+- **privacy & security** — privacy scan (PII detection), redact (find names and numbers, review, black out for good, then check the new file), inspect/strip metadata, encrypt (RC4-128), unlock, fingerprint
 - **plumbing** — workflow (chain tools into one pipeline), share (device-to-device over WebRTC, no server)
 
 Notable: compression is **actual Ghostscript** running as WASM in a worker, not a re-encode hack — typically ~90% off an image-heavy scan. The privacy scanner is India-aware (Aadhaar, PAN, GST, IFSC) alongside Luhn-validated cards and context-gated bank accounts.
@@ -72,7 +73,7 @@ Worth knowing before you trust it with something important:
 ## Layout
 
 ```
-app/            32 tool pages (thin — one server component each)
+app/            33 tool pages (thin — one server component each)
 components/     the workspace (Desk, Workspace, Pages) and the tool UIs
 lib/            THE ENGINE — ops, PII scanner, encryption, pdf plumbing
 cli/            headless frontend over lib/ (Bun; see cli/README.md)

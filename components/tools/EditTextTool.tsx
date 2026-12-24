@@ -67,7 +67,14 @@ async function readRuns(file: File, page: number): Promise<Run[]> {
 function EditText({ file, info }: { file: File; info: DocInfo }) {
   const desk = useDesk();
   const job = useJob();
-  const [at, setAt] = useState(0);
+  // words picked on the page before coming here
+  const [picked] = useState(() => {
+    const i = desk.intent.current;
+    if (i?.tool !== "edit-text") return null;
+    desk.intent.current = null;
+    return i;
+  });
+  const [at, setAt] = useState((picked?.page ?? 1) - 1);
   const [runs, setRuns] = useState<Run[] | null>(null);
   const [edits, setEdits] = useState<Map<string, { run: Run; text: string }>>(new Map());
 
@@ -79,6 +86,12 @@ function EditText({ file, info }: { file: File; info: DocInfo }) {
       live = false;
     };
   }, [file, at]);
+
+  useEffect(() => {
+    if (!picked || !runs || at !== picked.page - 1) return;
+    const hit = runs.find(({ box: b }) => picked.y >= b.top && picked.y <= b.top + b.height && picked.x >= b.left - 0.01 && picked.x <= b.left + b.width);
+    if (hit) document.getElementById(`run-${hit.id}`)?.focus();
+  }, [picked, runs, at]);
 
   const edit = (run: Run, text: string) =>
     setEdits((old) => {
@@ -98,6 +111,7 @@ function EditText({ file, info }: { file: File; info: DocInfo }) {
   return (
     <Layout
       mode="flow"
+      reading
       stage={
         <OnePage file={file} info={info} at={at} onAt={setAt} marks={(p) => [...edits.values()].some((e) => e.run.page === p)}>
           {([w]) =>
@@ -106,6 +120,7 @@ function EditText({ file, info }: { file: File; info: DocInfo }) {
               return (
                 <input
                   key={r.id}
+                  id={`run-${r.id}`}
                   className="type-run"
                   data-changed={now !== r.text}
                   aria-label={`Text: ${r.text}`}

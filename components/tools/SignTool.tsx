@@ -1,0 +1,289 @@
+"use client";
+
+import { useEffect, useRef, useState, type PointerEvent } from "react";
+import { useDesk, useKept } from "@/components/Desk";
+import { Movable, type Place } from "@/components/Movable";
+import { OnePage } from "@/components/OnePage";
+import { Pages, useObjectUrl } from "@/components/Pages";
+import { Act, Layout, PanelHead, useJob, Workspace } from "@/components/Workspace";
+import { Field, Icon, Note, Segment, Switch } from "@/components/ui";
+import type { DocInfo } from "@/lib/files";
+import { bytesOf, engine } from "@/lib/engine";
+
+interface Spot extends Place {
+  id: number;
+  page: number; // from 0
+  w: number;
+}
+
+interface Ink {
+  png: Blob;
+  /** width divided by height */
+  ratio: number;
+}
+
+export function SignTool() {
+  return <Workspace slug="sign">{({ file, info }) => (info ? <Sign key={file.name + file.size + file.lastModified} file={file} info={info} /> : <Layout stage={<Pages file={file} />}><PanelHead slug="sign" /></Layout>)}</Workspace>;
+}
+
+let nextSpot = 1;
+
+function Sign({ file, info }: { file: File; info: DocInfo }) {
+  const desk = useDesk();
+  const job = useJob();
+  const [how, setHow] = useKept<"draw" | "type" | "picture">("sign.how", "draw");
+  const [ink, setInk] = useKept<Ink | null>("sign.ink", null);
+  const [name, setName] = useKept("sign.name", "");
+  const [every, setEvery] = useKept("sign.every", false);
+  const [at, setAt] = useState(info.pages - 1);
+  const [spots, setSpots] = useState<Spot[]>([]);
+  const url = useObjectUrl(ink?.png ?? null);
+  const picture = useRef<HTMLInputElement>(null);
+
+  // the first mark lands low on the page, where signatures go
+  const has = ink !== null;
+  useEffect(() => {
+    if (has) setSpots((s) => (s.length ? s : [{ id: nextSpot++, page: at, x: 0.7, y: 0.86, w: 0.28 }]));
+    else setSpots([]);
+    // only when there is something to place, not on every page turn
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [has]);
+
+  useEffect(() => {
+    if (how !== "type") return;
+    if (!name.trim()) return setInk(null);
+    let live = true;
+    void typed(name.trim()).then((i) => live && setInk(i));
+    return () => {
+      live = false;
+    };
+  }, [how, name, setInk]);
+
+  const place = (e: PointerEvent<HTMLElement>) => {
+    if (!has || every) return;
+    const r = e.currentTarget.getBoundingClientRect();
+    const w = spots.at(-1)?.w ?? 0.28;
+    setSpots((s) => [...s, { id: nextSpot++, page: at, x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height, w }]);
+  };
+  const shown = every ? spots.slice(0, 1) : spots.filter((s) => s.page === at);
+
+  const run = () =>
+    job.start(async (ctx) => {
+      const all = every ? info.sizes.map((_, page) => ({ ...spots[0], page })) : spots;
+      const bytes = await engine(
+        "place",
+        { bytes: await bytesOf(file), png: await bytesOf(ink!.png), spots: all.map((s) => ({ page: s.page, x: s.x, y: s.y, w: s.w, h: (s.w / ink!.ratio) * (info.sizes[s.page][0] / info.sizes[s.page][1]) })) },
+        ctx.signal
+      );
+      const pages = new Set(all.map((s) => s.page)).size;
+      desk.commit(new File([bytes as BlobPart], file.name, { type: "application/pdf" }), {
+        slug: "sign",
+        edit: "sign",
+        title: pages === 1 ? `Placed on page ${all[0].page + 1}` : `Placed on ${pages} pages`,
+      });
+    });
+
+  return (
+    <Layout
+      mode="flow"
+      reading
+      stage={
+        <OnePage file={file} info={info} at={at} onAt={setAt} marks={(p) => every ? has : spots.some((s) => s.page === p)}>
+          {() => (
+            <div className="absolute inset-0" style={{ cursor: has && !every ? "copy" : undefined }} data-place onClick={place as unknown as React.MouseEventHandler}>
+              {url &&
+                shown.map((s) => (
+                  <Movable
+                    key={s.id}
+                    at={s}
+                    resize
+                    label="your mark"
+                    onMove={(p) => setSpots((all) => all.map((x) => (x.id === s.id ? { ...x, ...p } : x)))}
+                    onRemove={every ? undefined : () => setSpots((all) => all.filter((x) => x.id !== s.id))}
+                  >
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={url} alt="" draggable={false} className="pointer-events-none block w-full" />
+                  </Movable>
+                ))}
+            </div>
+          )}
+        </OnePage>
+      }
+      act={<Act job={job} label="Put it on the page" disabled={!has || !spots.length} why={has ? "Click the page where it should go." : how === "draw" ? "Draw it first." : how === "type" ? "Type your name first." : "Choose a picture first."} onRun={run} />}
+    >
+      <PanelHead slug="sign" />
+      <Segment
+        label="How"
+        showLabel={false}
+        value={how}
+        options={[
+          { value: "draw", label: "Draw" },
+          { value: "type", label: "Type" },
+          { value: "picture", label: "Picture" },
+        ]}
+        onChange={(v) => {
+          setHow(v);
+          setInk(null);
+        }}
+      />
+      {how === "draw" && <Pad ink={ink} onInk={setInk} />}
+      {how === "type" && <Field label="Your name">{(id) => <input id={id} className="field" value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" />}</Field>}
+      {how === "picture" && (
+        <>
+          <button className="btn w-full" onClick={() => picture.current?.click()}>
+            <Icon name="image" size={18} />
+            {has ? "Choose another picture" : "Choose a picture"}
+          </button>
+          <input
+            ref={picture}
+            type="file"
+            accept="image/*"
+            hidden
+            data-ink
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              e.target.value = "";
+              if (f) void fromPicture(f).then(setInk, () => desk.toast("This browser can’t open that picture"));
+            }}
+          />
+        </>
+      )}
+      {has && info.pages > 1 && <Switch label="On every page" checked={every} onChange={setEvery} />}
+      <Note>{has && !every ? "Drag it into place, pull the corner to resize, or click the page to add another. " : ""}This puts a picture of your signature on the page. It is not a certified digital signature.</Note>
+    </Layout>
+  );
+}
+
+/** Cut a canvas down to what was drawn on it. */
+async function trimmed(canvas: HTMLCanvasElement): Promise<Ink | null> {
+  const { width, height } = canvas;
+  const { data } = canvas.getContext("2d")!.getImageData(0, 0, width, height);
+  let [l, t, r, b] = [width, height, 0, 0];
+  for (let y = 0; y < height; y++)
+    for (let x = 0; x < width; x++)
+      if (data[(y * width + x) * 4 + 3] > 8) {
+        l = Math.min(l, x);
+        r = Math.max(r, x);
+        t = Math.min(t, y);
+        b = Math.max(b, y);
+      }
+  if (r <= l || b <= t) return null;
+  const out = document.createElement("canvas");
+  out.width = r - l + 9;
+  out.height = b - t + 9;
+  out.getContext("2d")!.drawImage(canvas, 4 - l, 4 - t);
+  const { promise, resolve } = Promise.withResolvers<Blob | null>();
+  out.toBlob(resolve, "image/png");
+  const png = await promise;
+  return png && { png, ratio: out.width / out.height };
+}
+
+const PEN = "#12245c";
+
+async function typed(name: string): Promise<Ink | null> {
+  const canvas = document.createElement("canvas");
+  const g = canvas.getContext("2d")!;
+  const font = "150px 'Snell Roundhand', 'Segoe Script', 'Brush Script MT', 'Dancing Script', cursive";
+  g.font = font;
+  canvas.width = Math.min(4000, g.measureText(name).width + 160);
+  canvas.height = 340;
+  g.font = font; // resizing a canvas clears its settings
+  g.fillStyle = PEN;
+  g.fillText(name, 80, 210);
+  return trimmed(canvas);
+}
+
+async function fromPicture(file: File): Promise<Ink> {
+  const { readable } = await import("@/lib/heic");
+  const bmp = await createImageBitmap(await readable(file));
+  const k = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.round(bmp.width * k);
+  canvas.height = Math.round(bmp.height * k);
+  canvas.getContext("2d")!.drawImage(bmp, 0, 0, canvas.width, canvas.height);
+  bmp.close();
+  const { promise, resolve, reject } = Promise.withResolvers<Blob>();
+  canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("empty"))), "image/png");
+  return { png: await promise, ratio: canvas.width / canvas.height };
+}
+
+/** A place to sign with a finger, pen or mouse. Fast strokes come out thinner. */
+function Pad({ ink, onInk }: { ink: Ink | null; onInk: (i: Ink | null) => void }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  const last = useRef<{ x: number; y: number; w: number; t: number } | null>(null);
+  const [drawn, setDrawn] = useState(false);
+
+  const at = (e: { clientX: number; clientY: number }) => {
+    const r = ref.current!.getBoundingClientRect();
+    const k = ref.current!.width / r.width;
+    return { x: (e.clientX - r.left) * k, y: (e.clientY - r.top) * k };
+  };
+  const down = (e: PointerEvent<HTMLCanvasElement>) => {
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const p = at(e);
+    last.current = { ...p, w: 7, t: e.timeStamp };
+    const g = ref.current!.getContext("2d")!;
+    g.fillStyle = PEN;
+    g.beginPath();
+    g.arc(p.x, p.y, 3.4, 0, 7);
+    g.fill();
+    setDrawn(true);
+  };
+  const move = (e: PointerEvent<HTMLCanvasElement>) => {
+    const g = ref.current!.getContext("2d")!;
+    g.strokeStyle = PEN;
+    g.lineCap = g.lineJoin = "round";
+    for (const step of e.nativeEvent.getCoalescedEvents?.() ?? [e.nativeEvent]) {
+      const from = last.current;
+      if (!from) return;
+      const p = at(step);
+      const far = Math.hypot(p.x - from.x, p.y - from.y);
+      if (far < 2) continue;
+      const speed = far / Math.max(1, step.timeStamp - from.t);
+      const w = from.w * 0.75 + Math.max(3.2, 9 - speed * 1.1) * 0.25;
+      g.lineWidth = w;
+      g.beginPath();
+      g.moveTo(from.x, from.y);
+      g.lineTo(p.x, p.y);
+      g.stroke();
+      last.current = { ...p, w, t: step.timeStamp };
+    }
+  };
+  const up = () => {
+    if (!last.current) return;
+    last.current = null;
+    void trimmed(ref.current!).then(onInk);
+  };
+  return (
+    <div>
+      <div className="relative">
+        <canvas
+          ref={ref}
+          width={1040}
+          height={460}
+          className="pad"
+          role="img"
+          aria-label="Draw your signature here"
+          onPointerDown={down}
+          onPointerMove={move}
+          onPointerUp={up}
+          onPointerCancel={up}
+        />
+        {!drawn && !ink && <span className="pointer-events-none absolute inset-0 grid place-items-center text-[15px] text-[#6b675f]">Sign here</span>}
+        {(drawn || ink) && (
+          <button
+            className="btn btn-tight absolute bottom-2 right-2"
+            style={{ height: 40 }}
+            onClick={() => {
+              ref.current!.getContext("2d")!.clearRect(0, 0, 1040, 460);
+              setDrawn(false);
+              onInk(null);
+            }}
+          >
+            Clear
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}

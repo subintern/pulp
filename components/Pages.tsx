@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useInfo } from "./Desk";
+import { Hits, SelectionBar, Words } from "./Reader";
 import { Icon } from "./ui";
 import { kindOf } from "@/lib/files";
 
@@ -12,12 +13,15 @@ export function Sheet({
   size,
   children,
   style,
+  select,
 }: {
   file: File;
   page: number;
   size: [number, number];
   children?: ReactNode;
   style?: CSSProperties;
+  /** lay selectable text over the page */
+  select?: boolean;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -56,13 +60,15 @@ export function Sheet({
   return (
     <div ref={box} className="sheet" data-blank={blank || undefined} style={{ aspectRatio: `${size[0]} / ${size[1]}`, ...style }}>
       <canvas ref={canvas} role="img" aria-label={`Page ${page}`} width={1} height={1} />
+      {select && <Words file={file} page={page} size={size} near={near} />}
+      <Hits file={file} page={page} />
       {children}
     </div>
   );
 }
 
 /** The whole document, to read or to preview a change on. */
-export function Pages({ file, over }: { file: File; over?: (page: number, size: [number, number], total: number) => ReactNode }) {
+export function Pages({ file, over, select }: { file: File; select?: boolean; over?: (page: number, size: [number, number], total: number) => ReactNode }) {
   const info = useInfo(file);
   if (kindOf(file) === "image") return <Picture file={file} />;
   if (!info) return <Waiting />;
@@ -70,9 +76,10 @@ export function Pages({ file, over }: { file: File; over?: (page: number, size: 
   if (info.broken) return <Empty text="This PDF does not open. It may be damaged." />;
   return (
     <div className="pages">
+      {select && <SelectionBar />}
       {info.sizes.map((size, i) => (
         <figure key={i} style={{ "--r": size[0] / size[1] } as CSSProperties}>
-          <Sheet file={file} page={i + 1} size={size}>
+          <Sheet file={file} page={i + 1} size={size} select={select}>
             {over?.(i + 1, size, info.pages)}
           </Sheet>
           {info.pages > 1 && (

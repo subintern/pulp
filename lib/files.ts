@@ -70,7 +70,7 @@ export function suggest(files: File[], active: number, info: DocInfo | null): Su
   if (big) out.push({ slug: "compress", why: `${(file.size / 1024 / 1024).toFixed(1)} MB now` });
   if (info && !info.hasText) out.push({ slug: "ocr", why: "the pages are pictures" });
   if (info && info.pages > 1) out.push({ slug: "organize", why: `${info.pages} pages` }, { slug: "split" });
-  out.push({ slug: "encrypt" });
+  out.push({ slug: "sign" }, { slug: "encrypt" });
   if (info?.hasText) out.push({ slug: "edit-text" }, { slug: "pdf-to-word" });
   out.push({ slug: "pdf-to-images" }, { slug: "page-numbers" }, { slug: "redact" });
   if (!big) out.push({ slug: "compress" });

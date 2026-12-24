@@ -19,13 +19,22 @@ import Bot from "./Bot";
 import { download } from "@/lib/pdf";
 import { keep, restoreKept } from "@/lib/keep";
 import { ACCEPT, baseName, kindOf, type DocInfo } from "@/lib/files";
+import type { Hit } from "@/lib/text";
 import { TOOLS } from "@/lib/tools";
 
-interface Snapshot {
-  files: File[];
-  active: number;
+/** One open document: a tab. */
+interface Doc {
+  file: File;
   /** what was done to get from the first file to this state */
   edits: string[];
+  /** the way back: earlier states, or the whole set of files it was made from */
+  past: (Pick<Doc, "file" | "edits"> | { docs: Doc[]; active: number })[];
+  saved?: File;
+}
+
+interface Table {
+  docs: Doc[];
+  active: number;
 }
 
 /** The last thing a tool finished, shown until the visitor moves on. */
@@ -55,8 +64,14 @@ interface ToastState {
   action?: { label: string; run: () => void };
 }
 
-interface DeskValue extends Snapshot {
+/** Something picked on the page for the next tool to start with. */
+export type Intent = { tool: "edit-text"; page: number; x: number; y: number } | { tool: "redact"; marks?: Hit[]; find?: string };
+
+interface DeskValue {
+  files: File[];
+  active: number;
   file: File | null;
+  edits: string[];
   done: Done | null;
   canUndo: boolean;
   unsaved: boolean;
@@ -64,16 +79,24 @@ interface DeskValue extends Snapshot {
   setBusy: (v: boolean) => void;
   arrival: Arrival | null;
   dragging: boolean;
-  /** put files on the desk; the tool decides whether they join or replace */
+  /** put files on the desk, each as its own tab */
   open: (files: File[], from?: { x: number; y: number }) => Promise<void>;
   setFiles: (files: File[], active?: number) => void;
-  setActive: (i: number) => void;
+  setActive: (i: number) => Promise<void>;
   /** a tool changed the document: this becomes the open file */
-  commit: (file: File, done: Omit<Done, "before"> & { edit: string; all?: boolean }) => void;
+  commit: (file: File, done: Omit<Done, "before"> & { edit: string; from?: File[] }) => void;
   finish: (done: Done) => void;
   dismiss: () => void;
   undo: () => void;
-  clear: () => void;
+  /** close a tab; asks first when its changes were not saved */
+  close: (i: number) => void;
+  isUnsaved: (i: number) => boolean;
+  intent: RefObject<Intent | null>;
+  find: Find | null;
+  setFind: (f: Find | null | ((old: Find | null) => Find | null)) => void;
+  /** pages shown light on dark, on screen only */
+  night: boolean;
+  setNight: (v: boolean) => void;
   save: () => Promise<void>;
   /** open a tool, first keeping any page changes that are still in the air */
   go: (slug: string, then?: string) => Promise<void>;
@@ -85,6 +108,12 @@ interface DeskValue extends Snapshot {
   toast: (text: string, action?: ToastState["action"]) => void;
   finder: boolean;
   setFinder: (v: boolean) => void;
+}
+
+export interface Find {
+  query: string;
+  hits: Hit[];
+  at: number;
 }
 
 const Ctx = createContext<DeskValue | null>(null);
@@ -115,29 +144,41 @@ export function saveName(file: File, edits: string[]): string {
 /** Steps that do not change how the pages look, so before/after would show nothing. */
 const LOOKS_SAME = new Set(["encrypt", "inspect", "repair"]);
 
-const EMPTY: Snapshot = { files: [], active: 0, edits: [] };
+const EMPTY: Table = { docs: [], active: 0 };
+const NIGHT = "pulp-night";
 
 export function Desk({ children }: { children: ReactNode }) {
   const router = useRouter();
   const slug = usePathname().slice(1);
   const current = useMemo(() => TOOLS.find((t) => t.slug === slug), [slug]);
 
-  const [snap, setSnap] = useState<Snapshot>(EMPTY);
-  const [past, setPast] = useState<Snapshot[]>([]);
+  const [table, setTable] = useState<Table>(EMPTY);
   const [done, setDone] = useState<Done | null>(null);
   const [busy, setBusy] = useState(false);
   const [arrival, setArrival] = useState<Arrival | null>(null);
   const [dragging, setDragging] = useState(false);
   const [toastState, setToast] = useState<ToastState | null>(null);
   const [finder, setFinder] = useState(false);
-  const [saved, setSaved] = useState<File | null>(null);
   const [wanted, setWanted] = useState<string | null>(null);
+  const [closing, setClosing] = useState<File | null>(null);
+  const [find, setFind] = useState<Find | null>(null);
+  const [night, setNightState] = useState(false);
   const pending = useRef<(() => Promise<File | null>) | null>(null);
+  const intent = useRef<Intent | null>(null);
   const input = useRef<HTMLInputElement>(null);
 
-  const file = snap.files[snap.active] ?? null;
-  const live = useRef({ snap, past, done, file, slug, current });
-  live.current = { snap, past, done, file, slug, current };
+  const doc = table.docs[table.active] ?? null;
+  const file = doc?.file ?? null;
+  const files = useMemo(() => table.docs.map((d) => d.file), [table.docs]);
+  const live = useRef({ table, file, slug });
+  live.current = { table, file, slug };
+
+  useEffect(() => setNightState(localStorage.getItem(NIGHT) === "1"), []);
+  const setNight = useCallback((v: boolean) => {
+    setNightState(v);
+    localStorage.setItem(NIGHT, v ? "1" : "0");
+  }, []);
+  useEffect(() => setFind(null), [file]);
 
   const toast = useCallback((text: string, action?: ToastState["action"]) => setToast({ id: Date.now(), text, action }), []);
   useEffect(() => {
@@ -145,13 +186,6 @@ export function Desk({ children }: { children: ReactNode }) {
     const t = setTimeout(() => setToast(null), toastState.action ? 8000 : 2600);
     return () => clearTimeout(t);
   }, [toastState]);
-
-  const restore = useCallback((s: { snap: Snapshot; past: Snapshot[]; done: Done | null }) => {
-    setSnap(s.snap);
-    setPast(s.past);
-    setDone(s.done);
-    setToast(null);
-  }, []);
 
   const open = useCallback(
     async (list: File[], from?: { x: number; y: number }) => {
@@ -171,69 +205,93 @@ export function Desk({ children }: { children: ReactNode }) {
         if (list.length) toast(`${list[0].name} is empty`);
         return;
       }
-      const { snap: was, past: wasPast, done: wasDone, current: here } = live.current;
-      const joins = here?.many && was.files.length > 0 && files.every((f) => here.accepts.includes(kindOf(f)));
+      const first = live.current.table.docs.length === 0;
+      if (pending.current) {
+        await pending.current();
+        pending.current = null;
+      }
       setDone(null);
-      if (joins) {
-        setSnap({ ...was, files: [...was.files, ...files] });
-        return;
-      }
-      pending.current = null;
-      setSnap({ files, active: 0, edits: [] });
-      setPast([]);
-      if (was.files.length) {
-        toast(files.length > 1 ? `Opened ${files.length} files` : `Opened ${files[0].name}`, {
-          label: "Undo",
-          run: () => restore({ snap: was, past: wasPast, done: wasDone }),
-        });
-        return;
-      }
+      setTable((t) => ({ docs: [...t.docs, ...files.map((f) => ({ file: f, edits: [], past: [] }))], active: t.docs.length }));
+      if (!first) return;
       // sumi eats the first file while it is really being read
       const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
       setArrival({ x: from?.x ?? innerWidth / 2, y: from?.y ?? innerHeight / 2, name: files[0].name });
       const reading = kindOf(files[0]) === "pdf" ? import("@/lib/doc").then((m) => m.getInfo(files[0])) : Promise.resolve();
-      Promise.allSettled([reading, new Promise((r) => setTimeout(r, calm ? 0 : 620))]).then(() => setArrival(null));
+      const { promise: chewed, resolve } = Promise.withResolvers<void>();
+      setTimeout(resolve, calm ? 0 : 620);
+      Promise.allSettled([reading, chewed]).then(() => setArrival(null));
     },
-    [restore, toast]
+    [toast]
   );
 
-  const commit = useCallback<DeskValue["commit"]>((next, { edit, all, ...rest }) => {
-    const { snap: was, file: before } = live.current;
-    const edits = [...was.edits, edit];
-    setPast((p) => [...p, was]);
-    setSnap(all ? { files: [next], active: 0, edits } : { ...was, files: was.files.length ? was.files.map((f, i) => (i === was.active ? next : f)) : [next], edits });
-    setDone({ ...rest, before: all || !before || kindOf(before) !== "pdf" || LOOKS_SAME.has(edit) ? undefined : before });
+  const commit = useCallback<DeskValue["commit"]>((next, { edit, from, ...rest }) => {
+    const before = live.current.file;
+    setTable((t) => {
+      if (from) {
+        // made out of several files: it takes their place, and undo brings them back
+        const used = t.docs.filter((d) => from.includes(d.file));
+        const made: Doc = { file: next, edits: [edit], past: used.length ? [{ docs: used, active: Math.max(0, used.indexOf(t.docs[t.active])) }] : [] };
+        const at = used.length ? t.docs.indexOf(used[0]) : t.docs.length;
+        const docs = t.docs.filter((d) => !used.includes(d));
+        docs.splice(at, 0, made);
+        return { docs, active: at };
+      }
+      return { ...t, docs: t.docs.map((d, i) => (i === t.active ? { ...d, file: next, edits: [...d.edits, edit], past: [...d.past, { file: d.file, edits: d.edits }] } : d)) };
+    });
+    setDone({ ...rest, before: from || !before || kindOf(before) !== "pdf" || LOOKS_SAME.has(edit) ? undefined : before });
     setToast(null);
   }, []);
 
   const undo = useCallback(() => {
-    const { past: stack } = live.current;
-    const last = stack.at(-1);
-    if (!last) return;
     pending.current = null;
-    setSnap(last);
-    setPast(stack.slice(0, -1));
+    setTable((t) => {
+      const d = t.docs[t.active];
+      const last = d?.past.at(-1);
+      if (!last) return t;
+      const docs = [...t.docs];
+      if ("docs" in last) {
+        docs.splice(t.active, 1, ...last.docs);
+        return { docs, active: t.active + last.active };
+      }
+      docs[t.active] = { ...d, ...last, past: d.past.slice(0, -1) };
+      return { ...t, docs };
+    });
     setDone(null);
   }, []);
 
-  const clear = useCallback(() => {
-    const was = { snap: live.current.snap, past: live.current.past, done: live.current.done };
+  const shut = useCallback((f: File) => {
     pending.current = null;
-    setSnap(EMPTY);
-    setPast([]);
+    setTable((t) => {
+      const i = t.docs.findIndex((d) => d.file === f);
+      if (i < 0) return t;
+      const docs = t.docs.filter((_, j) => j !== i);
+      return { docs, active: Math.max(0, Math.min(docs.length - 1, i < t.active ? t.active - 1 : t.active)) };
+    });
     setDone(null);
-    toast("Closed", { label: "Undo", run: () => restore(was) });
-  }, [restore, toast]);
+    setClosing(null);
+  }, []);
+  const isUnsaved = (i: number) => {
+    const d = table.docs[i];
+    return !!d && ((d.edits.length > 0 && d.saved !== d.file) || (i === table.active && pending.current !== null));
+  };
+  const close = (i: number) => {
+    const d = table.docs[i];
+    if (isUnsaved(i)) {
+      setTable((t) => ({ ...t, active: i })); // show what the question is about
+      setClosing(d.file);
+    } else shut(d.file);
+  };
 
   const save = useCallback(async () => {
     const kept = await pending.current?.();
     pending.current = null;
-    const { snap: s, file: f } = live.current;
+    const { table: t, file: f } = live.current;
     const out = kept ?? f;
     if (!out) return;
-    const name = saveName(out, kept ? [...s.edits, "organize"] : s.edits);
+    const edits = t.docs[t.active].edits;
+    const name = saveName(out, kept ? [...edits, "organize"] : edits);
     download(out, name, "application/pdf");
-    setSaved(out);
+    setTable((old) => ({ ...old, docs: old.docs.map((d) => (d.file === out ? { ...d, saved: out } : d)) }));
     toast(`Saved ${name}`);
   }, [toast]);
 
@@ -256,12 +314,19 @@ export function Desk({ children }: { children: ReactNode }) {
     [router]
   );
 
-  const setFiles = useCallback((files: File[], active?: number) => {
-    setSnap((s) => ({ ...s, files, active: Math.min(active ?? s.active, Math.max(0, files.length - 1)) }));
+  const setFiles = useCallback((next: File[], active?: number) => {
+    setTable((t) => {
+      const docs = next.map((f) => t.docs.find((d) => d.file === f) ?? { file: f, edits: [], past: [] });
+      return { docs, active: Math.min(active ?? t.active, Math.max(0, docs.length - 1)) };
+    });
     setDone(null);
   }, []);
-  const setActive = useCallback((active: number) => {
-    setSnap((s) => ({ ...s, active }));
+  const setActive = useCallback(async (active: number) => {
+    if (pending.current) {
+      await pending.current();
+      pending.current = null;
+    }
+    setTable((t) => ({ ...t, active }));
     setDone(null);
   }, []);
   const pick = useCallback(() => input.current?.click(), []);
@@ -272,16 +337,16 @@ export function Desk({ children }: { children: ReactNode }) {
   useEffect(() => {
     restoreKept()
       .then((was) => {
-        if (was && !live.current.snap.files.length) setSnap(was);
+        if (was?.docs.length && !live.current.table.docs.length) setTable({ active: was.active, docs: was.docs.map((d) => ({ ...d, past: [] })) });
       })
       .catch(() => {}) // unreadable copy: start empty
       .finally(() => (settled.current = true));
   }, []);
   useEffect(() => {
-    if (!settled.current && !snap.files.length) return;
-    const t = setTimeout(() => keep(snap).catch(() => {}), 400); // storage full or blocked: only the reload safety is lost
+    if (!settled.current && !table.docs.length) return;
+    const t = setTimeout(() => keep(table).catch(() => {}), 400); // storage full or blocked: only the reload safety is lost
     return () => clearTimeout(t);
-  }, [snap]);
+  }, [table]);
 
   // drop and paste work anywhere on any page
   useEffect(() => {
@@ -357,24 +422,26 @@ export function Desk({ children }: { children: ReactNode }) {
   }, [open, toast]);
 
   // the worker that edits PDFs starts once the pages are on screen
-  const opened = snap.files.length > 0 && !arrival;
+  const opened = files.length > 0 && !arrival;
   useEffect(() => {
     if (!opened) return;
     const t = setTimeout(() => void import("@/lib/engine").then((m) => m.warmEngine()).catch(() => {}), 1200); // offline: the tool reports it if it matters
     return () => clearTimeout(t);
   }, [opened]);
 
-  const unsaved = snap.edits.length > 0 && saved !== file;
+  const edits = doc?.edits ?? [];
+  const unsaved = !!doc && edits.length > 0 && doc.saved !== file;
+  const anyUnsaved = table.docs.some((d) => d.edits.length > 0 && d.saved !== d.file);
   useEffect(() => {
-    if (!unsaved) return;
+    if (!anyUnsaved) return;
     const warn = (e: BeforeUnloadEvent) => e.preventDefault();
     addEventListener("beforeunload", warn);
     return () => removeEventListener("beforeunload", warn);
-  }, [unsaved]);
+  }, [anyUnsaved]);
 
   const value: DeskValue = {
-    ...snap, file, done, canUndo: past.length > 0, unsaved, busy, setBusy, arrival, dragging, open, setFiles, setActive,
-    commit, finish: setDone, dismiss, undo, clear, save, go, wanted, pending, pick, toast, finder, setFinder,
+    files, active: table.active, file, edits, done, canUndo: (doc?.past.length ?? 0) > 0, unsaved, isUnsaved, busy, setBusy, arrival, dragging, open,
+    setFiles, setActive, commit, finish: setDone, dismiss, undo, close, save, go, wanted, pending, intent, find, setFind, night, setNight, pick, toast, finder, setFinder,
   };
 
   return (
@@ -394,11 +461,22 @@ export function Desk({ children }: { children: ReactNode }) {
           if (files.length) void open(files, at ? { x: at.left + at.width / 2, y: at.top } : undefined);
         }}
       />
-      {dragging && snap.files.length > 0 && (
+      {dragging && files.length > 0 && (
         <div className="veil">
           <Bot tint="yellow" size={96} />
           {current?.many ? "Drop to add it" : "Drop to open it"}
         </div>
+      )}
+      {closing && (
+        <AskSave
+          name={closing.name}
+          onSave={async () => {
+            await save();
+            shut(live.current.file!);
+          }}
+          onDrop={() => shut(closing)}
+          onStay={() => setClosing(null)}
+        />
       )}
       {toastState && (
         <div key={toastState.id} className="toast fade-in" role="status">
@@ -416,6 +494,31 @@ export function Desk({ children }: { children: ReactNode }) {
         </div>
       )}
     </Ctx.Provider>
+  );
+}
+
+function AskSave({ name, onSave, onDrop, onStay }: { name: string; onSave: () => void; onDrop: () => void; onStay: () => void }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => ref.current?.showModal(), []);
+  return (
+    <dialog ref={ref} className="sheet-dialog ask" aria-labelledby="ask-title" onClose={onStay} onClick={(e) => e.target === e.currentTarget && onStay()}>
+      <div className="grid gap-5 p-6">
+        <h2 id="ask-title" className="text-balance font-display text-[22px] font-bold leading-tight">
+          Save the changes to {name}?
+        </h2>
+        <div className="grid gap-2.5">
+          <button className="btn-primary" onClick={onSave}>
+            Save, then close
+          </button>
+          <button className="btn" onClick={onDrop}>
+            Close without saving
+          </button>
+          <button className="btn" onClick={onStay}>
+            Keep it open
+          </button>
+        </div>
+      </div>
+    </dialog>
   );
 }
 

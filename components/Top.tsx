@@ -53,54 +53,70 @@ export function Top() {
   );
 }
 
-/** The open file: what it is, the way back, and save. */
+/** Open files as tabs. The active one also says what it is, undoes and saves. */
 function DocBar() {
   const desk = useDesk();
   const { file, files, active } = desk;
   const info = useInfo(file);
   const slug = usePathname().slice(1);
+  const strip = useRef<HTMLDivElement>(null);
   const together = files.length > 1 && !!TOOLS.find((t) => t.slug === slug)?.many;
-  const steps = files.length > 1 && !together;
+  useEffect(() => {
+    strip.current?.querySelector("[data-doc]")?.scrollIntoView({ block: "nearest", inline: "center" });
+  }, [active, files.length]);
   if (!file) return null;
-  const isPdf = kindOf(file) === "pdf";
-  return (
-    <div className="flex min-h-[52px] items-center gap-1 rounded-full border border-border bg-[var(--raised)] py-1 pl-5 pr-1 shadow-sm">
-      {steps && (
-        <button className="icon-btn -ml-3" aria-label="Previous file" disabled={active === 0} onClick={() => desk.setActive(active - 1)}>
-          <Icon name="chevron-left" size={18} />
-        </button>
-      )}
-      <div className="min-w-0 flex-1 leading-tight lg:max-w-[320px]" data-doc>
-        <div className="truncate text-[14.5px] font-semibold">{together ? `${files.length} files` : file.name}</div>
-        <div className="truncate text-[12.5px] tabular-nums text-muted-foreground">
-          {steps && `${active + 1} of ${files.length} · `}
-          {!together && info && info.pages > 0 && `${info.pages} ${info.pages === 1 ? "page" : "pages"} · `}
-          {!together && info?.locked && "locked · "}
-          {formatSize(together ? files.reduce((n, f) => n + f.size, 0) : file.size)}
+
+  if (together) {
+    return (
+      <div className="doc">
+        <div className="min-w-0 flex-1 pr-4 leading-tight" data-doc>
+          <div className="text-[14.5px] font-semibold">{files.length} files open</div>
+          <div className="text-[12.5px] tabular-nums text-muted-foreground">{formatSize(files.reduce((n, f) => n + f.size, 0))}</div>
         </div>
       </div>
-      {steps && (
-        <button className="icon-btn" aria-label="Next file" disabled={active === files.length - 1} onClick={() => desk.setActive(active + 1)}>
-          <Icon name="chevron-right" size={18} />
-        </button>
+    );
+  }
+  return (
+    <nav ref={strip} className="tabs" aria-label="Open files">
+      {files.map((f, i) =>
+        i !== active ? (
+          <button key={i} className="tab" disabled={desk.busy} onClick={() => void desk.setActive(i)}>
+            {desk.isUnsaved(i) && <span className="h-2 w-2 shrink-0 rounded-full bg-accent" role="img" aria-label="not saved" />}
+            <span className="truncate">{f.name}</span>
+          </button>
+        ) : (
+          <div key={i} className="doc" aria-current="page">
+            <div className="min-w-0 flex-1 leading-tight" data-doc>
+              <div className="truncate text-[14.5px] font-semibold">{f.name}</div>
+              <div className="truncate text-[12.5px] tabular-nums text-muted-foreground">
+                {info && info.pages > 0 && `${info.pages} ${info.pages === 1 ? "page" : "pages"} · `}
+                {info?.locked && "locked · "}
+                {formatSize(f.size)}
+              </div>
+            </div>
+            {desk.canUndo && !desk.done && (
+              <button className="icon-btn sm:!w-auto sm:!px-3" onClick={desk.undo} aria-label="Undo the last step" disabled={desk.busy}>
+                <span className="flex items-center gap-1.5 text-[14px] font-medium">
+                  <Icon name="undo-2" size={18} />
+                  <span className="max-sm:hidden">Undo</span>
+                </span>
+              </button>
+            )}
+            {kindOf(f) === "pdf" && desk.unsaved && !desk.done && (
+              <button className="btn btn-sm" style={{ height: 42 }} onClick={() => void desk.save()} disabled={desk.busy}>
+                Save
+              </button>
+            )}
+            <button className="icon-btn" aria-label={`Close ${f.name}`} onClick={() => desk.close(i)} disabled={desk.busy}>
+              <Icon name="x" size={19} />
+            </button>
+          </div>
+        )
       )}
-      {desk.canUndo && !desk.done && (
-        <button className="icon-btn sm:!w-auto sm:!px-3" onClick={desk.undo} aria-label="Undo the last step" disabled={desk.busy}>
-          <span className="flex items-center gap-1.5 text-[14px] font-medium">
-            <Icon name="undo-2" size={18} />
-            <span className="max-sm:hidden">Undo</span>
-          </span>
-        </button>
-      )}
-      {isPdf && desk.unsaved && !desk.done && (
-        <button className="btn btn-sm" style={{ height: 42 }} onClick={() => void desk.save()} disabled={desk.busy}>
-          Save
-        </button>
-      )}
-      <button className="icon-btn" aria-label={together ? "Close all files" : `Close ${file.name}`} onClick={desk.clear} disabled={desk.busy}>
-        <Icon name="x" size={19} />
+      <button className="icon-btn" aria-label="Open another file" title="Open another file" onClick={desk.pick} disabled={desk.busy}>
+        <Icon name="plus" size={20} />
       </button>
-    </div>
+    </nav>
   );
 }
 

@@ -83,7 +83,7 @@ function Table({ slug, file, read }: { slug: "csv-to-pdf" | "excel-to-pdf"; file
   const run = () =>
     job.start(async (ctx) => {
       const bytes = await engine("table", { rows: rows! }, ctx.signal);
-      desk.commit(new File([bytes as BlobPart], `${baseName(file.name)}.pdf`, { type: "application/pdf" }), { slug, edit: slug, all: true, title: `${rows!.length} rows printed` });
+      desk.commit(new File([bytes as BlobPart], `${baseName(file.name)}.pdf`, { type: "application/pdf" }), { slug, edit: slug, from: [file], title: `${rows!.length} rows printed` });
     });
 
   return (
@@ -164,7 +164,7 @@ function Word({ file }: { file: File }) {
   const run = () =>
     job.start(async (ctx) => {
       const bytes = await wordToPdf(file, ctx);
-      desk.commit(new File([bytes as BlobPart], `${baseName(file.name)}.pdf`, { type: "application/pdf" }), { slug: "word-to-pdf", edit: "word-to-pdf", all: true, title: "Your document is a PDF" });
+      desk.commit(new File([bytes as BlobPart], `${baseName(file.name)}.pdf`, { type: "application/pdf" }), { slug: "word-to-pdf", edit: "word-to-pdf", from: [file], title: "Your document is a PDF" });
     });
   return (
     <Layout stage={<FileCard file={file} />} act={<Act job={job} label="Make the PDF" onRun={run} />}>

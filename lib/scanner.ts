@@ -103,7 +103,8 @@ export const PATTERNS: Record<string, Pattern> = {
     label: "Phone Number",
     severity: "HIGH",
     description: "Mobile or landline number (India-aware)",
-    regex: /(?<!\d)(?:\+91[\s-]?|91[\s-]?|0)?[6-9]\d{9}(?!\d)/g,
+    // people write 98480 12345 as often as 9848012345
+    regex: /(?<!\d)(?:\+91[\s-]?|91[\s-]?|0)?[6-9]\d{4}[\s-]?\d{5}(?!\d)/g,
     validate: (m) => m.replace(/\D/g, "").length >= 10,
   },
   IFSC: {

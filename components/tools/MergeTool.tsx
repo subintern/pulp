@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useDesk } from "@/components/Desk";
 import { cardsOf, ChosenPages, PageDeck, TileButton, type Card } from "@/components/PageDeck";
 import { Sheet } from "@/components/Pages";
@@ -19,7 +19,11 @@ export function MergeTool() {
 
 function Join() {
   const desk = useDesk();
-  const { files, setFiles, toast } = desk;
+  const { setFiles, toast } = desk;
+  // every open PDF and photo joins, except the ones left out here (they stay open)
+  const [out, setOut] = useState<Set<File>>(new Set());
+  const files = useMemo(() => desk.files.filter((f) => !out.has(f) && ["pdf", "image"].includes(kindOf(f))), [desk.files, out]);
+  const order = (next: File[]) => setFiles([...next, ...desk.files.filter((f) => !next.includes(f))]);
   const job = useJob();
   const [view, setView] = useState<"files" | "pages">("files");
   const [infos, setInfos] = useState<Map<File, DocInfo>>(new Map());
@@ -33,14 +37,14 @@ function Join() {
     if (!photo) return;
     const stop = new AbortController();
     engine("photos", { files: [photo] }, stop.signal)
-      .then((bytes) => setFiles(files.map((f) => (f === photo ? new File([bytes as BlobPart], `${baseName(photo.name)}.pdf`, { type: "application/pdf" }) : f))))
+      .then((bytes) => setFiles(desk.files.map((f) => (f === photo ? new File([bytes as BlobPart], `${baseName(photo.name)}.pdf`, { type: "application/pdf" }) : f))))
       .catch((e) => {
         if (stop.signal.aborted) return;
-        setFiles(files.filter((f) => f !== photo));
+        setOut((o) => new Set(o).add(photo));
         toast(explain(e));
       });
     return () => stop.abort();
-  }, [files, setFiles, toast]);
+  }, [files, desk.files, setFiles, toast]);
 
   useEffect(() => {
     let live = true;
@@ -64,13 +68,13 @@ function Join() {
     if (from === to || to < 0 || to >= files.length) return;
     const next = [...files];
     next.splice(to, 0, ...next.splice(from, 1));
-    setFiles(next);
+    order(next);
   };
   const touch = useTouchReorder(move);
   const remove = (i: number) => {
-    const before = files;
-    setFiles(files.filter((_, j) => j !== i));
-    toast(`Took out ${files[i].name}`, { label: "Undo", run: () => setFiles(before) });
+    const before = out;
+    setOut(new Set(out).add(files[i]));
+    toast(`Left out ${files[i].name}`, { label: "Undo", run: () => setOut(before) });
   };
 
   const run = () =>
@@ -82,7 +86,7 @@ function Join() {
       desk.commit(new File([bytes as BlobPart], "joined.pdf", { type: "application/pdf" }), {
         slug: "merge",
         edit: "merge",
-        all: true,
+        from: files,
         title: `${files.length} files joined, ${kept.length} pages`,
       });
     });
@@ -128,7 +132,7 @@ function Join() {
                     <TileButton icon="arrow-up" label={`Move ${f.name} up`} disabled={i === 0} onClick={() => move(i, i - 1)} />
                     <TileButton icon="arrow-down" label={`Move ${f.name} down`} disabled={i === files.length - 1} onClick={() => move(i, i + 1)} />
                   </span>
-                  <TileButton icon="trash-2" label={`Take out ${f.name}`} disabled={files.length === 1} onClick={() => remove(i)} />
+                  <TileButton icon="trash-2" label={`Leave out ${f.name}`} disabled={files.length === 1} onClick={() => remove(i)} />
                 </li>
               );
             })}
@@ -146,7 +150,7 @@ function Join() {
           extra={view === "pages" ? <ChosenPages {...deck} /> : undefined}
           label={files.length > 1 ? `Join ${files.length} files` : "Join"}
           disabled={!ready || bad.length > 0 || kept.length === 0 || files.length < 2}
-          why={bad.length ? `${bad[0].name} is locked or damaged. Take it out to join the rest.` : files.length < 2 ? "Add at least one more file." : undefined}
+          why={bad.length ? `${bad[0].name} is locked or damaged. Leave it out to join the rest.` : files.length < 2 ? "Add at least one more file." : undefined}
           onRun={run}
         />
       }

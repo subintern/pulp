@@ -30,6 +30,7 @@ function Photos({ slug }: { slug: "images-to-pdf" | "scan" }) {
   const desk = useDesk();
   const { setFiles, toast } = desk;
   const files = desk.files.filter((f) => kindOf(f) === "image");
+  const others = desk.files.filter((f) => kindOf(f) !== "image");
   const job = useJob();
   const drag = useRef<number | null>(null);
   const [look, setLook] = useKept<LookName>("scan.look", "enhance");
@@ -41,12 +42,12 @@ function Photos({ slug }: { slug: "images-to-pdf" | "scan" }) {
     if (from === to || to < 0 || to >= files.length) return;
     const next = [...files];
     next.splice(to, 0, ...next.splice(from, 1));
-    setFiles(next);
+    setFiles([...next, ...others]);
   };
   const { bind, lifted } = useTouchReorder(move);
   const remove = (i: number) => {
     const before = desk.files;
-    setFiles(files.filter((_, j) => j !== i));
+    setFiles([...files.filter((_, j) => j !== i), ...others]);
     toast(`Took out ${files[i].name}`, { label: "Undo", run: () => setFiles(before) });
   };
   const run = () =>
@@ -56,7 +57,7 @@ function Photos({ slug }: { slug: "images-to-pdf" | "scan" }) {
       desk.commit(new File([bytes as BlobPart], `${baseName(files[0].name)}.pdf`, { type: "application/pdf" }), {
         slug,
         edit: slug,
-        all: true,
+        from: files,
         title: files.length > 1 ? `${files.length} photos in one PDF` : "Your photo is a PDF",
       });
     });

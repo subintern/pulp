@@ -4,9 +4,8 @@
 // next visit deletes it.
 
 export interface Kept {
-  files: File[];
+  docs: { file: File; edits: string[] }[];
   active: number;
-  edits: string[];
 }
 
 interface Row {
@@ -51,7 +50,8 @@ async function tab(create: boolean): Promise<{ id: string; key: CryptoKey } | nu
 }
 
 /** Header (names, types, sizes) as JSON, its length in front, then the files. */
-export async function keep({ files, active, edits }: Kept): Promise<void> {
+export async function keep({ docs, active }: Kept): Promise<void> {
+  const files = docs.map((d) => d.file);
   if (!available()) return;
   const own = await tab(files.length > 0);
   if (!own) return;
@@ -59,7 +59,7 @@ export async function keep({ files, active, edits }: Kept): Promise<void> {
     await store("readwrite", (s) => s.delete(own.id));
     return;
   }
-  const head = new TextEncoder().encode(JSON.stringify({ active, edits, files: files.map((f) => ({ name: f.name, type: f.type, size: f.size })) }));
+  const head = new TextEncoder().encode(JSON.stringify({ active, docs: docs.map(({ file: f, edits }) => ({ name: f.name, type: f.type, size: f.size, edits })) }));
   const plain = await new Blob([new Uint32Array([head.length]), head, ...files]).arrayBuffer();
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const row: Row = { id: own.id, at: Date.now(), iv, data: await crypto.subtle.encrypt({ name: "AES-GCM", iv }, own.key, plain) };
@@ -75,12 +75,12 @@ export async function restoreKept(): Promise<Kept | null> {
   if (!own || !row) return null;
   const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: row.iv }, own.key, row.data);
   const headLength = new Uint32Array(plain, 0, 1)[0];
-  const head = JSON.parse(new TextDecoder().decode(new Uint8Array(plain, 4, headLength))) as { active: number; edits: string[]; files: { name: string; type: string; size: number }[] };
+  const head = JSON.parse(new TextDecoder().decode(new Uint8Array(plain, 4, headLength))) as { active: number; docs: { name: string; type: string; size: number; edits: string[] }[] };
   let at = 4 + headLength;
-  const files = head.files.map(({ name, type, size }) => {
-    const f = new File([new Uint8Array(plain, at, size)], name, { type });
+  const docs = head.docs.map(({ name, type, size, edits }) => {
+    const file = new File([new Uint8Array(plain, at, size)], name, { type });
     at += size;
-    return f;
+    return { file, edits };
   });
-  return { files, active: head.active, edits: head.edits };
+  return { docs, active: head.active };
 }

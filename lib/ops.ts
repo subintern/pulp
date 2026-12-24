@@ -7,6 +7,7 @@
 //
 // Everything runs in the browser. No file bytes leave the device.
 
+import type { PDFPage } from "pdf-lib";
 import { loadPdfLib } from "@/lib/pdf";
 
 export interface OpContext {
@@ -107,6 +108,37 @@ export function runCompress(
   return promise;
 }
 
+/** A place on the page as shown: fractions from the top left, for the middle of the text. */
+export interface Spot {
+  x: number;
+  y: number;
+}
+
+/**
+ * Where to start drawing a line of text so that its middle lands on `spot` and it
+ * reads upright (or tilted by `tilt` degrees) on the page as shown, whatever the
+ * page's own rotation and crop box are.
+ */
+export function textAt(page: PDFPage, spot: Spot, width: number, size: number, tilt = 0): { x: number; y: number; angle: number } {
+  const turn = ((page.getRotation().angle % 360) + 360) % 360;
+  const box = page.getCropBox();
+  const [w, h] = turn % 180 ? [box.height, box.width] : [box.width, box.height];
+  const a = (tilt * Math.PI) / 180;
+  // from the middle back along the line, then down to the baseline (y grows downwards here)
+  const vx = spot.x * w - (Math.cos(a) * width) / 2 + Math.sin(a) * size * 0.35;
+  const vy = spot.y * h + (Math.sin(a) * width) / 2 + Math.cos(a) * size * 0.35;
+  const at = shownToPage(turn, box, vx, vy);
+  return { ...at, angle: tilt + turn };
+}
+
+/** A point on the page as shown (points from the top left) in the page's own coordinates. */
+export function shownToPage(turn: number, box: { x: number; y: number; width: number; height: number }, vx: number, vy: number): { x: number; y: number } {
+  if (turn === 90) return { x: box.x + vy, y: box.y + vx };
+  if (turn === 180) return { x: box.x + box.width - vx, y: box.y + vy };
+  if (turn === 270) return { x: box.x + box.width - vy, y: box.y + box.height - vx };
+  return { x: box.x + vx, y: box.y + box.height - vy };
+}
+
 // --- the op registry --------------------------------------------------------
 
 export const OPS: Record<string, Op> = {
@@ -161,14 +193,15 @@ export const OPS: Record<string, Op> = {
       for (const page of doc.getPages()) {
         const { width, height } = page.getSize();
         const textW = font.widthOfTextAtSize(text, size);
+        const at = params.at ? textAt(page, params.at as Spot, textW, size, 45) : null;
         page.drawText(text, {
-          x: width / 2 - (textW / 2) * Math.SQRT1_2,
-          y: height / 2 - (size / 2) * Math.SQRT1_2,
+          x: at?.x ?? width / 2 - (textW / 2) * Math.SQRT1_2,
+          y: at?.y ?? height / 2 - (size / 2) * Math.SQRT1_2,
           size,
           font,
           color: rgb(0.5, 0.5, 0.5),
           opacity,
-          rotate: degrees(45),
+          rotate: degrees(at?.angle ?? 45),
         });
       }
       return doc.save();
@@ -181,7 +214,7 @@ export const OPS: Record<string, Op> = {
     desc: "add “n / total” to the bottom of every page",
     defaults: { format: "n / total", size: 10 },
     run: async (bytes, params) => {
-      const { PDFDocument, StandardFonts, rgb } = await loadPdfLib();
+      const { PDFDocument, StandardFonts, degrees, rgb } = await loadPdfLib();
       const doc = await PDFDocument.load(bytes, { ignoreEncryption: true });
       const font = await doc.embedFont(StandardFonts.Helvetica);
       const fmt = (params.format as string) || "n / total";
@@ -193,12 +226,14 @@ export const OPS: Record<string, Op> = {
           .replace(/\bn\b/g, String(i + 1));
         const { width } = page.getSize();
         const textW = font.widthOfTextAtSize(label, size);
+        const at = params.at ? textAt(page, params.at as Spot, textW, size) : null;
         page.drawText(label, {
-          x: width / 2 - textW / 2,
-          y: 24,
+          x: at?.x ?? width / 2 - textW / 2,
+          y: at?.y ?? 24,
           size,
           font,
           color: rgb(0.35, 0.35, 0.35),
+          rotate: degrees(at?.angle ?? 0),
         });
       });
       return doc.save();

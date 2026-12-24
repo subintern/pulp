@@ -29,8 +29,9 @@ uploads. Read `specs/00-overview.md` first.
 
 ## how the web app works
 
-One workspace, not 32 pages. `components/Desk.tsx` sits in the root layout and holds the open
-files, the undo stack and the last result, so client navigation between tools keeps the document.
+One workspace, not a page per tool. `components/Desk.tsx` sits in the root layout and holds the
+open files as tabs, each with its own way back, and the last result, so client navigation between
+tools keeps the document.
 
 - `lib/tools.ts`: the registry. Name, group, icon, accepted file kinds, search words and page
   metadata for every tool, plus the "pulp can't do that" answers. A new tool starts here.
@@ -43,6 +44,12 @@ files, the undo stack and the last result, so client navigation between tools ke
   Tools never download by themselves; the visitor presses Save.
 - `desk.pending`: a tool with unapplied page changes registers how to keep them, so switching
   tools or pressing Save applies them.
+- The page is where people work: `components/Reader.tsx` has find, the selectable text layer with
+  its Copy, Change and Black out bar, the dark view and the touch magnifier; `Movable.tsx` is
+  anything you drag on a page. `desk.intent` hands a picked place to the next tool.
+- `lib/text.ts`: where the words are on a page. Find, redaction, its proof and text editing use it.
+- Redaction reads the finished file again (`prove()` in `RedactTool.tsx`) and reports what it found.
+  Keep that check in front of any claim that text is gone.
 - `lib/engine.ts` calls `lib/engine.worker.ts` (pdf-lib work) and Ghostscript. Aborting the signal
   ends the worker. Throw `Say` for a message already written for the visitor; `explain()`
   translates everything else (both in `lib/say.ts`).

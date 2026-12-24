@@ -5,7 +5,7 @@ import { zipSync } from "fflate";
 import { degrees, PDFDocument, rgb, StandardFonts, type PDFFont, type PDFPage } from "pdf-lib";
 import { encryptPdf } from "@/lib/encrypt";
 import type { Jobs } from "@/lib/engine";
-import { OPS } from "@/lib/ops";
+import { OPS, shownToPage } from "@/lib/ops";
 import { rowsToPdf } from "@/lib/table-pdf";
 import { writePdf } from "@/lib/write-pdf";
 
@@ -193,6 +193,21 @@ const handlers: Handlers = {
         color: rgb(1, 1, 1),
       });
       if (e.text) pages[e.page].drawText(e.text, { x: e.x, y: e.y, size: e.size, font, color: rgb(0, 0, 0) });
+    }
+    return doc.save();
+  },
+
+  place: async ({ bytes, png, spots }) => {
+    const doc = await PDFDocument.load(bytes);
+    const pic = await doc.embedPng(png);
+    const pages = doc.getPages();
+    for (const s of spots) {
+      const page = pages[s.page];
+      const turn = ((page.getRotation().angle % 360) + 360) % 360;
+      const box = page.getCropBox();
+      const [w, h] = turn % 180 ? [box.height, box.width] : [box.width, box.height];
+      const corner = shownToPage(turn, box, (s.x - s.w / 2) * w, (s.y + s.h / 2) * h);
+      page.drawImage(pic, { ...corner, width: s.w * w, height: s.h * h, rotate: degrees(turn) });
     }
     return doc.save();
   },

@@ -8,8 +8,9 @@ import { useDesk, useKept } from "@/components/Desk";
 import { TurnedSheet } from "@/components/PageDeck";
 import { Pages } from "@/components/Pages";
 import { Act, Layout, PanelHead, useJob, Workspace, type Ready } from "@/components/Workspace";
-import { Field, Segment, Slider, Switch } from "@/components/ui";
-import type { OpParams } from "@/lib/ops";
+import { Movable } from "@/components/Movable";
+import { Field, Note, Segment, Slider, Switch } from "@/components/ui";
+import type { OpParams, Spot } from "@/lib/ops";
 import { bytesOf, engine } from "@/lib/engine";
 
 function useOp(slug: string, file: File) {
@@ -29,6 +30,18 @@ function Print({ size, width, className, style, children }: { size: number; widt
     <span className={`pointer-events-none absolute whitespace-pre ${className}`} style={{ fontFamily: "Helvetica, Arial, sans-serif", fontSize: `${(size / width) * 100}cqw`, lineHeight: 1, color: "#595959", ...style }}>
       {children}
     </span>
+  );
+}
+
+/** Says that the thing on the page can be dragged, and offers the way back. */
+function Placed({ at, what, onReset }: { at: Spot | null; what: string; onReset: () => void }) {
+  return (
+    <div className="flex min-h-11 items-center justify-between gap-3">
+      <Note>Drag {what} on the page to move it.</Note>
+      <button className="btn btn-tight" disabled={!at} onClick={onReset}>
+        Reset
+      </button>
+    </div>
   );
 }
 
@@ -89,6 +102,7 @@ export function PageNumbersTool() {
 function PageNumbers({ file }: Ready) {
   const [format, setFormat] = useKept("numbers.format", "n / total");
   const [size, setSize] = useKept("numbers.size", 10);
+  const [at, setAt] = useKept<Spot | null>("numbers.at", null);
   const { job, run } = useOp("page-numbers", file);
   const fill = (page: number, total: number) => format.replace(/\btotal\b/g, String(total)).replace(/\bn\b/g, String(page));
   return (
@@ -97,15 +111,18 @@ function PageNumbers({ file }: Ready) {
         <Pages
           file={file}
           over={(page, [w, h], total) => (
-            <Print size={size} width={w} className="inset-x-0 text-center" style={footStyle(size, h)}>
-              {fill(page, total)}
-            </Print>
+            <Movable at={at ?? { x: 0.5, y: 1 - (24 + size * 0.35) / h }} onMove={({ x, y }) => setAt({ x, y })} label="Page number">
+              <Print size={size} width={w} className="!static block">
+                {fill(page, total)}
+              </Print>
+            </Movable>
           )}
         />
       }
-      act={<Act job={job} label="Add page numbers" disabled={!/\bn\b/.test(format)} why="Keep an “n” in the text: it becomes the page number." onRun={() => run("pageNumbers", { format, size }, "Pages numbered")} />}
+      act={<Act job={job} label="Add page numbers" disabled={!/\bn\b/.test(format)} why="Keep an “n” in the text: it becomes the page number." onRun={() => run("pageNumbers", { format, size, at }, "Pages numbered")} />}
     >
       <PanelHead slug="page-numbers" />
+      <Placed at={at} what="the number" onReset={() => setAt(null)} />
       <Segment label="Looks like" value={format} options={FORMATS.map((f) => ({ value: f, label: f.replace("total", "12").replace(/\bn\b/, "3") }))} onChange={setFormat} />
       <Field label="Or write your own" hint="n is the page, total is the last page.">
         {(id) => <input id={id} className="field" value={format} onChange={(e) => setFormat(e.target.value)} />}
@@ -175,6 +192,7 @@ function Watermark({ file }: Ready) {
   const [text, setText] = useKept("wm.text", "CONFIDENTIAL");
   const [opacity, setOpacity] = useKept("wm.opacity", 0.3);
   const [size, setSize] = useKept("wm.size", 60);
+  const [at, setAt] = useKept<Spot | null>("wm.at", null);
   const { job, run } = useOp("watermark", file);
   return (
     <Layout
@@ -182,15 +200,18 @@ function Watermark({ file }: Ready) {
         <Pages
           file={file}
           over={(_, [w]) => (
-            <Print size={size} width={w} className="left-1/2 top-1/2 font-bold" style={{ color: "#808080", opacity, transform: "translate(-50%, -50%) rotate(-45deg)" }}>
-              {text}
-            </Print>
+            <Movable at={at ?? { x: 0.5, y: 0.5 }} onMove={({ x, y }) => setAt({ x, y })} label="Watermark" style={{ rotate: "-45deg" }}>
+              <Print size={size} width={w} className="!static block font-bold" style={{ color: "#808080", opacity }}>
+                {text}
+              </Print>
+            </Movable>
           )}
         />
       }
-      act={<Act job={job} label="Stamp every page" disabled={!text.trim()} why="Type the text to stamp." onRun={() => run("watermark", { text, opacity, size }, "Watermark stamped")} />}
+      act={<Act job={job} label="Stamp every page" disabled={!text.trim()} why="Type the text to stamp." onRun={() => run("watermark", { text, opacity, size, at }, "Watermark stamped")} />}
     >
       <PanelHead slug="watermark" />
+      <Placed at={at} what="the text" onReset={() => setAt(null)} />
       <Field label="Text">{(id) => <input id={id} className="field" value={text} onChange={(e) => setText(e.target.value)} />}</Field>
       <div className="flex flex-wrap gap-2">
         {["CONFIDENTIAL", "DRAFT", "COPY"].map((w) => (

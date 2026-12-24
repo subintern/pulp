@@ -6,6 +6,7 @@ import { useDesk, useInfo, saveName, type Done } from "./Desk";
 import { Drop } from "./Drop";
 import { Finder, ToolRow } from "./Finder";
 import { Empty, Pages } from "./Pages";
+import { StageTools } from "./Reader";
 import { Icon, Note, Segment } from "./ui";
 import { download, formatSize } from "@/lib/pdf";
 import { kindOf, KIND_NAME, suggest, type DocInfo } from "@/lib/files";
@@ -110,11 +111,18 @@ export function Act({ job, label, onRun, disabled, why, extra }: { job: Job; lab
 /**
  * Document on the left, one panel on the right. `strip`: the pages are there to
  * look at (a swipeable row on phones). `flow`: the pages are what you work on.
+ * `reading` adds find and the dark view.
  */
-export function Layout({ stage, mode = "strip", children, act }: { stage: ReactNode; mode?: "strip" | "flow"; children: ReactNode; act?: ReactNode }) {
+export function Layout({ stage, mode = "strip", reading = mode === "strip", children, act }: { stage: ReactNode; mode?: "strip" | "flow"; reading?: boolean; children: ReactNode; act?: ReactNode }) {
+  const { night } = useDesk();
   return (
     <main className="desk-main" data-mode={mode}>
-      <div className="stage" role="region" aria-label="Document" tabIndex={0}>{stage}</div>
+      <div className="stage-frame">
+        <div className="stage" role="region" aria-label="Document" tabIndex={0} data-night={night || undefined}>
+          {stage}
+        </div>
+        {reading && <StageTools />}
+      </div>
       <section className="panel">
         <div className="panel-body">{children}</div>
         {act}
@@ -294,6 +302,7 @@ function Result({ done }: { done: Done }) {
   const name = out?.name ?? saveName(file, desk.edits);
   const next = suggest(desk.files, desk.active, info).filter((s) => s.slug !== done.slug && s.slug !== desk.wanted && !desk.edits.includes(s.slug));
   if (desk.wanted) next.unshift({ slug: desk.wanted, why: "where you were" });
+  const back = !!out || !desk.canUndo;
   const locked = desk.canUndo && desk.edits.at(-1) === "encrypt";
 
   const save = async () => {
@@ -325,7 +334,7 @@ function Result({ done }: { done: Done }) {
                 />
               </div>
             )}
-            <Pages key={side} file={side === "before" && done.before ? done.before : file} />
+            <Pages key={side} select={side === "after"} file={side === "before" && done.before ? done.before : file} />
           </>
         )
       }
@@ -353,9 +362,9 @@ function Result({ done }: { done: Done }) {
             Copy text
           </button>
         ) : null}
-        <button className="btn" onClick={() => (out ? desk.dismiss() : desk.undo())}>
-          <Icon name={out ? "arrow-left" : "undo-2"} size={17} />
-          {out ? "Back" : "Undo"}
+        <button className="btn" onClick={() => (back ? desk.dismiss() : desk.undo())}>
+          <Icon name={back ? "arrow-left" : "undo-2"} size={17} />
+          {back ? "Back" : "Undo"}
         </button>
       </div>
       {!locked && next.length > 0 && (
@@ -449,7 +458,7 @@ export function Home() {
   return (
     <Layout
       stage={
-        kind === "pdf" || kind === "image" ? <Pages file={file} /> : <FileCard file={file} />
+        kind === "pdf" || kind === "image" ? <Pages select file={file} /> : <FileCard file={file} />
       }
     >
       <PanelHead title={files.length > 1 ? `What next with these ${files.length}?` : "What next?"} />

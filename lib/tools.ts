@@ -43,6 +43,7 @@ export const TOOLS: Tool[] = [
   { slug: "split", name: "Split a PDF", about: "Cut between pages, or pull out the pages you need.", group: "join", icon: "scissors", accepts: PDF, words: "split separate cut divide extract pages pull out range part parts save one page break" },
 
   { slug: "organize", name: "Move, turn or delete pages", about: "Drag pages into order, turn the sideways ones and drop the rest.", group: "pages", icon: "layout-grid", accepts: PDF, words: "organize organise reorder rearrange order sort delete remove page pages move rotate turn sideways" },
+  { slug: "sign", name: "Sign or stamp", about: "Draw, type or add a picture of your signature and drop it on the page.", group: "pages", icon: "signature", accepts: PDF, words: "sign signing signature esign autograph initials stamp seal logo picture image approve contract" },
   { slug: "rotate", name: "Turn every page", about: "Turn the whole PDF a quarter, half or three-quarter turn.", group: "pages", icon: "rotate-cw", accepts: PDF, words: "rotate rotation sideways upside down landscape portrait flip" },
   { slug: "page-numbers", name: "Add page numbers", about: "Print a number at the foot of every page.", group: "pages", icon: "hash", accepts: PDF, words: "number numbers numbering count bates paginate" },
   { slug: "edit-text", name: "Change the text", about: "Click a line and type over it.", group: "pages", icon: "type", accepts: PDF, words: "edit text typo correct fix change word words write modify type" },
@@ -63,7 +64,7 @@ export const TOOLS: Tool[] = [
 
   { slug: "encrypt", name: "Add a password", about: "Nobody opens the file without it.", group: "protect", icon: "lock", accepts: PDF, words: "encrypt password protect lock secure security private secret" },
   { slug: "unlock", name: "Remove a password", about: "Enter the password once and get a copy that opens without it.", group: "protect", icon: "lock-open", accepts: PDF, opensLocked: true, words: "unlock decrypt remove password open locked forgot restriction permission" },
-  { slug: "redact", name: "Black out parts", about: "Drag over names or numbers. They are gone from the file, not just covered.", group: "protect", icon: "eraser", accepts: PDF, words: "redact black out blackout hide cover censor remove erase name number sensitive delete text" },
+  { slug: "redact", name: "Black out parts", about: "Drag over names or numbers. They are gone from the file, not just covered.", group: "protect", icon: "eraser", accepts: PDF, words: "find redact black out blackout hide cover censor remove erase name number sensitive delete text" },
   { slug: "privacy-scan", name: "Find private details", about: "Looks for ID, card, bank and phone numbers before you share.", group: "protect", icon: "shield-alert", accepts: PDF, opensLocked: true, words: "privacy scan pii private personal details aadhaar pan card gst bank phone email sensitive check before sharing" },
   { slug: "inspect", name: "Remove hidden info", about: "See the author, app and dates stored in the file, and clear them.", group: "protect", icon: "info", accepts: PDF, words: "metadata inspect properties author title date hidden info information strip clean remove anonymous" },
   { slug: "share", name: "Send to another device", about: "Goes straight from this browser to the other one.", group: "protect", icon: "send", accepts: ANY, opensLocked: true, words: "share send transfer device phone laptop airdrop peer friend" },
@@ -93,7 +94,6 @@ export function toolMetadata(slug: string): Metadata {
 
 /** Things people look for that pulp does not do, with the closest tool. */
 const MISSING: { words: string[]; say: string; slug: string; why: string }[] = [
-  { words: ["sign", "signing", "signature", "esign", "autograph"], say: "pulp can’t add a signature yet.", slug: "header-footer", why: "The closest is printing your name on every page:" },
   { words: ["fill", "form", "forms", "checkbox"], say: "pulp can’t fill in form fields yet.", slug: "edit-text", why: "You can change text that is already on the page:" },
   { words: ["highlight", "annotate", "comment", "comments", "draw", "note"], say: "pulp can’t highlight or comment yet.", slug: "edit-text", why: "The closest is changing the text itself:" },
   { words: ["translate", "translation", "language"], say: "pulp can’t translate.", slug: "extract-text", why: "Copy the text out, then paste it into a translator:" },
