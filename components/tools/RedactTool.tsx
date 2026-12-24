@@ -10,6 +10,7 @@ import { Icon, Note } from "@/components/ui";
 import type { DocInfo } from "@/lib/files";
 import { bytesOf, engine, type JobContext } from "@/lib/engine";
 import { openDoc, rasterPage } from "@/lib/doc";
+import { pdfText, warmPdfText } from "@/lib/pdf-text";
 import { pagePictures } from "@/lib/raster";
 import { PATTERNS } from "@/lib/scanner";
 import { findAll, pageWords, wordRule, wordsInside, type Box, type Hit, type Rule } from "@/lib/text";
@@ -64,6 +65,8 @@ function Redact({ file, info }: { file: File; info: DocInfo }) {
   const from = useRef<{ x: number; y: number } | null>(null);
   const layer = useRef<HTMLDivElement>(null);
   const on = marks.filter((m) => m.on);
+
+  useEffect(() => void warmPdfText(), []); // loads while the visitor is still marking
 
   const { start: startFind } = finder;
   const search = useCallback(
@@ -141,33 +144,47 @@ function Redact({ file, info }: { file: File; info: DocInfo }) {
     job.start(async (ctx) => {
       const covered = [...new Set(on.map((m) => m.page))].sort((a, b) => a - b);
       const boxesOn = (page: number) => on.filter((m) => m.page === page).flatMap((m) => (m.from ? m.boxes.map(padded) : m.boxes));
-      const pictures = await pagePictures(file, ctx, {
-        scale: 3,
-        quality: 0.95,
-        pages: covered,
-        label: "Blacking out",
-        paint: (canvas, page) => {
-          const g = canvas.getContext("2d")!;
-          g.fillStyle = "#000";
-          for (const b of boxesOn(page)) g.fillRect(b.x * canvas.width, b.y * canvas.height, b.w * canvas.width, b.h * canvas.height);
-        },
-      });
-      const bytes = await engine(
-        "assemble",
-        { source: await bytesOf(file), pages: info.sizes.map((_, i) => (covered.includes(i + 1) ? pictures[covered.indexOf(i + 1)] : { copy: i })) },
-        ctx.signal
-      );
-      const next = new File([bytes as BlobPart], file.name, { type: "application/pdf" });
-      const proof = await prove(next, on, covered, boxesOn, info.pages, ctx);
-      const again = (text: string) => {
-        desk.intent.current = { tool: "redact", find: text };
-        void desk.go("redact");
-      };
-      desk.commit(next, {
+      const check = (f: File) => prove(f, on, covered, boxesOn, info.pages, ctx);
+      const asFile = (bytes: Uint8Array) => new File([bytes as BlobPart], file.name, { type: "application/pdf" });
+
+      // first choice: take the words and pixels out of the page and leave the rest as it is
+      ctx.progress("Blacking out");
+      let next: File | null = null;
+      let proof: Checked | null = null;
+      try {
+        const areas = covered.map((page) => {
+          const [w, h] = info.sizes[page - 1];
+          return { page: page - 1, rects: boxesOn(page).map((b): [number, number, number, number] => [b.x * w, b.y * h, (b.x + b.w) * w, (b.y + b.h) * h]) };
+        });
+        const { bytes } = await pdfText("remove", { bytes: await bytesOf(file), areas, terms: [...new Set(on.map((m) => m.text).filter(Boolean))] }, ctx.signal);
+        next = asFile(bytes);
+        proof = await check(next);
+      } catch {
+        ctx.signal.throwIfAborted();
+        next = null;
+      }
+
+      // the engine refused, or something was still there: turn those pages into pictures
+      const pictured = !next || !proof?.solid;
+      if (pictured) next = asFile(await asPictures(file, covered, boxesOn, info.pages, ctx));
+      const result = next as File;
+      const final = pictured || !proof ? await check(result) : proof;
+
+      desk.commit(result, {
         slug: "redact",
         edit: "redact",
         title: `${on.length} ${on.length === 1 ? "area" : "areas"} blacked out`,
-        note: <Proof {...proof} covered={covered} onAgain={again} />,
+        note: (
+          <Proof
+            {...final}
+            covered={covered}
+            pictured={pictured}
+            onAgain={(text) => {
+              desk.intent.current = { tool: "redact", find: text };
+              void desk.go("redact");
+            }}
+          />
+        ),
       });
     });
 
@@ -265,7 +282,7 @@ function Redact({ file, info }: { file: File; info: DocInfo }) {
       ) : (
         <Note>Or drag over names, numbers or pictures on the page.</Note>
       )}
-      <Note>A page with a black box becomes a picture, so nothing is left underneath. Other pages keep their text.</Note>
+      <Note>What is under a box is taken out of the file, not covered.</Note>
     </Layout>
   );
 }
@@ -275,8 +292,52 @@ function Redact({ file, info }: { file: File; info: DocInfo }) {
 interface Checked {
   gone: string[];
   left: { text: string; where: string }[];
-  /** every box is solid black in the new file, and its pages hold no text */
+  /** in the new file every box is solid black and no text stands inside one */
   solid: boolean;
+}
+
+/** The older way: draw the pages, paint the boxes, keep only the picture. */
+async function asPictures(file: File, covered: number[], boxesOn: (page: number) => Box[], pages: number, ctx: JobContext): Promise<Uint8Array> {
+  const pictures = await pagePictures(file, ctx, {
+    scale: 3,
+    quality: 0.95,
+    pages: covered,
+    label: "Blacking out",
+    paint: (canvas, page) => {
+      const g = canvas.getContext("2d")!;
+      g.fillStyle = "#000";
+      for (const b of boxesOn(page)) g.fillRect(b.x * canvas.width, b.y * canvas.height, b.w * canvas.width, b.h * canvas.height);
+    },
+  });
+  const all = Array.from({ length: pages }, (_, i) => (covered.includes(i + 1) ? pictures[covered.indexOf(i + 1)] : { copy: i }));
+  return engine("assemble", { source: await bytesOf(file), pages: all }, ctx.signal);
+}
+
+interface Bookmark {
+  title: string;
+  items: Bookmark[];
+}
+
+/** Text a file carries outside its pages: properties, bookmarks, notes and form values. */
+async function hiddenText(file: File, pages: number): Promise<string> {
+  const doc = await openDoc(file);
+  const out: string[] = [];
+  const { info, metadata } = await doc.getMetadata();
+  for (const v of Object.values(info as Record<string, unknown>)) if (typeof v === "string") out.push(v);
+  if (metadata) out.push(...Object.values(metadata.getAll() as Record<string, unknown>).map(String));
+  const walk = (items: Bookmark[] | null) => {
+    for (const i of items ?? []) {
+      out.push(i.title);
+      walk(i.items);
+    }
+  };
+  walk((await doc.getOutline()) as Bookmark[] | null);
+  for (let n = 1; n <= pages; n++) {
+    for (const a of await (await doc.getPage(n)).getAnnotations()) {
+      for (const v of [a.contentsObj?.str, a.fieldValue, a.alternativeText, a.url]) if (typeof v === "string") out.push(v);
+    }
+  }
+  return out.join("\n");
 }
 
 /** Read the new file from scratch and look for what should be gone. */
@@ -286,17 +347,17 @@ async function prove(next: File, marks: Mark[], covered: number[], boxesOn: (pag
   let solid = true;
   for (const page of covered) {
     ctx.signal.throwIfAborted();
-    if ((await pageWords(next, page)).text.trim()) solid = false;
-    const canvas = await rasterPage(doc, page, { scale: 1 });
+    const words = await pageWords(next, page);
+    const canvas = await rasterPage(doc, page, { scale: 1.5 });
     const g = canvas.getContext("2d")!;
     for (const b of boxesOn(page)) {
+      if (wordsInside(words, b)) solid = false;
       const [w, h] = [Math.max(1, Math.floor(b.w * canvas.width * 0.8)), Math.max(1, Math.floor(b.h * canvas.height * 0.6))];
       const { data } = g.getImageData(Math.round((b.x + b.w * 0.1) * canvas.width), Math.round((b.y + b.h * 0.2) * canvas.height), w, h);
       for (let i = 0; i < data.length; i += 4) if (data[i] + data[i + 1] + data[i + 2] > 150) solid = false;
     }
   }
-  const { info } = await doc.getMetadata();
-  const hidden = Object.values(info as Record<string, unknown>).filter((v) => typeof v === "string").join("\n");
+  const hidden = await hiddenText(next, pages);
   const texts = [...new Map(marks.filter((m) => m.text.length > 2).map((m) => [m.text.toLowerCase(), m.text])).values()];
   const checked: Checked = { gone: [], left: [], solid };
   for (const [i, text] of texts.entries()) {
@@ -304,9 +365,11 @@ async function prove(next: File, marks: Mark[], covered: number[], boxesOn: (pag
     const rule = wordRule(text)!;
     const hits = await findAll(next, pages, [rule], ctx.signal);
     const on = [...new Set(hits.map((h) => h.page))];
-    const inInfo = new RegExp(rule.regex).test(hidden);
-    if (on.length || inInfo) checked.left.push({ text, where: [on.length ? `on page ${on.slice(0, 5).join(", ")}${on.length > 5 ? "…" : ""}` : "", inInfo ? "in the hidden info" : ""].filter(Boolean).join(" and ") });
-    else checked.gone.push(text);
+    const elsewhere = new RegExp(rule.regex).test(hidden);
+    if (on.length || elsewhere) {
+      const where = [on.length ? `on page ${on.slice(0, 5).join(", ")}${on.length > 5 ? "…" : ""}` : "", elsewhere ? "in the hidden info" : ""].filter(Boolean).join(" and ");
+      checked.left.push({ text, where });
+    } else checked.gone.push(text);
   }
   return checked;
 }
@@ -316,27 +379,30 @@ const quoted = (texts: string[]) => {
   return some.join(", ") + (texts.length > 3 ? ` and ${texts.length - 3} more` : "");
 };
 
-function Proof({ gone, left, solid, covered, onAgain }: Checked & { covered: number[]; onAgain: (text: string) => void }) {
-  const pages = covered.length === 1 ? `page ${covered[0]} holds` : `pages ${covered.slice(0, 8).join(", ")}${covered.length > 8 ? "…" : ""} hold`;
+function Proof({ gone, left, solid, covered, pictured, onAgain }: Checked & { covered: number[]; pictured: boolean; onAgain: (text: string) => void }) {
+  const pages = `${covered.length === 1 ? "Page" : "Pages"} ${covered.slice(0, 8).join(", ")}${covered.length > 8 ? "…" : ""}`;
   return (
     <span className="grid gap-3" data-proof>
       <span className="flex gap-2.5 text-foreground">
         <Icon name={solid ? "check" : "triangle-alert"} size={19} className="mt-0.5 shrink-0" />
         <span>
           {solid
-            ? `Checked in the new file: ${pages} no text any more, and every box is solid black.${gone.length ? ` ${quoted(gone)} ${gone.length === 1 ? "is" : "are"} gone.` : ""}`
-            : "Something is still readable under a box in the new file. Do not share it. Undo and try again."}
+            ? `Checked in the new file: nothing can be read under the boxes.${gone.length ? ` ${quoted(gone)} ${gone.length === 1 ? "is" : "are"} gone from the whole file.` : ""}`
+            : "Something can still be read under a box in the new file. Do not share it. Undo and try again."}
         </span>
       </span>
+      {pictured && <span>{pages} {covered.length === 1 ? "is a picture" : "are pictures"} now: pulp could not cut the words out of this PDF. The other text there can’t be selected any more.</span>}
       {left.map((l) => (
         <span key={l.text} className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-2xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-foreground">
           <span className="min-w-0 flex-1">
             “{l.text}” is still {l.where}.
           </span>
-          {l.where.startsWith("on") && (
+          {l.where.startsWith("on") ? (
             <button className="btn btn-tight" onClick={() => onAgain(l.text)}>
               Find it
             </button>
+          ) : (
+            <span className="w-full text-[13.5px] text-muted-foreground">“Remove hidden info” clears the title, author and dates.</span>
           )}
         </span>
       ))}

@@ -53,6 +53,10 @@ tools keeps the document.
 - `lib/engine.ts` calls `lib/engine.worker.ts` (pdf-lib work) and Ghostscript. Aborting the signal
   ends the worker. Throw `Say` for a message already written for the visitor; `explain()`
   translates everything else (both in `lib/say.ts`).
+- `lib/pdf-text.ts` calls the text engine (`public/pdf-text/`, built by `engine/build.sh`, see
+  `engine/README.md`). Only "Change the text" and "Black out parts" load it. When it refuses a file
+  they fall back to covering the words or to turning the page into a picture, and say so.
+  `/licences` credits everything; add new dependencies there.
 - `lib/doc.ts`: one open pdf.js document per file and a cache of drawn pages, shared by all tools.
 - `lib/files.ts` `suggest()`: which next steps a file gets.
 - `lib/keep.ts`: a reload of the same tab finds the files again. The copy in IndexedDB is encrypted

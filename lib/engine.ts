@@ -1,6 +1,7 @@
 // Calls into the PDF worker (engine.worker.ts), plus the Ghostscript worker for
 // making files smaller. Every call takes a signal; aborting ends the worker.
 
+import { workerClient } from "@/lib/worker-client";
 import { runCompress, TARGET_LADDER, type CompressRung, type OpParams, type WorkflowStep, OPS } from "@/lib/ops";
 
 export interface Jobs {
@@ -26,59 +27,8 @@ export interface JobContext {
   progress: (label: string, done?: number) => void;
 }
 
-const stopped = () => new DOMException("Stopped", "AbortError");
-
-let worker: Worker | null = null;
-let nextId = 1;
-
-/** Start the worker while the visitor is still reading, so the first step is quick. */
-export function warmEngine() {
-  worker ??= new Worker(new URL("./engine.worker.ts", import.meta.url), { type: "module" });
-}
-
-export function engine<K extends keyof Jobs>(
-  job: K,
-  args: Jobs[K]["in"],
-  signal?: AbortSignal,
-  onStep?: (done: number, total: number) => void
-): Promise<Jobs[K]["out"]> {
-  return new Promise((resolve, reject) => {
-    if (signal?.aborted) return reject(stopped());
-    warmEngine();
-    const w = worker!;
-    const id = nextId++;
-    const finish = () => {
-      w.removeEventListener("message", onMessage);
-      w.removeEventListener("error", onError);
-      signal?.removeEventListener("abort", onAbort);
-    };
-    const kill = () => {
-      w.terminate();
-      if (worker === w) worker = null;
-    };
-    const onAbort = () => {
-      finish();
-      kill();
-      reject(stopped());
-    };
-    const onError = (e: ErrorEvent) => {
-      finish();
-      kill();
-      reject(new Error(e.message || "The PDF worker stopped."));
-    };
-    const onMessage = ({ data }: MessageEvent) => {
-      if (data.id !== id) return;
-      if (data.total) return onStep?.(data.done, data.total);
-      finish();
-      if (data.error) reject(new Error(data.error));
-      else resolve(data.result);
-    };
-    w.addEventListener("message", onMessage);
-    w.addEventListener("error", onError);
-    signal?.addEventListener("abort", onAbort);
-    w.postMessage({ id, job, args });
-  });
-}
+/** Calls into the PDF worker; `warmEngine` starts it while the visitor is still reading. */
+export const { call: engine, warm: warmEngine } = workerClient<Jobs>(() => new Worker(new URL("./engine.worker.ts", import.meta.url), { type: "module" }));
 
 export const bytesOf = async (file: Blob) => new Uint8Array(await file.arrayBuffer());
 

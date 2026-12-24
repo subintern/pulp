@@ -48,6 +48,9 @@ function Footer() {
       <a className="inline-flex min-h-11 items-center underline decoration-border underline-offset-4 hover:text-foreground" href="https://crush.subintern.com">
         crush, for pictures
       </a>
+      <a className="inline-flex min-h-11 items-center underline decoration-border underline-offset-4 hover:text-foreground" href="/licences">
+        Licences
+      </a>
     </footer>
   );
 }

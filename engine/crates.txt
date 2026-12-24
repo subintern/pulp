@@ -1,0 +1,140 @@
+ab_glyph_rasterizer v0.1.10|Apache-2.0
+adler2 v2.0.1|0BSD OR MIT OR Apache-2.0
+aes v0.9.4|MIT OR Apache-2.0
+aho-corasick v1.1.5|Unlicense OR MIT
+alloc-no-stdlib v2.0.4|BSD-3-Clause
+alloc-stdlib v0.2.4|BSD-3-Clause
+anyhow v1.0.105|MIT OR Apache-2.0
+arrayvec v0.7.8|MIT OR Apache-2.0
+bitflags v2.13.2|MIT OR Apache-2.0
+blake3 v1.8.8|CC0-1.0 OR Apache-2.0 OR Apache-2.0 WITH LLVM-exception
+block-buffer v0.12.1|MIT OR Apache-2.0
+brotli v8.0.4|BSD-3-Clause AND MIT
+brotli-decompressor v5.0.3|BSD-3-Clause/MIT
+bumpalo v3.20.4|MIT OR Apache-2.0
+bytemuck v1.25.2|Zlib OR Apache-2.0 OR MIT
+bytemuck_derive v1.12.1|Zlib OR Apache-2.0 OR MIT
+cfg-if v1.0.5|MIT OR Apache-2.0
+cipher v0.5.2|MIT OR Apache-2.0
+color v0.3.3|Apache-2.0 OR MIT
+const-oid v0.10.3|Apache-2.0 OR MIT
+constant_time_eq v0.6.2|CC0-1.0 OR MIT-0 OR Apache-2.0
+cpubits v0.1.1|MIT OR Apache-2.0
+crc32fast v1.5.6|MIT OR Apache-2.0
+crypto-common v0.2.2|MIT OR Apache-2.0
+digest v0.11.3|MIT OR Apache-2.0
+dyn-clone v1.0.20|MIT OR Apache-2.0
+euclid v0.22.14|MIT OR Apache-2.0
+fastrand v2.5.0|Apache-2.0 OR MIT
+fax v0.3.0|MIT
+fdeflate v0.3.7|MIT OR Apache-2.0
+fearless_simd v0.7.0|Apache-2.0 OR MIT
+fearless_simd v1.3.0|Apache-2.0 OR MIT
+flate2 v1.1.11|MIT OR Apache-2.0
+foldhash v0.2.0|Zlib
+font-types v0.12.7|MIT OR Apache-2.0
+futures-core v0.3.34|MIT OR Apache-2.0
+futures-task v0.3.34|MIT OR Apache-2.0
+futures-util v0.3.34|MIT OR Apache-2.0
+getrandom v0.4.3|MIT OR Apache-2.0
+guillotiere v0.7.0|MIT/Apache-2.0
+harfrust v0.12.0|MIT
+hashbrown v0.17.2|MIT OR Apache-2.0
+hayro-ccitt v0.5.0|Apache-2.0 OR MIT
+hayro-cmap v0.1.1|Apache-2.0 OR MIT
+hayro-font v0.5.0|Apache-2.0 OR MIT
+hayro-interpret v0.9.0|Apache-2.0 OR MIT
+hayro-jbig2 v0.4.0|Apache-2.0 OR MIT
+hayro-jpeg2000 v0.5.0|Apache-2.0 OR MIT
+hayro-postscript v0.2.0|Apache-2.0 OR MIT
+hayro-syntax v0.9.0|Apache-2.0 OR MIT
+hybrid-array v0.4.15|MIT OR Apache-2.0
+inout v0.2.6|MIT OR Apache-2.0
+itoa v1.0.19|MIT OR Apache-2.0
+jbig2enc-rust v0.6.2|MIT AND Apache-2.0
+jpeg-encoder v0.6.1|(MIT OR Apache-2.0) AND IJG
+js-sys v0.3.107|MIT OR Apache-2.0
+kurbo v0.13.1|Apache-2.0 OR MIT
+linebender_resource_handle v0.1.1|Apache-2.0 OR MIT
+log v0.4.35|MIT OR Apache-2.0
+matrixmultiply v0.3.11|MIT/Apache-2.0
+memchr v2.8.3|Unlicense OR MIT
+memmap2 v0.9.12|MIT OR Apache-2.0
+miniz_oxide v0.8.9|MIT OR Zlib OR Apache-2.0
+miniz_oxide v0.9.1|MIT OR Zlib OR Apache-2.0
+moxcms v0.8.1|BSD-3-Clause OR Apache-2.0
+ndarray v0.17.2|MIT OR Apache-2.0
+num-complex v0.4.6|MIT OR Apache-2.0
+num-integer v0.1.47|MIT OR Apache-2.0
+num-traits v0.2.19|MIT OR Apache-2.0
+once_cell v1.21.4|MIT OR Apache-2.0
+peniko v0.6.1|Apache-2.0 OR MIT
+phf v0.13.1|MIT
+phf_generator v0.13.1|MIT
+phf_macros v0.13.1|MIT
+phf_shared v0.13.1|MIT
+pic-scale v0.7.14|BSD-3-Clause OR Apache-2.0
+pin-project-lite v0.2.19|Apache-2.0 OR MIT
+png v0.18.1|MIT OR Apache-2.0
+polycool v0.4.0|MIT OR Apache-2.0
+proc-macro2 v1.0.107|MIT OR Apache-2.0
+pxfm v0.1.30|BSD-3-Clause OR Apache-2.0
+quote v1.0.47|MIT OR Apache-2.0
+rawpointer v0.2.1|MIT/Apache-2.0
+read-fonts v0.41.0|MIT OR Apache-2.0
+read-fonts v0.46.0|MIT OR Apache-2.0
+reader-3d v0.1.0|MIT OR Apache-2.0
+reader-core v0.1.0|MIT OR Apache-2.0
+reader-ops v0.1.0|MIT OR Apache-2.0
+ref-cast v1.0.27|MIT OR Apache-2.0
+ref-cast-impl v1.0.27|MIT OR Apache-2.0
+regex v1.13.2|MIT OR Apache-2.0
+regex-automata v0.4.19|MIT OR Apache-2.0
+regex-syntax v0.8.12|MIT OR Apache-2.0
+rustc-hash v2.1.3|Apache-2.0 OR MIT
+safe_arch v0.7.4|Zlib OR Apache-2.0 OR MIT
+schemars v1.2.3|MIT
+schemars_derive v1.2.3|MIT
+self_cell v1.3.0|Apache-2.0 OR GPL-2.0-only
+serde v1.0.230|MIT OR Apache-2.0
+serde_core v1.0.230|MIT OR Apache-2.0
+serde_derive v1.0.230|MIT OR Apache-2.0
+serde_derive_internals v0.30.0|MIT OR Apache-2.0
+serde_json v1.0.157|MIT OR Apache-2.0
+sha2 v0.11.3|MIT OR Apache-2.0
+simd-adler32 v0.3.10|MIT
+similar v2.7.0|Apache-2.0
+siphasher v1.0.4|MIT OR Apache-2.0
+skrifa v0.49.0|MIT OR Apache-2.0
+slab v0.4.12|MIT
+smallvec v1.16.6|MIT OR Apache-2.0
+stable_deref_trait v1.2.1|MIT OR Apache-2.0
+subsetter v0.2.6|MIT OR Apache-2.0
+syn v2.0.119|MIT OR Apache-2.0
+syn v3.0.10|MIT OR Apache-2.0
+synstructure v0.14.0|MIT
+thiserror v2.0.21|MIT OR Apache-2.0
+thiserror-impl v2.0.21|MIT OR Apache-2.0
+tinyvec v1.13.3|Zlib OR Apache-2.0 OR MIT
+typenum v1.20.1|MIT OR Apache-2.0
+unicode-bidi v0.3.18|MIT OR Apache-2.0
+unicode-ident v1.0.27|(MIT OR Apache-2.0) AND Unicode-3.0
+unicode-linebreak v0.1.5|Apache-2.0
+unicode-normalization v0.1.26|(MIT OR Apache-2.0) AND Unicode-3.0
+vello_common v0.3.0|Apache-2.0 OR MIT
+vello_cpu v0.3.0|Apache-2.0 OR MIT
+wasm-bindgen v0.2.130|MIT OR Apache-2.0
+wasm-bindgen-macro v0.2.130|MIT OR Apache-2.0
+wasm-bindgen-macro-support v0.2.130|MIT OR Apache-2.0
+wasm-bindgen-shared v0.2.130|MIT OR Apache-2.0
+web-time v1.1.0|MIT OR Apache-2.0
+wide v0.7.33|Zlib OR Apache-2.0 OR MIT
+yoke v0.8.4|Unicode-3.0
+yoke-derive v0.8.4|Unicode-3.0
+zerofrom v0.1.8|Unicode-3.0
+zerofrom-derive v0.1.8|Unicode-3.0
+zeroize v1.9.2|Apache-2.0 OR MIT
+zlib-rs v0.6.9|Zlib
+zmij v1.0.23|MIT
+zune-core v0.5.3|MIT OR Apache-2.0 OR Zlib
+zune-jpeg v0.5.15|MIT OR Apache-2.0 OR Zlib

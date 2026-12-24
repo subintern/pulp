@@ -59,7 +59,7 @@ It's designed to be **agent-legible**: `--help` is the entire contract, read com
 
 ## Licensing
 
-Compression is backed by a Ghostscript WASM build, which is AGPL-licensed. The RC4-128 PDF encryption handler and the PII scanner are hand-written TypeScript.
+Compression is backed by a Ghostscript WASM build, which is AGPL-licensed. Text editing and redaction in the browser use a WASM build of [reader-ops](https://github.com/anomalyco/darkline) (MIT or Apache-2.0, © 2026 Anomaly); its notices are in `engine/` and at `/licences`. The RC4-128 PDF encryption handler and the PII scanner are hand-written TypeScript.
 
 ## Limits
 
@@ -67,7 +67,8 @@ Worth knowing before you trust it with something important:
 
 - **`encrypt` is RC4-128** (the PDF spec's standard r3 handler). It deters casual opening; it is not protection against a determined attacker.
 - **Three CLI commands need local executables:** `compress` needs Ghostscript, `ocr` needs Tesseract, and `word-to-pdf` needs LibreOffice. Every other command ships in the Bun package/binary.
-- **`edit-text` is an overlay edit**, matching the web tool: it works best on white backgrounds and standard fonts. `redact`, by contrast, rasterizes touched pages so covered text is permanently absent.
+- **`pulp edit-text` (CLI) is an overlay edit**: it covers the old words with white, so they stay in the file. The web tool changes the text itself and only falls back to an overlay, with a note, when it can't.
+- **`redact` removes what is under a box.** The CLI turns touched pages into pictures; the web tool takes the words and pixels out and keeps the rest of the page as text, then reads the saved file again to check.
 - **`share` stays web-only** because it is an interactive WebRTC session between two people, not a file transformation.
 
 ## Layout

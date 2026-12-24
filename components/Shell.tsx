@@ -11,7 +11,7 @@ import { OPENS_EMPTY } from "./Workspace";
 export function Shell({ children, footer }: { children: ReactNode; footer: ReactNode }) {
   const { file, arrival } = useDesk();
   const slug = usePathname().slice(1);
-  const working = (file && !arrival) || OPENS_EMPTY.has(slug);
+  const working = slug !== "licences" && ((file && !arrival) || OPENS_EMPTY.has(slug));
   return (
     <div className={working ? "desk" : "flex min-h-dvh flex-col"}>
       <Top />

@@ -24,7 +24,7 @@ self.addEventListener("activate", (event) => {
 });
 
 // cache-first for the heavy static assets that make the tools work offline
-const STATIC = /\/_next\/static\/|\.(?:js|mjs|css|woff2?|wasm)$|\/(?:gs-worker|pdf\.worker|background-worker)/;
+const STATIC = /\/_next\/static\/|\.(?:js|mjs|css|woff2?|wasm|ttf\.z)$|\/(?:gs-worker|pdf\.worker|background-worker)/;
 
 self.addEventListener("fetch", (event) => {
   const { request } = event;

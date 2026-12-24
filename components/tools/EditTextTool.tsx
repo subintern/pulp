@@ -10,6 +10,8 @@ import { Note } from "@/components/ui";
 import type { DocInfo } from "@/lib/files";
 import { loadPdfjs } from "@/lib/pdf";
 import { bytesOf, engine } from "@/lib/engine";
+import { pdfText, warmPdfText } from "@/lib/pdf-text";
+import { Say } from "@/lib/say";
 import { openDoc } from "@/lib/doc";
 import { tool } from "@/lib/tools";
 
@@ -17,23 +19,22 @@ interface Run {
   id: string;
   page: number;
   text: string;
-  /** start of the line in PDF points */
-  x: number;
-  y: number;
-  size: number;
-  width: number;
-  font: "sans" | "serif" | "mono";
   /** where it shows, as fractions of the page */
   box: { left: number; top: number; width: number; height: number };
+  size: number;
+  /** the page's own font as pdf.js loaded it, for typing */
+  family: string;
+  /** the line for the text engine; without it only the older way can change this text */
+  line?: number;
+  /** start of the line in PDF points, for the older way */
+  old: { x: number; y: number; size: number; width: number; font: "sans" | "serif" | "mono" };
 }
-
-const FACES = { sans: "Helvetica, Arial, sans-serif", serif: "Times, 'Times New Roman', serif", mono: "Courier, 'Courier New', monospace" };
 
 export function EditTextTool() {
   return <Workspace slug="edit-text">{({ file, info }) => (info ? <EditText file={file} info={info} /> : <Layout stage={<Pages file={file} />}><PanelHead slug="edit-text" /></Layout>)}</Workspace>;
 }
 
-/** The lines of a page. PDFs often store one line in pieces; they are joined here. */
+/** The lines pdf.js sees. PDFs often store one line in pieces; they are joined here. */
 async function readRuns(file: File, page: number): Promise<Run[]> {
   const pdfjs = await loadPdfjs();
   const pg = await (await openDoc(file)).getPage(page + 1);
@@ -44,24 +45,60 @@ async function readRuns(file: File, page: number): Promise<Run[]> {
     if (!("str" in it) || !it.str.trim()) continue;
     const t = it.transform as number[];
     const size = Math.hypot(t[0], t[1]);
-    const family = styles[it.fontName]?.fontFamily;
-    const font = family === "monospace" ? "mono" : family === "serif" ? "serif" : "sans";
+    const generic = styles[it.fontName]?.fontFamily ?? "sans-serif";
     const last = runs.at(-1);
-    const gap = last ? t[4] - (last.x + last.width) : 0;
-    if (last && t[1] === 0 && Math.abs(last.y - t[5]) < 0.5 && Math.abs(last.size - size) < 0.1 && last.font === font && gap > -size * 0.3 && gap < size * 1.2) {
+    const gap = last ? t[4] - (last.old.x + last.old.width) : 0;
+    if (last && t[1] === 0 && Math.abs(last.old.y - t[5]) < 0.5 && Math.abs(last.size - size) < 0.1 && gap > -size * 0.3 && gap < size * 1.2) {
       last.text += (gap > size * 0.15 && !last.text.endsWith(" ") && !it.str.startsWith(" ") ? " " : "") + it.str;
-      last.width = t[4] + it.width - last.x;
-      last.box.width = last.width / vp.width;
+      last.old.width = t[4] + it.width - last.old.x;
+      last.box.width = last.old.width / vp.width;
       continue;
     }
     const d = pdfjs.Util.transform(vp.transform, t) as number[];
     const height = Math.hypot(d[2], d[3]);
     runs.push({
-      id: `${page}:${i}`, page, text: it.str, x: t[4], y: t[5], size, width: it.width, font,
+      id: `${page}:${i}`, page, text: it.str, size,
       box: { left: d[4] / vp.width, top: (d[5] - height) / vp.height, width: it.width / vp.width, height: (height * 1.22) / vp.height },
+      family: `"${it.fontName}", ${generic}`,
+      old: { x: t[4], y: t[5], size, width: it.width, font: generic === "monospace" ? "mono" : generic === "serif" ? "serif" : "sans" },
     });
   }
   return runs;
+}
+
+/** The same lines, tied to the text engine's where it knows them. */
+async function readLines(file: File, page: number, [w, h]: [number, number]): Promise<{ runs: Run[]; fixed: number }> {
+  const seen = await readRuns(file, page);
+  let lines;
+  try {
+    lines = await pdfText("lines", { bytes: await bytesOf(file), page });
+  } catch {
+    return { runs: seen, fixed: 0 }; // the older way still works on this file
+  }
+  const runs: Run[] = [];
+  let fixed = 0;
+  for (const l of lines) {
+    if (l.blocked) {
+      fixed++;
+      continue;
+    }
+    const [x0, y0, x1, y1] = l.rect;
+    const box = { left: x0 / w, top: y0 / h, width: (x1 - x0) / w, height: (y1 - y0) / h };
+    const middle = box.top + box.height / 2;
+    const twin = seen.find((r) => middle > r.box.top && middle < r.box.top + r.box.height && Math.abs(r.box.left - box.left) < 0.02);
+    if (twin) runs.push({ ...twin, id: `${page}:line${l.id}`, text: l.text.trimEnd(), box, size: l.size, line: l.id });
+  }
+  return { runs, fixed };
+}
+
+/** The engine's reason, out of the JSON it wraps around a failed edit. */
+function refusal(e: unknown): string {
+  const m = (e as Error).message ?? "";
+  try {
+    return String((JSON.parse(m) as { why: string }).why);
+  } catch {
+    return m;
+  }
 }
 
 function EditText({ file, info }: { file: File; info: DocInfo }) {
@@ -76,16 +113,21 @@ function EditText({ file, info }: { file: File; info: DocInfo }) {
   });
   const [at, setAt] = useState((picked?.page ?? 1) - 1);
   const [runs, setRuns] = useState<Run[] | null>(null);
+  const [fixed, setFixed] = useState(0);
   const [edits, setEdits] = useState<Map<string, { run: Run; text: string }>>(new Map());
 
   useEffect(() => {
     let live = true;
     setRuns(null);
-    void readRuns(file, at).then((r) => live && setRuns(r));
+    void readLines(file, at, info.sizes[at]).then((r) => {
+      if (!live) return;
+      setRuns(r.runs);
+      setFixed(r.fixed);
+    });
     return () => {
       live = false;
     };
-  }, [file, at]);
+  }, [file, at, info]);
 
   useEffect(() => {
     if (!picked || !runs || at !== picked.page - 1) return;
@@ -103,9 +145,31 @@ function EditText({ file, info }: { file: File; info: DocInfo }) {
 
   const run = () =>
     job.start(async (ctx) => {
-      const list = [...edits.values()].map(({ run: r, text }) => ({ page: r.page, x: r.x, y: r.y, size: r.size, width: r.width, font: r.font, text }));
-      const bytes = await engine("retype", { bytes: await bytesOf(file), edits: list }, ctx.signal);
-      desk.commit(new File([bytes as BlobPart], file.name, { type: "application/pdf" }), { slug: "edit-text", edit: "edit-text", title: `${list.length} ${list.length === 1 ? "line" : "lines"} changed` });
+      const list = [...edits.values()];
+      const bytes = await bytesOf(file);
+      ctx.progress("Changing the text");
+      let next: Uint8Array | null = null;
+      let note = "";
+      if (list.every((e) => e.run.line !== undefined)) {
+        try {
+          const done = await pdfText("edit", { bytes, edits: list.map((e) => ({ page: e.run.page, index: e.run.line!, text: e.text })) }, ctx.signal);
+          next = done.bytes;
+          const other = done.report.edits.flatMap((e) => e.otherFonts);
+          if (other.length) {
+            const letters = [...new Set(other.flatMap((o) => [...o.chars]))].filter((c) => c.trim());
+            note = `The PDF’s own font has no ${letters.slice(0, 8).map((c) => `“${c}”`).join(", ")}${letters.length > 8 ? " and others" : ""}, so a look-alike, ${[...new Set(other.map((o) => o.font))].join(" and ")}, was used for ${letters.length === 1 ? "it" : "those"}.`;
+          }
+        } catch (e) {
+          ctx.signal.throwIfAborted();
+          const missing = /^(.*) isn't in this text's font/.exec(refusal(e))?.[1].replace(/^invalid_argument: /, "");
+          if (missing) throw new Say(`No font here has ${missing}. Use other letters.`);
+        }
+      }
+      if (!next) {
+        next = await engine("retype", { bytes, edits: list.map(({ run: r, text }) => ({ page: r.page, ...r.old, text })) }, ctx.signal);
+        note = "pulp could not change the text itself in this PDF, so it covered the old words with white and printed the new ones on top. The old words are still inside the file. To take them out, black them out.";
+      }
+      desk.commit(new File([next as BlobPart], file.name, { type: "application/pdf" }), { slug: "edit-text", edit: "edit-text", title: `${list.length} ${list.length === 1 ? "line" : "lines"} changed`, note: note || undefined });
     });
 
   return (
@@ -137,7 +201,7 @@ function EditText({ file, info }: { file: File; info: DocInfo }) {
                     width: `${Math.max(r.box.width * (now === r.text ? 1.01 : Math.max(1.02, now.length / Math.max(1, r.text.length) + 0.08)), 0.02) * 100}%`,
                     height: `${r.box.height * 100}%`,
                     fontSize: `${(r.size / w) * 100}cqw`,
-                    fontFamily: FACES[r.font],
+                    fontFamily: r.family,
                   }}
                 />
               );
@@ -154,7 +218,10 @@ function EditText({ file, info }: { file: File; info: DocInfo }) {
           <ToolRow card tool={tool("ocr")} />
         </>
       ) : (
-        <Note>Changed lines are printed in Helvetica, Times or Courier on white, whichever is closest. They look best on a plain page.</Note>
+        <Note>
+          Click a line and type. It keeps its own font and place.
+          {fixed > 0 && ` ${fixed} ${fixed === 1 ? "line" : "lines"} on this page can’t be changed: the font does not say which letters it holds.`}
+        </Note>
       )}
       {edits.size > 0 && (
         <button className="btn w-fit" onClick={() => setEdits(new Map())}>

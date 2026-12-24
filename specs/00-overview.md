@@ -28,6 +28,8 @@ The three that are not thin wrappers:
   target-size mode that walks a 6-step quality ladder until the output fits.
 - **Encryption is a hand-written PDF Standard Security Handler R3** (MD5 + RC4
   128-bit) on top of pdf-lib's object model — pdf-lib itself can't encrypt.
+- **Changing and removing text** uses `public/pdf-text/`, a WebAssembly build of reader-ops (MIT or
+  Apache-2.0) that edits the page content itself. `engine/README.md` has the build and a comparison.
 - **Privacy scanner**: pdf.js text extraction + an India-aware PII regex table
   (Aadhaar, PAN, passport, Luhn-validated cards, bank a/c with keyword context,
   IFSC, GST, phone, email, IP, DOB) + metadata findings + invisible-text-layer
