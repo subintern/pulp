@@ -24,7 +24,8 @@ export async function pagePictures(
     ctx.progress(`${label}, page ${i + 1} of ${list.length}`, i / list.length);
     const canvas = await rasterPage(doc, n, { scale });
     paint?.(canvas, n);
-    out.push({ jpeg: await encodeCanvas(canvas, "image/jpeg", quality), width: canvas.width / scale, height: canvas.height / scale });
+    out.push({ width: canvas.width / scale, height: canvas.height / scale, jpeg: await encodeCanvas(canvas, "image/jpeg", quality) });
+    canvas.width = canvas.height = 0; // Safari is slow to free the pixels of a canvas nobody holds
   }
   ctx.signal.throwIfAborted();
   return out;
