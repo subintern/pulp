@@ -6,7 +6,7 @@ import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
 import { rowsToPdf } from "@/lib/table-pdf";
-import { openPdf } from "./pdf-runtime.ts";
+import { loadHeadlessPdfjs, openPdf } from "./pdf-runtime.ts";
 import { DEFAULT_MAX_PARALLEL, mapPool } from "./concurrency.ts";
 
 export async function repairPdf(bytes: Uint8Array): Promise<Uint8Array> {
@@ -236,7 +236,9 @@ export async function excelToPdf(bytes: Uint8Array, sheetName?: string): Promise
 
 interface PositionedText {
   x: number;
+  /** counted up the page, as shown */
   y: number;
+  width: number;
   height: number;
   text: string;
 }
@@ -245,15 +247,19 @@ async function positionedPageText(
   doc: Awaited<ReturnType<typeof openPdf>>,
   pageNumber: number
 ): Promise<PositionedText[]> {
+  const { Util } = await loadHeadlessPdfjs();
   const page = await doc.getPage(pageNumber);
+  const shown = page.getViewport({ scale: 1 }).transform;
   const content = await page.getTextContent();
   const items: PositionedText[] = [];
   for (const item of content.items) {
     if (!("str" in item) || !item.str.trim()) continue;
     const transform = item.transform as number[];
+    const [, , , , x, y] = Util.transform(shown, transform) as number[];
     items.push({
-      x: transform[4]!,
-      y: transform[5]!,
+      x: x!,
+      y: -y!,
+      width: item.width as number,
       height: Math.hypot(transform[0]!, transform[1]!),
       text: item.str,
     });
@@ -261,13 +267,13 @@ async function positionedPageText(
   return items;
 }
 
-function rowsFromPositionedText(items: PositionedText[]): string[][] {
+function rowsFromPositionedText(items: PositionedText[]): PositionedText[][] {
   const sorted = [...items].sort((a, b) => b.y - a.y || a.x - b.x);
-  const rows: string[][] = [];
+  const rows: PositionedText[][] = [];
   let currentY: number | null = null;
   let row: PositionedText[] = [];
   const flush = () => {
-    if (row.length) rows.push(row.sort((a, b) => a.x - b.x).map((cell) => cell.text.trim()));
+    if (row.length) rows.push(row.sort((a, b) => a.x - b.x));
     row = [];
   };
   for (const item of sorted) {
@@ -287,6 +293,18 @@ function rowsFromPositionedText(items: PositionedText[]): string[][] {
   return rows;
 }
 
+/** The pieces of a line as one text, with a space where the page shows one. */
+function lineText(row: PositionedText[]): string {
+  return row
+    .map((cell, i) => {
+      const before = row[i - 1];
+      return (before && cell.x - before.x - before.width > cell.height * 0.15 ? " " : "") + cell.text;
+    })
+    .join("")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 export async function pdfToExcel(
   bytes: Uint8Array,
   maxParallel = DEFAULT_MAX_PARALLEL
@@ -295,7 +313,7 @@ export async function pdfToExcel(
   const pdf = await openPdf(bytes);
   const pageNumbers = Array.from({ length: pdf.numPages }, (_, index) => index + 1);
   const pageRows = await mapPool(pageNumbers, maxParallel, async (page) =>
-    rowsFromPositionedText(await positionedPageText(pdf, page))
+    rowsFromPositionedText(await positionedPageText(pdf, page)).map((row) => row.map((cell) => cell.text.trim()))
   );
   const workbook = XLSX.utils.book_new();
   for (let index = 0; index < pageRows.length; index++) {
@@ -316,7 +334,7 @@ export async function pdfToWord(
   const pageNumbers = Array.from({ length: pdf.numPages }, (_, index) => index + 1);
   const pageLines = await mapPool(pageNumbers, maxParallel, async (page) =>
     rowsFromPositionedText(await positionedPageText(pdf, page))
-      .map((row) => row.join("").replace(/\s+/g, " ").trim())
+      .map(lineText)
       .filter(Boolean)
   );
   const paragraphs: InstanceType<typeof docx.Paragraph>[] = [];
