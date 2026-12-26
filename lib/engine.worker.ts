@@ -236,15 +236,18 @@ const handlers: Handlers = {
     for (const e of edits) {
       let font = fonts.get(e.font);
       if (!font) fonts.set(e.font, (font = await doc.embedFont(faces[e.font])));
-      // cover the old words with white, then write the new ones on the same line
+      // cover the old words with white, then write the new ones on the same line, whichever way it runs
+      const rotate = degrees(e.angle);
+      const [cos, sin] = [Math.cos((e.angle * Math.PI) / 180), Math.sin((e.angle * Math.PI) / 180)];
       pages[e.page].drawRectangle({
-        x: e.x - 1,
-        y: e.y - e.size * 0.25,
+        x: e.x - cos + sin * e.size * 0.25,
+        y: e.y - sin - cos * e.size * 0.25,
         width: Math.max(e.width, font.widthOfTextAtSize(e.text, e.size)) + 2,
         height: e.size * 1.3,
+        rotate,
         color: rgb(1, 1, 1),
       });
-      if (e.text) pages[e.page].drawText(e.text, { x: e.x, y: e.y, size: e.size, font, color: rgb(0, 0, 0) });
+      if (e.text) pages[e.page].drawText(e.text, { x: e.x, y: e.y, size: e.size, rotate, font, color: rgb(0, 0, 0) });
     }
     return doc.save();
   },

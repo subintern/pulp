@@ -15,7 +15,7 @@ export interface Jobs {
   metadata: { in: { bytes: Uint8Array }; out: [string, string][] };
   photos: { in: { files: File[]; scan?: { gray: boolean; brightness: number; contrast: number } }; out: Uint8Array };
   assemble: { in: { pages: { jpeg: Uint8Array; width: number; height: number }[] }; out: Uint8Array };
-  retype: { in: { bytes: Uint8Array; edits: { page: number; x: number; y: number; size: number; width: number; text: string; font: "sans" | "serif" | "mono" }[] }; out: Uint8Array };
+  retype: { in: { bytes: Uint8Array; edits: { page: number; x: number; y: number; /** degrees the line runs at on the unturned page */ angle: number; size: number; width: number; text: string; font: "sans" | "serif" | "mono" }[] }; out: Uint8Array };
   /** a transparent picture at spots given as fractions of the page as shown: x, y are its middle */
   place: { in: { bytes: Uint8Array; png: Uint8Array; spots: { page: number; x: number; y: number; w: number; h: number }[] }; out: Uint8Array };
   table: { in: { rows: string[][] }; out: Uint8Array };

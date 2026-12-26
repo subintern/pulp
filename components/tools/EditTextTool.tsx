@@ -26,8 +26,8 @@ interface Run {
   family: string;
   /** the line for the text engine; without it only the older way can change this text */
   line?: number;
-  /** start of the line in PDF points, for the older way */
-  old: { x: number; y: number; size: number; width: number; font: "sans" | "serif" | "mono" };
+  /** start of the line in PDF points and the degrees it runs at, for the older way */
+  old: { x: number; y: number; angle: number; size: number; width: number; font: "sans" | "serif" | "mono" };
 }
 
 export function EditTextTool() {
@@ -60,7 +60,7 @@ async function readRuns(file: File, page: number): Promise<Run[]> {
       id: `${page}:${i}`, page, text: it.str, size,
       box: { left: d[4] / vp.width, top: (d[5] - height) / vp.height, width: it.width / vp.width, height: (height * 1.22) / vp.height },
       family: `"${it.fontName}", ${generic}`,
-      old: { x: t[4], y: t[5], size, width: it.width, font: generic === "monospace" ? "mono" : generic === "serif" ? "serif" : "sans" },
+      old: { x: t[4], y: t[5], angle: (Math.atan2(t[1], t[0]) * 180) / Math.PI, size, width: it.width, font: generic === "monospace" ? "mono" : generic === "serif" ? "serif" : "sans" },
     });
   }
   return runs;
