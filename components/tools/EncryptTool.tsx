@@ -23,6 +23,7 @@ export function PasswordInput({ id, value, onChange, onEnter, autoFocus }: { id:
         type={shown ? "text" : "password"}
         autoComplete="new-password"
         autoCapitalize="off"
+        autoCorrect="off"
         spellCheck={false}
         autoFocus={autoFocus}
         value={value}

@@ -315,6 +315,7 @@ function Result({ done }: { done: Done }) {
   if (desk.wanted) next.unshift({ slug: desk.wanted, why: "where you were" });
   const back = !!out || !desk.canUndo;
   const locked = desk.canUndo && desk.edits.at(-1) === "encrypt";
+  const [password, setPassword] = useState("");
 
   const save = async () => {
     if (!out) return desk.save();
@@ -377,7 +378,14 @@ function Result({ done }: { done: Done }) {
           <Icon name={back ? "arrow-left" : "undo-2"} size={17} />
           {back ? "Back" : "Undo"}
         </button>
+        {locked && (
+          <button className="btn" onClick={async () => setPassword(password ? "" : ((await import("@/lib/doc")).passwordOf(file) ?? ""))}>
+            <Icon name={password ? "eye-off" : "eye"} size={17} />
+            {password ? "Hide the password" : "Show the password"}
+          </button>
+        )}
       </div>
+      {password && <p className="whitespace-pre-wrap break-all font-mono text-[15px]">{password}</p>}
       {!locked && next.length > 0 && (
         <div className="grid gap-2">
           <h2 className="mt-2 font-display text-[17px] font-bold">Next</h2>
