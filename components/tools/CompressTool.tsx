@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { useDesk, useKept } from "@/components/Desk";
 import { Pages } from "@/components/Pages";
-import { Act, Layout, PanelHead, useJob, Workspace } from "@/components/Workspace";
+import { Act, Layout, PanelHead, useJob, Workspace, type Ready } from "@/components/Workspace";
 import { Field, Note, Picks, Segment } from "@/components/ui";
 import { openDoc } from "@/lib/doc";
 import { formatSize } from "@/lib/pdf";
@@ -13,7 +13,7 @@ import { Say } from "@/lib/say";
 import { isSigned } from "./EncryptTool";
 
 export function CompressTool() {
-  return <Workspace slug="compress">{({ file }) => <Compress file={file} />}</Workspace>;
+  return <Workspace slug="compress">{(r) => <Compress {...r} />}</Workspace>;
 }
 
 /** What a smaller copy cannot keep, for the visitor to read before and after; empty when there is nothing. */
@@ -34,7 +34,7 @@ async function losses(file: File): Promise<string> {
   return lost.length ? `The smaller copy loses ${new Intl.ListFormat("en-GB").format(lost)}.` : "";
 }
 
-function Compress({ file }: { file: File }) {
+function Compress({ file, info }: Ready) {
   const desk = useDesk();
   const job = useJob();
   const [mode, setMode] = useKept<"level" | "target">("compress.mode", "level");
@@ -69,6 +69,7 @@ function Compress({ file }: { file: File }) {
         );
       }
       const missed = mode === "target" && out.length > target;
+      const parts = Math.ceil(out.length / target);
       const lose = await losses(file);
       ctx.signal.throwIfAborted();
       desk.commit(new File([out as BlobPart], file.name, { type: "application/pdf" }), {
@@ -76,7 +77,7 @@ function Compress({ file }: { file: File }) {
         edit: "compress",
         title: `${Math.round((1 - out.length / file.size) * 100)}% smaller`,
         sizes: [file.size, out.length],
-        note: [missed && `This is the smallest pulp can make it, still over ${mb} MB. Splitting it in two would get you there.`, lose].filter(Boolean).join(" ") || undefined,
+        note: [missed && `This is the smallest pulp can make it, still over ${mb} MB.${info && info.pages >= parts ? ` Splitting it into ${parts} or more parts could get you there.` : ""}`, lose].filter(Boolean).join(" ") || undefined,
       });
     });
 
