@@ -145,6 +145,18 @@ export function drawPage(file: File, page: number, px: number, wanted: () => boo
   });
 }
 
+/** Let go of a file that is no longer open: its pdf.js document and its drawn pages. */
+export function closeDoc(file: File) {
+  const open = docs.get(file);
+  docs.delete(file);
+  open?.then(async (d) => { await infos.get(file); await d.destroy(); }).catch(() => {});
+  for (const [k, c] of drawn) {
+    if (!k.startsWith(`${fileId(file)}:`)) continue;
+    drawn.delete(k);
+    area -= c.width * c.height;
+  }
+}
+
 /** Draw one page to a fresh canvas, by scale (1 = 72 dpi) or by width. */
 export async function rasterPage(doc: PDFDocumentProxy, n: number, size: { scale: number } | { width: number }) {
   const page = await doc.getPage(n);

@@ -150,6 +150,9 @@ const LOOKS_SAME = new Set(["encrypt", "inspect", "repair"]);
 const EMPTY: Table = { docs: [], active: 0 };
 const NIGHT = "pulp-night";
 
+/** The file of a tab and every one Undo can bring back. */
+const filesOf = (d: Doc): File[] => [d.file, ...d.past.flatMap((p) => ("docs" in p ? p.docs.flatMap(filesOf) : [p.file]))];
+
 export function Desk({ children }: { children: ReactNode }) {
   const router = useRouter();
   const slug = usePathname().slice(1);
@@ -393,6 +396,20 @@ export function Desk({ children }: { children: ReactNode }) {
     const t = setInterval(store, 60 * 60 * 1000);
     return () => clearInterval(t);
   }, [table, settled]);
+
+  // what no tab and no Undo needs any more leaves the memory
+  const held = useRef<File[]>([]);
+  useEffect(() => {
+    const now = table.docs.flatMap(filesOf);
+    const gone = held.current.filter((f) => !now.includes(f));
+    held.current = now;
+    if (!gone.length) return;
+    for (const [key, v] of kept) {
+      if (gone.some((f) => key.endsWith(`.${fileId(f)}`))) kept.delete(key);
+      else if (Array.isArray(v)) kept.set(key, v.filter((x) => !gone.includes(x.file)));
+    }
+    void import("@/lib/doc").then((m) => gone.forEach(m.closeDoc)).catch(() => {}); // not loaded: nothing to close
+  }, [table.docs]);
 
   // drop and paste work anywhere on any page
   useEffect(() => {
