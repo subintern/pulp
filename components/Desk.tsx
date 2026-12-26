@@ -468,13 +468,16 @@ export function Desk({ children }: { children: ReactNode }) {
     return () => stop.abort();
   }, [open, toast]);
 
-  // the worker that edits PDFs starts once the pages are on screen
+  // once the pages are on screen: the worker that edits PDFs, and every tool's page for when the connection drops
   const opened = files.length > 0 && !arrival;
   useEffect(() => {
     if (!opened) return;
-    const t = setTimeout(() => void import("@/lib/engine").then((m) => m.warmEngine()).catch(() => {}), 1200); // offline: the tool reports it if it matters
+    const t = setTimeout(() => {
+      void import("@/lib/engine").then((m) => m.warmEngine()).catch(() => {}); // offline: the tool reports it if it matters
+      for (const t of TOOLS) router.prefetch(`/${t.slug}`);
+    }, 1200);
     return () => clearTimeout(t);
-  }, [opened]);
+  }, [opened, router]);
 
   const edits = doc?.edits ?? [];
   const unsaved = !!doc && edits.length > 0 && doc.saved !== file;
