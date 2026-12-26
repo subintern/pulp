@@ -95,7 +95,7 @@ export function toolMetadata(slug: string): Metadata {
 /** Things people look for that pulp does not do, with the closest tool. */
 const MISSING: { words: string[]; say: string; slug: string; why: string }[] = [
   { words: ["fill", "form", "forms", "checkbox"], say: "pulp can’t fill in form fields yet.", slug: "edit-text", why: "You can change text that is already on the page:" },
-  { words: ["highlight", "annotate", "comment", "comments", "draw", "note"], say: "pulp can’t highlight or comment yet.", slug: "edit-text", why: "The closest is changing the text itself:" },
+  { words: ["highlight", "annotate", "comment", "comments", "note"], say: "pulp can’t highlight or comment yet.", slug: "edit-text", why: "The closest is changing the text itself:" },
   { words: ["translate", "translation", "language"], say: "pulp can’t translate.", slug: "extract-text", why: "Copy the text out, then paste it into a translator:" },
   { words: ["summary", "summarise", "summarize", "ai", "chat", "ask"], say: "pulp can’t summarise.", slug: "extract-text", why: "Copy the text out and use it where you like:" },
   { words: ["searchable"], say: "pulp can’t make a scan searchable yet.", slug: "ocr", why: "You can get its text as a separate file:" },
