@@ -1,5 +1,6 @@
 // Encrypted reload snapshots. Browsers can copy sessionStorage into a duplicate
-// tab or restore it with a closed tab, so only a reload may use an existing key.
+// tab or restore it with a closed tab, so only a reload may use an existing key,
+// or a move to another tool that became a full page load.
 
 import { originals } from "@/lib/files";
 
@@ -33,6 +34,7 @@ interface Row {
 const KEY = "pulp-tab";
 const LIMIT = 200 * 1024 * 1024;
 const DAY = 24 * 60 * 60 * 1000;
+const MOVE = "pulp-move";
 
 const available = () => typeof indexedDB !== "undefined" && typeof crypto !== "undefined" && !!crypto.subtle;
 
@@ -107,10 +109,19 @@ export async function keep({ docs, active }: { docs: (State & { past: (State | {
   if (current === revision) await store("readwrite", (s) => s.put(row));
 }
 
+/** Without a connection, or after an update, moving to another tool loads the whole page: that load finds the files too. */
+export function moving(on: boolean) {
+  try {
+    if (on) sessionStorage.setItem(MOVE, String(Date.now()));
+    else sessionStorage.removeItem(MOVE);
+  } catch { /* storage is optional */ }
+}
+
 export async function restoreKept(): Promise<Kept | null> {
   if (!available()) return null;
   const navigation = performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined;
-  if (navigation?.type !== "reload") sessionStorage.removeItem(KEY);
+  const moved = Date.now() - Number(sessionStorage.getItem(MOVE)) < 10 * 60 * 1000;
+  if (navigation?.type !== "reload" && !moved) sessionStorage.removeItem(KEY);
   const own = await tab(false);
   const expired = await store("readonly", (s) => s.index("at").getAllKeys(IDBKeyRange.upperBound(Date.now() - DAY)));
   for (const id of expired) if (id !== own?.id) await store("readwrite", (s) => s.delete(id));

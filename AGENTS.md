@@ -62,7 +62,8 @@ tools keeps the document.
   `/licences` credits everything; add new dependencies there.
 - `lib/doc.ts`: one open pdf.js document per file and a cache of drawn pages, shared by all tools.
 - `lib/files.ts` `suggest()`: which next steps a file gets.
-- `lib/keep.ts`: a reload of the same tab finds the files again. The copy in IndexedDB is encrypted
+- `lib/keep.ts`: a reload of the same tab, or a move to another tool that became a full page load
+  (no connection, new version), finds the files again. The copy in IndexedDB is encrypted
   with a key in sessionStorage, so it is unreadable once the tab is closed.
 - `public/` files have no hash in their names: raise `VERSION` in `public/sw.js` when one changes.
 

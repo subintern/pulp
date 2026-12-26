@@ -17,7 +17,7 @@ import {
 } from "react";
 import Bot from "./Bot";
 import { download } from "@/lib/pdf";
-import { keep, restoreKept } from "@/lib/keep";
+import { keep, moving, restoreKept } from "@/lib/keep";
 import { ACCEPT, baseName, fileId, kindOf, type DocInfo } from "@/lib/files";
 import { explain } from "@/lib/say";
 import type { Hit } from "@/lib/text";
@@ -345,6 +345,7 @@ export function Desk({ children }: { children: ReactNode }) {
       if ((await settle()) === false) return;
       setDone(null);
       setToast(null);
+      moving(true);
       router.push(`/${to}`);
     },
     [router, settle]
@@ -369,7 +370,7 @@ export function Desk({ children }: { children: ReactNode }) {
   const pick = useCallback(() => input.current?.click(), []);
   const dismiss = useCallback(() => setDone(null), []);
 
-  // a reload of this tab finds the files again
+  // a reload of this tab finds the files again, and so does a move that became one
   const settled = useRef(false);
   useEffect(() => {
     restoreKept()
@@ -379,6 +380,7 @@ export function Desk({ children }: { children: ReactNode }) {
       .catch(() => {}) // unreadable copy: start empty
       .finally(() => (settled.current = true));
   }, []);
+  useEffect(() => moving(false), [slug]); // arrived; after the look above, which needs to know
   useEffect(() => {
     if (!settled.current && !table.docs.length) return;
     void keep(table).catch(() => {}); // storage full or blocked: only the reload safety is lost
