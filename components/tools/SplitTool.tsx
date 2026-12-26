@@ -1,12 +1,11 @@
 "use client";
 
-import { useState } from "react";
 import { useDesk, useKept } from "@/components/Desk";
 import { TurnedSheet } from "@/components/PageDeck";
 import { Pages } from "@/components/Pages";
 import { Act, Layout, PanelHead, useJob, Workspace } from "@/components/Workspace";
 import { Field, Icon, Note, Picks, Switch } from "@/components/ui";
-import { baseName, type DocInfo } from "@/lib/files";
+import { baseName, fileId, type DocInfo } from "@/lib/files";
 import { parseRanges } from "@/lib/pdf";
 import { bytesOf, engine } from "@/lib/engine";
 
@@ -24,9 +23,10 @@ function Split({ file, info }: { file: File; info: DocInfo }) {
   const job = useJob();
   const total = info.pages;
   const [mode, setMode] = useKept<Mode>("split.mode", "cut");
-  const [cuts, setCuts] = useState<Set<number>>(new Set()); // cut after page index
-  const [picked, setPicked] = useState<Set<number>>(new Set());
-  const [expr, setExpr] = useState("");
+  // kept with the file, so they are still there on the way back from the result
+  const [cuts, setCuts] = useKept<Set<number>>(`split.cuts.${fileId(file)}`, new Set()); // cut after page index
+  const [picked, setPicked] = useKept<Set<number>>(`split.picked.${fileId(file)}`, new Set());
+  const [expr, setExpr] = useKept(`split.ranges.${fileId(file)}`, "");
   const [zip, setZip] = useKept("split.zip", true);
 
   const parts: number[][] = [[]];
