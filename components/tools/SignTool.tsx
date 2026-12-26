@@ -25,6 +25,10 @@ interface Ink {
   ratio: number;
   /** the name it was written from */
   name?: string;
+  /** the photo it came from, when that has no see-through parts of its own */
+  photo?: File;
+  /** the paper in that photo was taken out */
+  bare?: boolean;
 }
 
 export function SignTool() {
@@ -119,6 +123,12 @@ function Sign({ file, info }: { file: File; info: DocInfo }) {
   }, [waits, pending]);
   useEffect(() => () => void (pending.current = null), [pending]);
 
+  const takePicture = (f: File, bare = false) =>
+    void fromPicture(f, bare).then(
+      (i) => (i ? setInk(i) : desk.toast("Nothing dark enough was found in that picture")),
+      () => desk.toast("This browser can’t open that picture")
+    );
+
   return (
     <Layout
       mode="flow"
@@ -180,9 +190,10 @@ function Sign({ file, info }: { file: File; info: DocInfo }) {
             onChange={(e) => {
               const f = e.target.files?.[0];
               e.target.value = "";
-              if (f) void fromPicture(f).then(setInk, () => desk.toast("This browser can’t open that picture"));
+              if (f) takePicture(f);
             }}
           />
+          {ink?.photo && <Switch label="Take out the paper" checked={!!ink.bare} onChange={(v) => takePicture(ink.photo!, v)} />}
         </>
       )}
       {has && info.pages > 1 && (
@@ -239,18 +250,60 @@ async function typed(name: string): Promise<Ink | null> {
   return trimmed(canvas);
 }
 
-async function fromPicture(file: File): Promise<Ink> {
+async function fromPicture(file: File, bare: boolean): Promise<Ink | null> {
   const { readable } = await import("@/lib/heic");
   const bmp = await createImageBitmap(await readable(file));
   const k = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
   const canvas = document.createElement("canvas");
-  canvas.width = Math.round(bmp.width * k);
-  canvas.height = Math.round(bmp.height * k);
-  canvas.getContext("2d")!.drawImage(bmp, 0, 0, canvas.width, canvas.height);
+  canvas.width = Math.max(1, Math.round(bmp.width * k));
+  canvas.height = Math.max(1, Math.round(bmp.height * k));
+  const g = canvas.getContext("2d", { willReadFrequently: true })!;
+  g.drawImage(bmp, 0, 0, canvas.width, canvas.height);
   bmp.close();
+  const img = g.getImageData(0, 0, canvas.width, canvas.height);
+  let photo: File | undefined = file;
+  for (let i = 3; i < img.data.length; i += 4)
+    if (img.data[i] < 255) {
+      photo = undefined;
+      break;
+    }
+  if (photo && bare) {
+    g.putImageData(withoutPaper(img), 0, 0);
+    const ink = await trimmed(canvas);
+    return ink && { ...ink, photo, bare };
+  }
   const { promise, resolve, reject } = Promise.withResolvers<Blob>();
   canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("empty"))), "image/png");
-  return { png: await promise, ratio: canvas.width / canvas.height };
+  return { png: await promise, ratio: canvas.width / canvas.height, photo };
+}
+
+/** Keep what is clearly darker than the paper around it, so shadows on the paper go too. */
+function withoutPaper(img: ImageData): ImageData {
+  const { width, height, data } = img;
+  const cell = Math.max(8, Math.ceil(Math.max(width, height) / 24));
+  const [cols, rows] = [Math.ceil(width / cell), Math.ceil(height / cell)];
+  const light = (i: number) => 0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2];
+  // the paper in each cell: brighter than nine in ten of its pixels
+  const paper = Array.from({ length: cols * rows }, (_, c) => {
+    const seen: number[] = [];
+    const [x0, y0] = [(c % cols) * cell, Math.floor(c / cols) * cell];
+    for (let y = y0; y < Math.min(height, y0 + cell); y += 2) for (let x = x0; x < Math.min(width, x0 + cell); x += 2) seen.push(light((y * width + x) * 4));
+    return seen.sort((a, b) => a - b)[Math.floor(seen.length * 0.9)];
+  });
+  for (let y = 0; y < height; y++) {
+    const v = Math.min(rows - 1, Math.max(0, y / cell - 0.5));
+    const [r, fy] = [Math.floor(v), v % 1];
+    const below = Math.min(rows - 1, r + 1) * cols;
+    for (let x = 0; x < width; x++) {
+      const u = Math.min(cols - 1, Math.max(0, x / cell - 0.5));
+      const [c, fx] = [Math.floor(u), u % 1];
+      const right = Math.min(cols - 1, c + 1);
+      const around = (paper[r * cols + c] * (1 - fx) + paper[r * cols + right] * fx) * (1 - fy) + (paper[below + c] * (1 - fx) + paper[below + right] * fx) * fy;
+      const i = (y * width + x) * 4;
+      data[i + 3] = 255 * Math.min(1, Math.max(0, (0.82 - light(i) / Math.max(1, around)) / 0.22));
+    }
+  }
+  return img;
 }
 
 /** A place to sign with a finger, pen or mouse. Fast strokes come out thinner. */
