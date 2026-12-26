@@ -93,7 +93,7 @@ function Workflow({ file }: { file: File }) {
         let idle = 0;
         const input = await bytesOf(file);
         const bytes = await runSteps(input, steps, ctx, (i) => setAt((now = i)), () => idle++).catch((e) => {
-          throw steps.length > 1 ? new Say(`Step ${now + 1}, “${NAMES[steps[now].opId]}”, did not work, so the PDF stays as it was. ${explain(e)}`) : e;
+          throw steps.length > 1 ? new Say(`Step ${now + 1}, “${NAMES[steps[now].opId]}”, stopped, so the PDF stays as it was. ${explain(e)}`) : e;
         });
         if (idle === steps.length) throw new Say("This PDF is already packed tighter than that, so it stays as it was.");
         const count = steps.length - idle;
