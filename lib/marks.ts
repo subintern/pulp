@@ -1,7 +1,7 @@
 // What "Black out parts" has marked on a file, and the black that covers it. The page
 // shows and burns the same boxes.
 
-import { fileId } from "@/lib/files";
+import { baseName, fileId } from "@/lib/files";
 import type { Saved } from "@/lib/picture-pdf";
 import type { Box } from "@/lib/text";
 
@@ -24,6 +24,26 @@ export const notesKey = (file: File) => `redact.notes.${fileId(file)}`;
  * open tool: until they are burnt in or taken off, it is not saved and no other tool gets it. */
 export function waitsForBlack(kept: ReadonlyMap<string, unknown>, file: File): boolean {
   return !!(kept.get(marksKey(file)) as Mark[] | undefined)?.some((m) => m.on);
+}
+
+/** What a blacked out file is called when nothing of its own name can stay. */
+export const NAMELESS = "blacked-out.pdf";
+
+/** The name of a file without the parts that hold a word that is black in it. */
+export function nameWithout(name: string, black: string[]): string {
+  const plain = (s: string) => s.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase();
+  const words = black.flatMap((text) => {
+    const parts = plain(text).match(/[\p{L}\p{N}]+/gu) ?? [];
+    return [...parts, parts.join("")]; // together too: M E H T A
+  });
+  const base = baseName(name);
+  const left = base.replace(/[\p{L}\p{M}\p{N}]+/gu, (part) => {
+    const p = plain(part);
+    return words.some((w) => w === p || (w.length > 2 && p.includes(w)) || (/^\d{3,}$/.test(p) && w.includes(p))) ? "" : part;
+  });
+  if (left === base) return name;
+  const tidy = left.replace(/[^\p{L}\p{M}\p{N}]{2,}/gu, (signs) => signs[0]).replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{M}\p{N}]+$/gu, "");
+  return /[\p{L}\p{N}]{2}/u.test(tidy) ? `${tidy}.pdf` : NAMELESS;
 }
 
 export interface Black extends Box {

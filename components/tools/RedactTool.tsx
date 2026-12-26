@@ -9,7 +9,7 @@ import { Act, Layout, PanelHead, useJob, Workspace } from "@/components/Workspac
 import { Icon, Note } from "@/components/ui";
 import type { DocInfo } from "@/lib/files";
 import { encodeCanvas } from "@/lib/doc";
-import { allBlack, blackBoxes, marksKey, notesKey, pixelsOf, type Mark } from "@/lib/marks";
+import { allBlack, blackBoxes, marksKey, nameWithout, notesKey, pixelsOf, type Mark } from "@/lib/marks";
 import { NOT_KEPT, onlyPictures, pack, PHOTO, picturePdf, sharpness, type Saved } from "@/lib/picture-pdf";
 import { onPages } from "@/lib/raster";
 import { PATTERNS } from "@/lib/scanner";
@@ -172,7 +172,8 @@ function Redact({ file, info }: { file: File; info: DocInfo }) {
         return { ...size, ...(await pack(g, canvas.width, canvas.height, () => encodeCanvas(canvas, "image/jpeg", PHOTO / 100))) };
       });
       ctx.progress("Checking the new file");
-      const next = new File([picturePdf(pages)], file.name, { type: "application/pdf" });
+      const words = await Promise.all(on.map((m) => m.text || under(file, m.page, m.boxes[0])));
+      const next = new File([picturePdf(pages)], nameWithout(file.name, words), { type: "application/pdf" });
       const checked = await onlyPictures(next, (picture, page) => {
         ctx.signal.throwIfAborted();
         ctx.progress("Checking the new file", page / info.pages);

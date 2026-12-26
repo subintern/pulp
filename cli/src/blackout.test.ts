@@ -3,7 +3,7 @@
 
 import { createCanvas, loadImage } from "@napi-rs/canvas";
 import { expect, test } from "bun:test";
-import { allBlack, blackBoxes, marksKey, pixelsOf, waitsForBlack, type Mark } from "@/lib/marks";
+import { allBlack, blackBoxes, marksKey, NAMELESS, nameWithout, pixelsOf, waitsForBlack, type Mark } from "@/lib/marks";
 import { setPdfjs } from "@/lib/pdf";
 import { onlyPictures, pack, PHOTO, picturePdf, sharpness, type Saved } from "@/lib/picture-pdf";
 import { findAll, wordRule } from "@/lib/text";
@@ -334,6 +334,14 @@ test("short names are found with any apostrophe or hyphen, and broken at the end
   expect(all("O\u2019Neil", "O'Neil")).toEqual(["O'Neil"]);
   expect(all("Li-Wu", "Li\u2011Wu, Li-\nWu, Li Wu")).toEqual(["Li\u2011Wu", "Li-\nWu"]);
   expect(all("Verma", "Ver-\nma and Verma, Ver\nma")).toEqual(["Ver-\nma", "Verma"]);
+});
+
+test("a blacked out word is not in the name of the saved file", () => {
+  expect(nameWithout("Offer Verma.pdf", ["Verma"])).toBe("Offer.pdf");
+  expect(nameWithout("ve\u0301rma_offer-2024 (1).PDF", ["Mr V\u00e9rma"])).toBe("offer-2024 1.pdf");
+  expect(nameWithout("RaoOffer 98480-12345.pdf", ["Rao", "9848012345"])).toBe(NAMELESS);
+  expect(nameWithout("MehtaPAN_letter.pdf", ["M E H T A"])).toBe("letter.pdf");
+  expect(nameWithout("Annual report.v2.pdf", ["Verma", ""])).toBe("Annual report.v2.pdf");
 });
 
 test("a number is found however it is grouped", async () => {

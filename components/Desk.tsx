@@ -20,7 +20,7 @@ import { download } from "@/lib/pdf";
 import { keep, moving, restoreKept } from "@/lib/keep";
 import { ACCEPT, baseName, fileId, kindOf, type DocInfo } from "@/lib/files";
 import { explain, notLoaded } from "@/lib/say";
-import { marksKey, notesKey, waitsForBlack } from "@/lib/marks";
+import { marksKey, NAMELESS, notesKey, waitsForBlack } from "@/lib/marks";
 import type { Hit } from "@/lib/text";
 import { TOOLS } from "@/lib/tools";
 
@@ -143,7 +143,7 @@ const SUFFIX: Record<string, string> = {
 
 export function saveName(file: File, edits: string[]): string {
   const base = baseName(file.name);
-  if (!edits.length) return file.name;
+  if (!edits.length || file.name === NAMELESS) return file.name;
   const last = edits.at(-1)!;
   const word = last === "encrypt" || edits.every((e) => e === last) ? (SUFFIX[last] ?? "edited") : "edited";
   return ["images-to-pdf", "scan", "word-to-pdf", "excel-to-pdf", "csv-to-pdf", "create", "merge"].includes(last) ? `${base}.pdf` : `${base}-${word}.pdf`;
