@@ -5,6 +5,7 @@
 import type { PDFDocumentProxy } from "pdfjs-dist";
 import { loadPdfjs } from "@/lib/pdf";
 import { fileId, type DocInfo } from "@/lib/files";
+import { Say } from "@/lib/say";
 
 const MAX_DOCS = 8;
 const docs = new Map<File, Promise<PDFDocumentProxy>>();
@@ -185,6 +186,6 @@ export async function rasterPage(doc: PDFDocumentProxy, n: number, size: { scale
 
 export async function encodeCanvas(canvas: HTMLCanvasElement, type: string, quality: number): Promise<Uint8Array> {
   const blob = await new Promise<Blob | null>((r) => canvas.toBlob(r, type, quality));
-  if (!blob) throw new Error("The picture was too large for this browser.");
+  if (!blob) throw new Say("A page is too large for this browser to turn into a picture. Try it on a computer.");
   return new Uint8Array(await blob.arrayBuffer());
 }

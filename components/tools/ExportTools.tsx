@@ -13,6 +13,7 @@ import { engine, type JobContext } from "@/lib/engine";
 import { encodeCanvas, openDoc, rasterPage, textless } from "@/lib/doc";
 import { loadDocx, loadXLSX } from "@/lib/office";
 import { loadScript } from "@/lib/cdn";
+import { Say } from "@/lib/say";
 import { tableOf, type Column } from "@/lib/spreadsheet";
 import { lineText, pageLines, pagesOf, pageWords, plainText } from "@/lib/text";
 import { tool } from "@/lib/tools";
@@ -59,6 +60,37 @@ function unread(texts: string[]): ReactNode {
 
 const DPI = { 144: 2, 300: 4.17, 500: 6.94, 600: 8.33 };
 
+/** Write the dpi into a new JPG or PNG. Browsers leave it out, and print programs then guess the size. */
+function withDpi(bytes: Uint8Array, dpi: number): Uint8Array {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
+  if (view.getUint32(0) === 0xffd8ffe0) {
+    // JFIF header: unit 1 is dots per inch, then across and down
+    view.setUint8(13, 1);
+    view.setUint16(14, dpi);
+    view.setUint16(16, dpi);
+    return bytes;
+  }
+  if (view.getUint32(0) !== 0x89504e47) return bytes;
+  // PNG: a pHYs chunk right behind the header, in dots per metre
+  const chunk = new DataView(new ArrayBuffer(21));
+  chunk.setUint32(0, 9);
+  chunk.setUint32(4, 0x70485973);
+  chunk.setUint32(8, Math.round(dpi / 0.0254));
+  chunk.setUint32(12, Math.round(dpi / 0.0254));
+  chunk.setUint8(16, 1);
+  let crc = -1;
+  for (let i = 4; i < 17; i++) {
+    crc ^= chunk.getUint8(i);
+    for (let k = 0; k < 8; k++) crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0);
+  }
+  chunk.setInt32(17, ~crc);
+  const out = new Uint8Array(bytes.length + 21);
+  out.set(bytes.subarray(0, 33));
+  out.set(new Uint8Array(chunk.buffer), 33);
+  out.set(bytes.subarray(33), 54);
+  return out;
+}
+
 export function PdfToImagesTool() {
   return <Workspace slug="pdf-to-images">{(r) => <PdfToImages {...r} />}</Workspace>;
 }
@@ -78,7 +110,11 @@ function PdfToImages({ file, info }: Ready) {
         ctx.signal.throwIfAborted();
         ctx.progress(`Page ${n} of ${doc.numPages}`, (n - 1) / doc.numPages);
         const canvas = await rasterPage(doc, n, { scale: DPI[dpi] });
-        files.push({ name: `${baseName(file.name)}-page-${String(n).padStart(width, "0")}.${ext}`, bytes: await encodeCanvas(canvas, `image/${type}`, 0.92) });
+        const bytes = await encodeCanvas(canvas, `image/${type}`, 0.92).catch((e) => {
+          throw dpi === 144 ? e : new Say(`Page ${n} is too large for this browser at ${dpi} dpi. Choose a lower sharpness.`);
+        });
+        canvas.width = canvas.height = 0; // Safari is slow to free the pixels of a canvas nobody holds
+        files.push({ name: `${baseName(file.name)}-page-${String(n).padStart(width, "0")}.${ext}`, bytes: withDpi(bytes, dpi) });
       }
       const output =
         files.length === 1
