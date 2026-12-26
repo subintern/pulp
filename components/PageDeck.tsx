@@ -46,7 +46,7 @@ export function LostNote({ files, many }: { files: File[]; many?: boolean }) {
     void (async () => {
       const found = new Set<string>();
       for (const f of files) for (const what of await leftBehind(f).catch(() => [])) found.add(what);
-      if (live) setLost(["bookmarks", "page labels", "fillable fields"].filter((what) => found.has(what)));
+      if (live) setLost(["bookmarks", "page labels"].filter((what) => found.has(what)));
     })();
     return () => {
       live = false;

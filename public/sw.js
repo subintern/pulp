@@ -26,7 +26,11 @@ async function stock(paths, deep) {
   const take = async (path) => {
     if (!STATIC.test(path) || !(await cache.match(path))) {
       const res = await fetch(path);
-      if (!res.ok || res.redirected) return [];
+      if (!res.ok || res.redirected) {
+        // An unread error body can hold a browser fetch slot throughout installation.
+        await res.body?.cancel();
+        return [];
+      }
       await cache.put(path, res).catch((e) => {
         if (e.name !== "QuotaExceededError") throw e; // a full disk must not hold back an update
       });
@@ -53,7 +57,8 @@ self.addEventListener("install", (event) => {
     (async () => {
       const old = (await caches.keys()).filter((k) => k.startsWith("pulp-v") && k !== VERSION);
       const requests = await Promise.all(old.map(async (k) => (await caches.open(k)).keys()));
-      const had = requests.flat().map((r) => new URL(r.url).pathname);
+      // Old chunk hashes can be gone. Discover their replacements from the current pages.
+      const had = requests.flat().map((r) => new URL(r.url).pathname).filter((path) => !path.startsWith("/_next/static/"));
       await stock([...CORE, ...had], had.includes("/pdf.worker.min.mjs"));
       await self.skipWaiting();
     })()

@@ -29,9 +29,9 @@ export interface Column {
 }
 
 /** An amount as a number for the sheet, everything else as the text it is. */
-export type Value = string | { v: number; indian: boolean };
+export type Value = string | { v: number; indian: boolean; currency: string };
 
-const MONEY = /^[(+\-−]?\d[\d.,'’]*[.,]\d{2}[)\-−]?$/;
+const MONEY = /^(?:(?:[$€£₹]|rs\.?|inr|usd|eur|gbp)\s*)?[(+\-−]?\d[\d.,'’]*[.,]\d{2}[)\-−]?$/iu;
 const FIGURE = /^(?:[^\p{L}\d]|rs\.?|inr|usd|eur|gbp)*\d[\d.,'’ ]*[)\-−]?\s*(?:cr|dr)?\.?$/iu;
 const SAME = 1.5; // points between two edges that line up
 
@@ -171,8 +171,9 @@ function joined(columns: Column[], cells: Cell[]): Column[] {
 }
 
 /** 1,02,345.00 and (1,234.50) as numbers, or null when there is more than one way to read it. */
-function amount(text: string): { v: number; comma: boolean; indian: boolean } | null {
-  const m = /^(?:\((\d[\d.,]*)\)|([+\-−]?)(\d[\d.,]*)([-−]?))$/.exec(text);
+function amount(text: string): { v: number; comma: boolean; indian: boolean; currency: string } | null {
+  const currency = /^(?:[$€£₹]|rs\.?|inr|usd|eur|gbp)\s*/iu.exec(text)?.[0] ?? "";
+  const m = /^(?:\((\d[\d.,]*)\)|([+\-−]?)(\d[\d.,]*)([-−]?))$/.exec(text.slice(currency.length));
   if (!m || (m[2] && m[4])) return null;
   const digits = m[1] ?? m[3];
   const indian = /^[1-9]\d?(?:,\d{2})+,\d{3}\.\d{2}$/.test(digits);
@@ -180,10 +181,14 @@ function amount(text: string): { v: number; comma: boolean; indian: boolean } | 
   if (!indian && !comma && !/^(?:0|[1-9]\d*|[1-9]\d{0,2}(?:,\d{3})+)\.\d{2}$/.test(digits)) return null;
   if (digits.replace(/\D/g, "").length > 15) return null; // more than a sheet can hold exactly
   const v = Number(comma ? digits.replaceAll(".", "").replace(",", ".") : digits.replaceAll(",", ""));
-  return { v: v && (m[1] || m[4] || (m[2] && m[2] !== "+")) ? -v : v, comma, indian };
+  return { v: v && (m[1] || m[4] || (m[2] && m[2] !== "+")) ? -v : v, comma, indian, currency };
 }
 
 type Row = (Value | undefined)[];
+interface Table {
+  rows: Row[];
+  columns: Column[];
+}
 
 function layout(cells: Cell[], heading: number[], before: Column[]): { cells: Cell[]; columns: Column[] } {
   for (const c of cells) c.peers = cells.filter((o) => o.row !== c.row && (Math.abs(o.x0 - c.x0) < SAME || Math.abs(o.x1 - c.x1) < SAME)).length;
@@ -194,7 +199,7 @@ function layout(cells: Cell[], heading: number[], before: Column[]): { cells: Ce
 }
 
 /** Rows and columns of one page. `before`: the columns the page before it ended with. */
-export function tableOf(lines: Word[][], before: Column[]): { rows: Row[]; columns: Column[] } {
+export function tableOf(lines: Word[][], before: Column[]): Table {
   const all = cellsOf(lines);
   const indian = all.some((c) => amount(c.text)?.indian);
   const between = (from: number, to = lines.length) => all.filter((c) => c.row >= from && c.row < to);
@@ -225,10 +230,29 @@ export function tableOf(lines: Word[][], before: Column[]): { rows: Row[]; colum
       for (const [row, text] of column) rows[row][at] = text;
       // numbers only when every amount of the column is written the same clear way
       const money = [...column].filter(([, text]) => FIGURE.test(text) && !/^\d+$/.test(text)).map(([row, text]) => ({ row, text, is: amount(text) }));
-      if (money.some((m) => !m.is || m.is.comma !== money[0].is!.comma)) continue;
+      if (money.some((m) => !m.is || m.is.comma !== money[0].is!.comma || m.is.currency.trim() !== money[0].is!.currency.trim())) continue;
       if (money.every((m) => /^\d\d[.,](?:0[1-9]|1[0-2])$/.test(m.text))) continue; // days and months
-      for (const m of money) rows[m.row][at] = { v: m.is!.v, indian };
+      for (const m of money) rows[m.row][at] = { v: m.is!.v, indian, currency: m.is!.currency };
     }
   }
   return { rows, columns };
+}
+
+/** Share number formats and column widths between the browser and the CLI. */
+export function sheetData(table: Table) {
+  const wide = table.columns.map(() => 8);
+  const rows = table.rows.map((row) => {
+    const title = Object.keys(row).length < 2;
+    return row.map((cell, i) => {
+      if (typeof cell !== "object") {
+        if (!title) wide[i] = Math.max(wide[i], Math.min(40, (cell ?? "").length + 2));
+        return cell;
+      }
+      const { v, indian, currency } = cell;
+      wide[i] = Math.max(wide[i], v.toFixed(2).length * 1.3 + currency.length + 2);
+      const format = !indian || Math.abs(v) < 1e5 ? "#,##0.00" : Math.abs(v) < 1e7 ? "##\\,##\\,##0.00" : "##\\,##\\,##\\,##0.00";
+      return { t: "n" as const, v, z: currency ? `"${currency}"${format}` : format };
+    });
+  });
+  return { rows: rows.length ? rows : [[""]], widths: wide.map((wch) => ({ wch })) };
 }

@@ -264,11 +264,15 @@ export async function split(
   }
 
   const take = pagesFrom(source);
-  return await mapPool(pairs, maxParallel, async ([start, end]) => {
+  const seen = new Set<string>();
+  return await mapPool(pairs, maxParallel, async ([start, end], index) => {
+    const range = start === end ? `${start}` : `${start}-${end}`;
+    const label = seen.has(range) ? `${range}-part-${index + 1}` : range;
+    seen.add(range);
     const out = await PDFDocument.create();
     const indices = Array.from({ length: end - start + 1 }, (_, i) => start - 1 + i);
     for (const page of take(out, indices)) out.addPage(page);
-    return { label: start === end ? `${start}` : `${start}-${end}`, bytes: await out.save() };
+    return { label, bytes: await out.save() };
   });
 }
 

@@ -123,6 +123,20 @@ describe("portable document operations", () => {
     expect(plain.left).toEqual([]);
   });
 
+  test("amounts stay numeric under their headings even across a blank debit or credit", async () => {
+    const doc = await PDFDocument.create();
+    const page = doc.addPage();
+    for (const [i, row] of [["Item", "Debit", "Credit"], ["Fare", "$1,234.50", ""], ["Rebate", "", "USD 125.30"]].entries()) {
+      row.forEach((text, j) => { if (text) page.drawText(text, { x: 50 + j * 150, y: 650 - i * 30, size: 12 }); });
+    }
+    const result = XLSX.read(await pdfToExcel(await doc.save()), { type: "array", cellNF: true }).Sheets["Page 1"]!;
+    expect(result.B2.v).toBe(1234.5);
+    expect(result.B2.z).toContain("$");
+    expect(result.B3).toBeUndefined();
+    expect(result.C3.v).toBe(125.3);
+    expect(result.C3.z).toContain("USD");
+  });
+
   test("converts Excel to PDF and PDF to Excel", async () => {
     const workbook = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(

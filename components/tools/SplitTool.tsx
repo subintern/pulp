@@ -50,7 +50,7 @@ function Split({ file, info }: { file: File; info: DocInfo }) {
       const width = String(total).length;
       const named = wanted.map((pages, i) => ({
         pages,
-        name: mode === "pick" ? `${base}-pages.pdf` : mode === "every" ? `${base}-page-${String(i + 1).padStart(width, "0")}.pdf` : `${base}-${mode === "cut" ? `part-${i + 1}-` : ""}pages-${span(pages)}.pdf`,
+        name: mode === "pick" ? `${base}-pages.pdf` : mode === "every" ? `${base}-page-${String(i + 1).padStart(width, "0")}.pdf` : `${base}-part-${i + 1}-pages-${span(pages)}.pdf`,
       }));
       const out = await engine("split", { bytes, parts: named }, ctx.signal, (d, t) => ctx.progress(`File ${d} of ${t}`, d / t));
       if (out.length === 1) {

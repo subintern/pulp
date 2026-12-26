@@ -93,14 +93,9 @@ export function leftBehind(file: File): Promise<string[]> {
     const doc = await openDoc(file);
     const outline = await doc.getOutline();
     const labels = await doc.getPageLabels();
-    const { info } = await doc.getMetadata();
-    // going through every field takes a while in a long form, so only where there are some
-    const form = "IsAcroFormPresent" in info && info.IsAcroFormPresent;
-    const fields = form ? (Object.values((await doc.getFieldObjects()) ?? {}).flat() as { type?: string }[]) : [];
     return [
       outline?.length ? "bookmarks" : "",
       labels?.some((label, i) => label !== String(i + 1)) ? "page labels" : "",
-      fields.some((f) => f.type && f.type !== "signature" && f.type !== "button") ? "fillable fields" : "",
     ].filter(Boolean);
   })();
   lost.set(file, reading);

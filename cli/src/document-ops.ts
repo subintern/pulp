@@ -9,7 +9,11 @@ import init, { add_face, edit_lines, page_lines } from "@/public/pdf-text/pulp_p
 import { penFor } from "@/lib/letters";
 import { loadPdfLib } from "@/lib/pdf";
 import { rowsToPdf } from "@/lib/table-pdf";
-import { loadHeadlessPdfjs, openPdf } from "./pdf-runtime.ts";
+import { openDoc } from "@/lib/doc";
+import { setPdfjs } from "@/lib/pdf";
+import { sheetData, tableOf, type Column } from "@/lib/spreadsheet";
+import { pageLines } from "@/lib/text";
+import { loadHeadlessPdfjs, offStdout, openPdf } from "./pdf-runtime.ts";
 import { DEFAULT_MAX_PARALLEL, mapPool } from "./concurrency.ts";
 
 export async function repairPdf(bytes: Uint8Array): Promise<Uint8Array> {
@@ -315,15 +319,21 @@ export async function pdfToExcel(
   maxParallel = DEFAULT_MAX_PARALLEL
 ): Promise<Uint8Array> {
   const XLSX = await import("xlsx");
-  const pdf = await openPdf(bytes);
-  const pageNumbers = Array.from({ length: pdf.numPages }, (_, index) => index + 1);
-  const pageRows = await mapPool(pageNumbers, maxParallel, async (page) =>
-    rowsFromPositionedText(await positionedPageText(pdf, page)).map((row) => row.map((cell) => cell.text.trim()))
-  );
+  const file = new File([bytes as BlobPart], "in.pdf", { type: "application/pdf" });
+  const pageRows = await offStdout(async () => {
+    setPdfjs(loadHeadlessPdfjs());
+    const pdf = await openDoc(file);
+    const numbers = Array.from({ length: pdf.numPages }, (_, index) => index + 1);
+    return mapPool(numbers, maxParallel, (page) => pageLines(file, page, true));
+  });
+  let columns: Column[] = [];
   const workbook = XLSX.utils.book_new();
   for (let index = 0; index < pageRows.length; index++) {
-    const rows = pageRows[index]!;
-    const worksheet = XLSX.utils.aoa_to_sheet(rows.length ? rows : [[""]]);
+    const table = tableOf(pageRows[index]!, columns);
+    columns = table.columns;
+    const { rows, widths } = sheetData(table);
+    const worksheet = XLSX.utils.aoa_to_sheet(rows);
+    worksheet["!cols"] = widths;
     XLSX.utils.book_append_sheet(workbook, worksheet, `Page ${index + 1}`.slice(0, 31));
   }
   const output = XLSX.write(workbook, { type: "array", bookType: "xlsx" });

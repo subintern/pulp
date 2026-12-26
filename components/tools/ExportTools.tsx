@@ -14,7 +14,7 @@ import { encodeCanvas, openDoc, rasterPage, textless } from "@/lib/doc";
 import { loadDocx, loadXLSX } from "@/lib/office";
 import { loadScript } from "@/lib/cdn";
 import { Say } from "@/lib/say";
-import { tableOf, type Column } from "@/lib/spreadsheet";
+import { sheetData, tableOf, type Column } from "@/lib/spreadsheet";
 import { lineText, pageLines, pagesOf, pageWords, plainText } from "@/lib/text";
 import { tool } from "@/lib/tools";
 
@@ -163,12 +163,6 @@ export function PdfToExcelTool() {
   return <Workspace slug="pdf-to-excel">{(r) => <Export {...r} slug="pdf-to-excel" label="Make the Excel file" note="One sheet per page. Works best when the page is already a table." make={toExcel} />}</Workspace>;
 }
 
-/** How an amount is written: 102,345.00, or 1,02,345.00 when the PDF does it that way. */
-function format(v: number, indian: boolean): string {
-  if (!indian || Math.abs(v) < 1e5) return "#,##0.00";
-  return Math.abs(v) < 1e7 ? "##\\,##\\,##0.00" : "##\\,##\\,##\\,##0.00";
-}
-
 async function toExcel(file: File, ctx: JobContext): Promise<Made> {
   ctx.progress("Loading the Excel writer");
   const XLSX = await loadXLSX();
@@ -183,15 +177,9 @@ async function toExcel(file: File, ctx: JobContext): Promise<Made> {
     texts.push((await pageWords(file, n)).text);
     const table = tableOf(await pageLines(file, n, true), columns);
     columns = table.columns;
-    const rows = table.rows.map((row) => row.map((v) => (typeof v === "object" ? { t: "n", v: v.v, z: format(v.v, v.indian) } : v)));
-    const sheet = XLSX.utils.aoa_to_sheet(rows.length ? rows : [[""]]);
-    // an amount that does not fit its column shows as ####
-    const wide = columns.map(() => 8);
-    for (const row of table.rows) {
-      if (Object.keys(row).length < 2) continue; // a title may run on over the next cells
-      row.forEach((v, i) => (wide[i] = Math.max(wide[i], Math.min(40, (typeof v === "object" ? v.v.toFixed(2).length * 1.3 : (v ?? "").length) + 2))));
-    }
-    sheet["!cols"] = wide.map((wch) => ({ wch }));
+    const { rows, widths } = sheetData(table);
+    const sheet = XLSX.utils.aoa_to_sheet(rows);
+    sheet["!cols"] = widths;
     XLSX.utils.book_append_sheet(book, sheet, `Page ${n}`);
     digits ||= columns.some((c) => c.figure);
   }

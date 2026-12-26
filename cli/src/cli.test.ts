@@ -125,6 +125,17 @@ describe("CLI contract", () => {
     expect(await Promise.all(paths.map((path) => Bun.file(path!).exists()))).toEqual([true, true, true]);
   });
 
+  test("repeated split ranges write separate files", async () => {
+    const directory = await temporaryDirectory();
+    const input = join(directory, "statement.pdf");
+    await Bun.write(input, await createPdf("Statement"));
+    const result = await runCli(["split", input, "--ranges", "1,1-1", "--out-dir", directory]);
+    expect(result.exitCode).toBe(0);
+    for (const part of ["statement-1.pdf", "statement-1-part-2.pdf"]) {
+      expect((await PDFDocument.load(await Bun.file(join(directory, part)).bytes())).getPageCount()).toBe(1);
+    }
+  });
+
   test("a file that is already there stays unless --force is given", async () => {
     const directory = await temporaryDirectory();
     const input = join(directory, "in.pdf");
@@ -200,6 +211,25 @@ describe("pages taken out", () => {
     expect(words(await pages(bytes, "3", true))).toEqual(["ONE", "TWO"]);
     expect((await split(bytes, "")).map((part) => words(part.bytes))).toEqual([["ONE"], ["TWO"], ["THREE"]]);
     expect(words(await merge([bytes, bytes]))).toEqual(["ONE", "TWO", "THREE"]);
+  });
+
+  test("kept pages retain their editable fields and repeated forms have independent answers", async () => {
+    const doc = await PDFDocument.create();
+    const form = doc.getForm();
+    const repeated = form.createTextField("customer.name");
+    repeated.setText("Pat");
+    repeated.addToPage(doc.addPage());
+    const other = doc.addPage();
+    repeated.addToPage(other);
+    form.createTextField("customer.notes").addToPage(other);
+    const bytes = await doc.save();
+    const first = (await split(bytes, ""))[0]!.bytes;
+    const kept = (await PDFDocument.load(first)).getForm();
+    expect(kept.getFields().map((f) => f.getName())).toEqual(["customer.name"]);
+    expect(kept.getTextField("customer.name").acroField.getWidgets()).toHaveLength(1);
+    const joined = (await PDFDocument.load(await merge([first, first]))).getForm();
+    joined.getTextField("customer.name").setText("Sam");
+    expect(joined.getTextField("customer (2).name").getText()).toBe("Pat");
   });
 
   test("a page chosen twice opens at both places", async () => {
