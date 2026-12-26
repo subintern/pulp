@@ -2,7 +2,7 @@
 // cancelled by ending this worker. Runs in the visitor's browser like the rest.
 
 import { zipSync } from "fflate";
-import { decodePDFRawStream, degrees, PDFDict, PDFDocument, PDFHexString, PDFName, PDFRawStream, PDFString, rgb, StandardFonts, type PDFFont, type PDFPage } from "pdf-lib";
+import { decodePDFRawStream, degrees, PDFDict, PDFDocument, PDFHexString, PDFName, PDFNumber, PDFPageLeaf, PDFRawStream, PDFString, rgb, StandardFonts, type PDFFont, type PDFPage } from "pdf-lib";
 import { encryptPdf } from "@/lib/encrypt";
 import type { Jobs } from "@/lib/engine";
 import { bareJpeg, hasEmbeddedFiles, OPS, photosWithData, shownToPage } from "@/lib/ops";
@@ -49,6 +49,26 @@ async function toCanvas(file: Blob) {
 const bytesOf = async (canvas: OffscreenCanvas, type: string, quality?: number) =>
   new Uint8Array(await (await canvas.convertToBlob({ type, quality })).arrayBuffer());
 
+/** Turns and moves pages in the file itself: bookmarks, form fields, links and layers stay. */
+function inOrder(doc: PDFDocument, pages: { page: number; turn: number }[]) {
+  const all = doc.getPages();
+  const root = PDFName.of("Pages");
+  const next = pages.map((p) => {
+    const page = all[p.page];
+    // what a page has from its branch of the page tree goes with it
+    for (const key of PDFPageLeaf.InheritableEntries.map((k) => PDFName.of(k))) {
+      const value = page.node.getInheritableAttribute(key);
+      if (value) page.node.set(key, value);
+    }
+    if (p.turn) page.setRotation(degrees((page.getRotation().angle + p.turn) % 360));
+    return page;
+  });
+  for (const { node } of next) node.set(PDFName.of("Parent"), doc.catalog.get(root)!);
+  const tree = doc.catalog.lookup(root, PDFDict);
+  tree.set(PDFName.of("Kids"), doc.context.obj(next.map((page) => page.ref)));
+  tree.set(PDFName.of("Count"), PDFNumber.of(next.length));
+}
+
 const INFO_NAMES: Record<string, string> = { Creator: "Made with", Producer: "Saved by", CreationDate: "Created", ModDate: "Changed" };
 
 // updateMetadata: false keeps pdf-lib from writing its name and today's date into a file.
@@ -61,6 +81,10 @@ const handlers: Handlers = {
     const copies: Map<number, PDFPage>[] = [];
     for (let s = 0; s < sources.length; s++) {
       const src = await PDFDocument.load(sources[s], { updateMetadata: false });
+      if (sources.length === 1 && pages.length === new Set(src.getPages()).size) {
+        inOrder(src, pages);
+        return src.save();
+      }
       const wanted = pages.filter((p) => p.src === s).map((p) => p.page);
       const copied = pagesFrom(src)(out, wanted);
       copies.push(new Map(wanted.map((n, i) => [n, copied[i]])));
