@@ -86,6 +86,7 @@ async function tab(create: boolean): Promise<{ id: string; key: CryptoKey } | nu
 }
 
 let revision = 0;
+let writing: Promise<void> = Promise.resolve();
 let written: { at: number; files: File[] } = { at: 0, files: [] };
 
 const total = (files: File[]) => files.reduce((n, f) => n + f.size, 0);
@@ -101,27 +102,34 @@ async function write({ docs, active }: Table): Promise<void> {
     if (id) await store("readwrite", (s) => s.delete(id));
     return;
   }
-  const open = docs.map((d) => {
-    const last = d.edits.at(-1) === "encrypt" ? d.past.at(-1) : undefined;
-    return last && "file" in last ? last : undefined;
+  // one at a time: each needs all files in memory twice
+  const run = writing.then(async () => {
+    if (current !== revision) return;
+    const open = docs.map((d) => {
+      const last = d.edits.at(-1) === "encrypt" ? d.past.at(-1) : undefined;
+      return last && "file" in last ? last : undefined;
+    });
+    const roomy = total([...files, ...open.flatMap((o) => o?.file ?? [])]) <= LIMIT;
+    const { passwordOf } = await import("@/lib/doc");
+    const own = await tab(true);
+    if (!own || current !== revision) return;
+    const head = new TextEncoder().encode(JSON.stringify({
+      active,
+      docs: docs.map((d, i) => ({
+        ...entry(d),
+        password: d.edits.at(-1) === "encrypt" ? passwordOf(d.file) : undefined, // only one that was set here
+        open: roomy && open[i] ? entry(open[i]) : undefined,
+      })),
+    }));
+    const bytes = files.flatMap((f, i) => (roomy && open[i] ? [f, open[i].file] : [f]));
+    const plain = await new Blob([new Uint32Array([head.length]), head, ...bytes]).arrayBuffer();
+    if (current !== revision) return;
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const row: Row = { id: own.id, at: written.at, iv, data: await crypto.subtle.encrypt({ name: "AES-GCM", iv }, own.key, plain) };
+    if (current === revision) await store("readwrite", (s) => s.put(row));
   });
-  const roomy = total([...files, ...open.flatMap((o) => o?.file ?? [])]) <= LIMIT;
-  const { passwordOf } = await import("@/lib/doc");
-  const own = await tab(true);
-  if (!own || current !== revision) return;
-  const head = new TextEncoder().encode(JSON.stringify({
-    active,
-    docs: docs.map((d, i) => ({
-      ...entry(d),
-      password: d.edits.at(-1) === "encrypt" ? passwordOf(d.file) : undefined, // only one that was set here
-      open: roomy && open[i] ? entry(open[i]) : undefined,
-    })),
-  }));
-  const bytes = files.flatMap((f, i) => (roomy && open[i] ? [f, open[i].file] : [f]));
-  const plain = await new Blob([new Uint32Array([head.length]), head, ...bytes]).arrayBuffer();
-  const iv = crypto.getRandomValues(new Uint8Array(12));
-  const row: Row = { id: own.id, at: written.at, iv, data: await crypto.subtle.encrypt({ name: "AES-GCM", iv }, own.key, plain) };
-  if (current === revision) await store("readwrite", (s) => s.put(row));
+  writing = run.catch(() => {});
+  return run;
 }
 
 /** Stores the files when they changed, and again now and then: a row a day old counts as left behind. */
