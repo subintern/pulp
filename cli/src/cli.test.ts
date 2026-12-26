@@ -2,8 +2,10 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { PDFDocument } from "pdf-lib";
+import { PDFDocument, PDFName } from "pdf-lib";
+import { merge, pages, split } from "./core.ts";
 import { createPdf } from "./document-ops.ts";
+import { openPdf } from "./pdf-runtime.ts";
 
 const temporaryDirectories: string[] = [];
 
@@ -121,5 +123,34 @@ describe("CLI contract", () => {
       join(output, "three-3.pdf"),
     ]);
     expect(await Promise.all(paths.map((path) => Bun.file(path!).exists()))).toEqual([true, true, true]);
+  });
+});
+
+describe("pages taken out", () => {
+  /** Three pages; the contents link on page 1 leads to page 3. */
+  async function linked(): Promise<Uint8Array> {
+    const doc = await PDFDocument.create();
+    const sheets = ["ONE", "TWO", "THREE"].map((word) => {
+      const page = doc.addPage([200, 200]);
+      page.node.set(PDFName.of("Contents"), doc.context.register(doc.context.stream(`% ${word}`)));
+      return page;
+    });
+    const link = { Type: "Annot", Subtype: "Link", Rect: [0, 0, 50, 50], Dest: [sheets[2]!.ref, "Fit"] };
+    sheets[0]!.node.set(PDFName.of("Annots"), doc.context.obj([link]));
+    return await doc.save();
+  }
+  const words = (bytes: Uint8Array) => ["ONE", "TWO", "THREE"].filter((word) => Buffer.from(bytes).includes(`% ${word}`));
+
+  test("pages left out are not in the file, also when a link led to them", async () => {
+    const bytes = await linked();
+    expect(words(await pages(bytes, "3", true))).toEqual(["ONE", "TWO"]);
+    expect((await split(bytes, "")).map((part) => words(part.bytes))).toEqual([["ONE"], ["TWO"], ["THREE"]]);
+    expect(words(await merge([bytes, bytes]))).toEqual(["ONE", "TWO", "THREE"]);
+  });
+
+  test("a page chosen twice opens at both places", async () => {
+    const pdf = await openPdf(await pages(await linked(), "2,1,1"));
+    expect(pdf.numPages).toBe(3);
+    expect((await pdf.getPage(3)).pageNumber).toBe(3);
   });
 });

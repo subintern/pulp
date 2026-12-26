@@ -12,9 +12,10 @@
 // without a canvas.
 
 import { COMPRESS_PRESETS, OPS, TARGET_LADDER, type CompressRung, type OpParams } from "@/lib/ops";
-import { parseRanges } from "@/lib/pdf";
+import { loadPdfLib, parseRanges } from "@/lib/pdf";
 import { encryptPdf } from "@/lib/encrypt";
 import { rowsToPdf } from "@/lib/table-pdf";
+import { pagesFrom } from "@/lib/take-pages";
 import { check, heldTexts, hiddenInfo, TINY, type Finding, type ScanPage } from "@/lib/scanner";
 import { openPdf } from "./pdf-runtime.ts";
 import { DEFAULT_MAX_PARALLEL, mapPool } from "./concurrency.ts";
@@ -54,12 +55,6 @@ export {
   type RenderedImage,
   type ScanPreset,
 } from "./raster-ops.ts";
-
-// --- pdf plumbing -----------------------------------------------------------
-
-async function pdfLib() {
-  return await import("pdf-lib");
-}
 
 // --- ops registry -----------------------------------------------------------
 
@@ -227,14 +222,13 @@ export async function merge(
   files: Uint8Array[],
   maxParallel = DEFAULT_MAX_PARALLEL
 ): Promise<Uint8Array> {
-  const { PDFDocument } = await pdfLib();
+  const { PDFDocument } = await loadPdfLib();
   const sources = await mapPool(files, maxParallel, (bytes) =>
     PDFDocument.load(bytes, { ignoreEncryption: true })
   );
   const out = await PDFDocument.create();
   for (const src of sources) {
-    const copied = await out.copyPages(src, src.getPageIndices());
-    for (const page of copied) out.addPage(page);
+    for (const page of pagesFrom(src)(out, src.getPageIndices())) out.addPage(page);
   }
   return out.save();
 }
@@ -252,7 +246,7 @@ export async function split(
   ranges: string,
   maxParallel = DEFAULT_MAX_PARALLEL
 ): Promise<SplitPart[]> {
-  const { PDFDocument } = await pdfLib();
+  const { PDFDocument } = await loadPdfLib();
   const source = await PDFDocument.load(bytes, { ignoreEncryption: true });
   const count = source.getPageCount();
 
@@ -266,14 +260,11 @@ export async function split(
     pairs = Array.from({ length: count }, (_, i) => [i + 1, i + 1] as [number, number]);
   }
 
+  const take = pagesFrom(source);
   return await mapPool(pairs, maxParallel, async ([start, end]) => {
-    // Each job loads its own source and mutates only its own output document.
-    // This keeps shared PDFDocument mutation out of the worker pool.
-    const src = await PDFDocument.load(bytes, { ignoreEncryption: true });
     const out = await PDFDocument.create();
     const indices = Array.from({ length: end - start + 1 }, (_, i) => start - 1 + i);
-    const copied = await out.copyPages(src, indices);
-    for (const page of copied) out.addPage(page);
+    for (const page of take(out, indices)) out.addPage(page);
     return { label: start === end ? `${start}` : `${start}-${end}`, bytes: await out.save() };
   });
 }
@@ -284,7 +275,7 @@ export async function split(
  * `pages --select "3,1,2"` is also how you reorder.
  */
 export async function pages(bytes: Uint8Array, select: string, drop = false): Promise<Uint8Array> {
-  const { PDFDocument } = await pdfLib();
+  const { PDFDocument, PDFPage } = await loadPdfLib();
   const src = await PDFDocument.load(bytes, { ignoreEncryption: true });
   const count = src.getPageCount();
   const parsed = parseRanges(select, count);
@@ -302,8 +293,12 @@ export async function pages(bytes: Uint8Array, select: string, drop = false): Pr
   if (!wanted.length) throw new Error("that would leave zero pages");
 
   const out = await PDFDocument.create();
-  const copied = await out.copyPages(src, wanted);
-  for (const page of copied) out.addPage(page);
+  const used = new Set<unknown>();
+  for (const page of pagesFrom(src)(out, wanted)) {
+    // a page chosen twice needs a number of its own, or readers stop at it
+    out.addPage(used.has(page.ref) ? PDFPage.of(page.node, out.context.register(page.node), out) : page);
+    used.add(page.ref);
+  }
   return out.save();
 }
 
@@ -342,7 +337,7 @@ export interface Inspection {
 }
 
 export async function inspect(bytes: Uint8Array): Promise<Inspection> {
-  const { PDFDocument } = await pdfLib();
+  const { PDFDocument } = await loadPdfLib();
   const doc = await PDFDocument.load(bytes, { ignoreEncryption: true });
 
   let metadata: Record<string, string> = {};
