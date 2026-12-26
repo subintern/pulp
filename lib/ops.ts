@@ -131,6 +131,10 @@ export function asShown(page: PDFPage) {
 /** The usual place for a page number or footer on a page `height` points high: the line stands 24 points above the edge. */
 export const atFoot = (size: number, height: number): Spot => ({ x: 0.5, y: 1 - (24 + size * 0.35) / height });
 
+/** “n / total” with the numbers filled in. A letter inside a word, or the n of n°, stays. */
+export const numberText = (format: string, page: number, total: number) =>
+  format.replace(/(?<![\p{L}\p{M}\p{N}_])(?:n|total)(?![\p{L}\p{M}\p{N}_°º])/gu, (word) => String(word === "n" ? page : total));
+
 /** Today where the visitor is, as 2026-01-31. */
 export function today(): string {
   const d = new Date();
@@ -336,9 +340,7 @@ export const OPS: Record<string, Op> = {
       const size = clamp(Number(params.size ?? 10), 6, 24);
       const pages = doc.getPages();
       pages.forEach((page, i) => {
-        const label = fmt
-          .replace(/\btotal\b/g, String(pages.length))
-          .replace(/\bn\b/g, String(i + 1));
+        const label = numberText(fmt, i + 1, pages.length);
         const { x, y, angle } = textAt(page, (params.at as Spot | null) ?? atFoot(size, asShown(page).h), font.widthOfTextAtSize(label, size), size);
         page.drawText(label, {
           x,

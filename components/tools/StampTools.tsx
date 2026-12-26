@@ -11,7 +11,7 @@ import { Act, Layout, PanelHead, useJob, Workspace, type Ready } from "@/compone
 import { Movable } from "@/components/Movable";
 import { Field, Note, Segment, Slider, Switch } from "@/components/ui";
 import type { DocInfo } from "@/lib/files";
-import { atFoot, today, type OpParams, type Spot } from "@/lib/ops";
+import { atFoot, numberText, today, type OpParams, type Spot } from "@/lib/ops";
 import { bytesOf, engine } from "@/lib/engine";
 
 function useOp(slug: string, file: File) {
@@ -105,7 +105,6 @@ function PageNumbers({ file }: Ready) {
   const [size, setSize] = useKept("numbers.size", 10);
   const [at, setAt] = useKept<Spot | null>("numbers.at", null);
   const { job, run } = useOp("page-numbers", file);
-  const fill = (page: number, total: number) => format.replace(/\btotal\b/g, String(total)).replace(/\bn\b/g, String(page));
   return (
     <Layout
       stage={
@@ -114,17 +113,17 @@ function PageNumbers({ file }: Ready) {
           over={(page, [w, h], total) => (
             <Movable at={at ?? atFoot(size, h)} onMove={({ x, y }) => setAt({ x, y })} label="Page number">
               <Print size={size} width={w} className="!static block">
-                {fill(page, total)}
+                {numberText(format, page, total)}
               </Print>
             </Movable>
           )}
         />
       }
-      act={<Act job={job} label="Add page numbers" disabled={!/\bn\b/.test(format)} why="Keep an “n” in the text: it becomes the page number." onRun={() => run("pageNumbers", { format, size, at }, "Pages numbered")} />}
+      act={<Act job={job} label="Add page numbers" disabled={numberText(format, 1, 9) === numberText(format, 2, 9)} why="Keep an “n” in the text: it becomes the page number." onRun={() => run("pageNumbers", { format, size, at }, "Pages numbered")} />}
     >
       <PanelHead slug="page-numbers" />
       <Placed at={at} what="the number" onReset={() => setAt(null)} />
-      <Segment label="Looks like" value={format} options={FORMATS.map((f) => ({ value: f, label: f.replace("total", "12").replace(/\bn\b/, "3") }))} onChange={setFormat} />
+      <Segment label="Looks like" value={format} options={FORMATS.map((f) => ({ value: f, label: numberText(f, 3, 12) }))} onChange={setFormat} />
       <Field label="Or write your own" hint="n is the page, total is the last page.">
         {(id) => <input id={id} className="field" value={format} onChange={(e) => setFormat(e.target.value)} />}
       </Field>
