@@ -685,6 +685,7 @@ html.dark[data-palette="kanagawa"] {
 
 /* --- desk layout --- */
 .desk { display: flex; flex-direction: column; min-height: 100dvh; }
+html:has(.desk) { overscroll-behavior-y: contain; } /* pulling down would reload, and an iPhone does not ask first */
 .desk-main { display: flex; flex-direction: column; flex: 1; gap: 14px; padding: 0 12px 104px; }
 .stage {
   position: relative;
