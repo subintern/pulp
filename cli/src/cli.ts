@@ -10,6 +10,7 @@
  * This file is presentation only. All real work lives in `core.ts`.
  */
 import { basename, extname, join, resolve } from "node:path";
+import { existsSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { constants } from "node:os";
 import {
@@ -77,6 +78,7 @@ ${A.b("write")}  ${A.d("(default output is <name>-<command>.pdf; override with -
 ${A.b("flags")}
   -o, --out PATH    output file          --json    JSON to stdout (read commands)
   --out-dir DIR     output directory     --max-parallel N  bounded workers (default ${DEFAULT_MAX_PARALLEL})
+  --force           replace files that are already there (-o PATH always does)
   -q, --quiet       suppress progress    -h, --help  this help
 `;
 
@@ -166,6 +168,7 @@ function pullParams(opId: string): OpParams {
 const json = pullFlag(argv, "--json");
 const quiet = pullFlag(argv, "-q", "--quiet");
 const outFlag = pullVal(argv, "-o", "--out");
+const force = pullFlag(argv, "--force");
 const maxParallelValue = pullVal(argv, "--max-parallel");
 let maxParallel = DEFAULT_MAX_PARALLEL;
 
@@ -202,6 +205,19 @@ function defaultDir(input: string, suffix: string): string {
   return `${basename(input, extname(input))}-${suffix}`;
 }
 
+/** Only a file the user named, or --force, is ever replaced. */
+function keepExisting(paths: string[], elsewhere: string) {
+  const there = force ? undefined : paths.find((path) => existsSync(path));
+  if (there) fail(`${there} is already there — replace it with --force, or write elsewhere with ${elsewhere}`);
+}
+
+/** Asked before the work starts, which can take minutes. */
+function outPath(fallback: string, advice = ""): string {
+  if (outFlag !== undefined) return outFlag;
+  keepExisting([fallback], `-o${advice}`);
+  return fallback;
+}
+
 async function writeOut(bytes: Uint8Array, path: string, from?: number) {
   await Bun.write(path, bytes);
   announceWrite(bytes, path, from);
@@ -219,6 +235,7 @@ function announceWrite(bytes: Uint8Array, path: string, from?: number) {
 }
 
 async function writeMany(outputs: Array<{ bytes: Uint8Array; path: string; from?: number }>) {
+  keepExisting(outputs.map((output) => output.path), "--out-dir");
   await mapPool(outputs, maxParallel, async (output) => {
     await Bun.write(output.path, output.bytes);
   });
@@ -392,9 +409,10 @@ async function main() {
       noExtra(argv.find((a) => a.startsWith("-")));
       const inputs = argv;
       if (inputs.length < 2) fail("usage: pulp merge <a.pdf> <b.pdf> [...] -o out.pdf");
+      const to = outPath("merged.pdf");
       const files = await mapPool(inputs, maxParallel, readUnlocked);
       const out = await merge(files, maxParallel);
-      await writeOut(out, outFlag ?? "merged.pdf");
+      await writeOut(out, to);
       return;
     }
 
@@ -421,17 +439,19 @@ async function main() {
       const drop = pullFlag(argv, "--drop");
       const select = pullVal(argv, "--select") ?? fail("--select is required, e.g. --select \"3,1,2\"");
       noExtra(argv[0]);
+      const to = outPath(defaultOut(input, "pages"));
       const out = await pages(await readUnlocked(input), select, drop);
-      await writeOut(out, outFlag ?? defaultOut(input, "pages"));
+      await writeOut(out, to);
       return;
     }
 
     case "repair": {
       const input = argv.shift() ?? fail("usage: pulp repair <in.pdf>");
       noExtra(argv[0]);
+      const to = outPath(defaultOut(input, "repaired"));
       const bytes = await readUnlocked(input);
       const output = await repairPdf(bytes);
-      await writeOut(output, outFlag ?? defaultOut(input, "repaired"), bytes.byteLength);
+      await writeOut(output, to, bytes.byteLength);
       return;
     }
 
@@ -439,13 +459,14 @@ async function main() {
       noExtra(argv.find((arg) => arg.startsWith("-")));
       const inputs = argv;
       if (!inputs.length) fail("usage: pulp images-to-pdf <a.jpg> <b.png> [...]");
+      const to = outPath("images.pdf");
       const images = await mapPool(
         inputs,
         maxParallel,
         async (input) => ({ name: basename(input), bytes: await readIn(input) })
       );
       const output = await imagesToPdf(images, maxParallel);
-      await writeOut(output, outFlag ?? "images.pdf");
+      await writeOut(output, to);
       return;
     }
 
@@ -488,6 +509,7 @@ async function main() {
       noExtra(argv.find((arg) => arg.startsWith("-")));
       const inputs = argv;
       if (!inputs.length) fail("usage: pulp scan-images <a.jpg> [...] [--preset enhance]");
+      const to = outPath("scan.pdf");
       const images = await mapPool(
         inputs,
         maxParallel,
@@ -496,7 +518,7 @@ async function main() {
       const output = await scanImagesToPdf(images, preset, (page, total) =>
         note(`processing page ${page} / ${total}`)
       , maxParallel);
-      await writeOut(output, outFlag ?? "scan.pdf");
+      await writeOut(output, to);
       return;
     }
 
@@ -504,11 +526,12 @@ async function main() {
       const input = argv.shift() ?? fail("usage: pulp invert <in.pdf> [--grayscale]");
       const grayscale = pullFlag(argv, "--grayscale");
       noExtra(argv[0]);
+      const to = outPath(defaultOut(input, "inverted"));
       const bytes = await readIn(input);
       const output = await invertPdf(bytes, grayscale, (page, total) =>
         note(`inverting page ${page} / ${total}`)
       , maxParallel);
-      await writeOut(output, outFlag ?? defaultOut(input, "inverted"), bytes.byteLength);
+      await writeOut(output, to, bytes.byteLength);
       return;
     }
 
@@ -520,6 +543,7 @@ async function main() {
       const boxes = pullVals(argv, "--box").map(parseRedactionBox);
       if (!matches.length && !boxes.length) fail("at least one --match or --box is required");
       noExtra(argv[0]);
+      const to = outPath(defaultOut(input, "redacted"), "; to keep what is blacked out there, redact that file");
       const bytes = await readUnlocked(input);
       const result = await redactPdf(
         bytes,
@@ -527,7 +551,7 @@ async function main() {
         (page, total) => note(`burning in page ${page} / ${total}`),
         maxParallel
       );
-      await writeOut(result.bytes, outFlag ?? defaultOut(input, "redacted"), bytes.byteLength);
+      await writeOut(result.bytes, to, bytes.byteLength);
       note(`${result.redactions} redactions · all ${result.pages} pages are pictures now, and the file holds nothing else`);
       return;
     }
@@ -536,11 +560,12 @@ async function main() {
       const input = argv.shift() ?? fail("usage: pulp unlock <in.pdf> --password PW");
       const [password] = (await pullPassword()) ?? [""]; // one that is only protected against changes needs none
       noExtra(argv[0]);
+      const to = outPath(defaultOut(input, "unlocked"));
       const bytes = await readIn(input);
       const output = await unlockPdf(bytes, password, (page, total) =>
         note(`rebuilding page ${page} / ${total}`)
       , maxParallel);
-      await writeOut(output, outFlag ?? defaultOut(input, "unlocked"), bytes.byteLength);
+      await writeOut(output, to, bytes.byteLength);
       note("output pages are flat images; the original text layer is intentionally removed");
       return;
     }
@@ -550,8 +575,9 @@ async function main() {
       const [password, second] = (await pullPassword()) ?? fail("--password or --password-stdin is required");
       const owner = pullVal(argv, "--owner-password") ?? (second || undefined);
       noExtra(argv[0]);
+      const to = outPath(defaultOut(input, "encrypted"));
       const out = await encrypt(await readIn(input), password, owner);
-      await writeOut(out, outFlag ?? defaultOut(input, "encrypted"));
+      await writeOut(out, to);
       note("RC4-128 (PDF standard handler r3) — deters casual opening, not a determined attacker");
       return;
     }
@@ -567,7 +593,7 @@ async function main() {
       const source = input === "-" ? await Bun.stdin.text() : await Bun.file(input).text();
       if (!source.trim()) fail("input text is empty");
       const output = await createPdf(source, { mode, theme });
-      const target = outFlag ?? (input === "-" ? "document.pdf" : defaultOut(input, "document"));
+      const target = outPath(input === "-" ? "document.pdf" : defaultOut(input, "document"));
       await writeOut(output, target);
       return;
     }
@@ -578,6 +604,7 @@ async function main() {
       const level = pullVal(argv, "--level");
       if (target !== undefined && level !== undefined) fail("give --level or --target, not both");
       noExtra(argv[0]);
+      const to = outPath(defaultOut(input, "compressed"));
       const bytes = await readIn(input);
 
       if (target === undefined) {
@@ -585,20 +612,20 @@ async function main() {
         if (out.byteLength === bytes.byteLength) {
           note("already well-compressed — kept the original (never returns a bigger file)");
         }
-        await writeOut(out, outFlag ?? defaultOut(input, "compressed"), bytes.byteLength);
+        await writeOut(out, to, bytes.byteLength);
         return;
       }
 
       const ceiling = parseSize(target);
       if (bytes.byteLength <= ceiling) {
         note(`already under ${fmt(ceiling)} — nothing to do`);
-        await writeOut(bytes, outFlag ?? defaultOut(input, "compressed"));
+        await writeOut(bytes, to);
         return;
       }
       const result = await compressToTarget(bytes, ceiling, (i, total, size) => {
         if (size !== null) note(`  attempt ${i}/${total} → ${fmt(size)}`);
       });
-      await writeOut(result.bytes, outFlag ?? defaultOut(input, "compressed"), bytes.byteLength);
+      await writeOut(result.bytes, to, bytes.byteLength);
       if (!result.reached) {
         // best-effort, not a failure — but say so plainly rather than implying success
         console.error(
@@ -613,32 +640,36 @@ async function main() {
       const input = argv.shift() ?? fail("usage: pulp excel-to-pdf <in.xlsx> [--sheet NAME]");
       const sheet = pullVal(argv, "--sheet");
       noExtra(argv[0]);
+      const to = outPath(defaultOut(input, "table"));
       const output = await excelToPdf(await readIn(input), sheet);
-      await writeOut(output, outFlag ?? defaultOut(input, "table"));
+      await writeOut(output, to);
       return;
     }
 
     case "pdf-to-excel": {
       const input = argv.shift() ?? fail("usage: pulp pdf-to-excel <in.pdf>");
       noExtra(argv[0]);
+      const to = outPath(defaultOut(input, "table", "xlsx"));
       const output = await pdfToExcel(await readIn(input), maxParallel);
-      await writeOut(output, outFlag ?? defaultOut(input, "table", "xlsx"));
+      await writeOut(output, to);
       return;
     }
 
     case "pdf-to-word": {
       const input = argv.shift() ?? fail("usage: pulp pdf-to-word <in.pdf>");
       noExtra(argv[0]);
+      const to = outPath(defaultOut(input, "document", "docx"));
       const output = await pdfToWord(await readIn(input), maxParallel);
-      await writeOut(output, outFlag ?? defaultOut(input, "document", "docx"));
+      await writeOut(output, to);
       return;
     }
 
     case "word-to-pdf": {
       const input = argv.shift() ?? fail("usage: pulp word-to-pdf <in.docx>");
       noExtra(argv[0]);
+      const to = outPath(defaultOut(input, "document"));
       const output = await wordToPdf(await readIn(input), basename(input));
-      await writeOut(output, outFlag ?? defaultOut(input, "document"));
+      await writeOut(output, to);
       return;
     }
 
@@ -654,10 +685,11 @@ async function main() {
       );
       if (!replacements.length) fail("at least one --replace old=new is required");
       noExtra(argv[0]);
+      const to = outPath(defaultOut(input, "edited"));
       const bytes = await readUnlocked(input);
       const result = await editPdfText(bytes, replacements, maxParallel);
       if (!result.edits) fail("no matching text runs found");
-      await writeOut(result.bytes, outFlag ?? defaultOut(input, "edited"), bytes.byteLength);
+      await writeOut(result.bytes, to, bytes.byteLength);
       note(`${result.edits} text runs edited`);
       return;
     }
@@ -665,8 +697,9 @@ async function main() {
     case "csv": {
       const input = argv.shift() ?? fail("usage: pulp csv <in.csv> [-o out.pdf]");
       noExtra(argv[0]);
+      const to = outPath(defaultOut(input, "table"));
       const out = await csvToPdf(await Bun.file(input).text());
-      await writeOut(out, outFlag ?? defaultOut(input, "table"));
+      await writeOut(out, to);
       return;
     }
 
@@ -674,10 +707,11 @@ async function main() {
       const input = argv.shift() ?? fail("usage: pulp workflow <in.pdf> --steps \"compress:level=heavy,watermark\"");
       const spec = pullVal(argv, "--steps") ?? fail("--steps is required");
       noExtra(argv[0]);
+      const to = outPath(defaultOut(input, "workflow"));
       const steps = parseSteps(spec);
       const bytes = await readUnlocked(input);
       const out = await runWorkflow(bytes, steps, (i, op) => note(`[${i + 1}/${steps.length}] ${op}`));
-      await writeOut(out, outFlag ?? defaultOut(input, "workflow"), bytes.byteLength);
+      await writeOut(out, to, bytes.byteLength);
       return;
     }
 
@@ -686,9 +720,10 @@ async function main() {
       if (!opId) fail(`unknown command "${cmd}" — run \`pulp --help\``);
       const input = argv.shift() ?? fail(`usage: pulp ${cmd} <in.pdf>`);
       const params = pullParams(opId);
+      const to = outPath(defaultOut(input, cmd));
       const bytes = await readUnlocked(input);
       const out = await runOp(opId, bytes, params);
-      await writeOut(out, outFlag ?? defaultOut(input, cmd), bytes.byteLength);
+      await writeOut(out, to, bytes.byteLength);
       return;
     }
   }

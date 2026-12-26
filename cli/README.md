@@ -21,7 +21,7 @@ pulp ocr scan.pdf [-o scan.txt]     # scanned pages → text (needs tesseract)
 pulp ocr scan.pdf --max-parallel 4  # override the default two workers
 ```
 
-**write** — output defaults to `<name>-<command>.pdf`, override with `-o`:
+**write** — output defaults to `<name>-<command>.pdf`, override with `-o`. A file that is already there is replaced only when you name it with `-o` or add `--force`:
 
 ```bash
 pulp merge a.pdf b.pdf -o out.pdf

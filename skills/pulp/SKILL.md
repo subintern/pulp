@@ -75,7 +75,9 @@ pulp ocr scan.pdf --max-parallel 4 # override the default two workers
 - **stdout stays clean; progress/diagnostics go to stderr.** So `pulp text x.pdf > out.txt`
   and `pulp scan x.pdf --json | jq '.findings[] | select(.severity=="CRITICAL")'` both do
   the obvious thing.
-- Write commands print the **absolute path** they wrote.
+- Write commands print the **absolute path** they wrote. They stop at a file that is already there unless
+  it is named with `-o` or `--force` is given. To redact more, continue from `<name>-redacted.pdf`:
+  starting from the original again brings back what was removed before.
 - `--max-parallel N` changes the bounded worker count from the default of 2. Results, page files,
   and stdout paths remain in input order even when work finishes out of order.
 - Read a PDF with `pulp text`, not by cat-ing it or reaching for a Python snippet.

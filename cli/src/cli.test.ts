@@ -124,6 +124,50 @@ describe("CLI contract", () => {
     ]);
     expect(await Promise.all(paths.map((path) => Bun.file(path!).exists()))).toEqual([true, true, true]);
   });
+
+  test("a file that is already there stays unless --force is given", async () => {
+    const directory = await temporaryDirectory();
+    const input = join(directory, "in.pdf");
+    const there = join(directory, "in-1.pdf");
+    await Bun.write(input, await createPdf("One page."));
+    await Bun.write(there, "mine");
+    const refused = await runCli(["split", input, "--out-dir", directory]);
+    expect(refused.exitCode).toBe(1);
+    expect(await Bun.file(there).text()).toBe("mine");
+    expect((await runCli(["split", input, "--out-dir", directory, "--force"])).exitCode).toBe(0);
+    expect((await PDFDocument.load(await Bun.file(there).arrayBuffer())).getPageCount()).toBe(1);
+  });
+
+  test("a mistyped option writes nothing", async () => {
+    const directory = await temporaryDirectory();
+    const input = join(directory, "in.pdf");
+    const output = join(directory, "out.pdf");
+    await Bun.write(input, await createPdf("Asha Rao"));
+    for (const args of [["redact", input, "--match", "asha rao", "--ignorecase"], ["watermark", input, "--txt", "DRAFT"]]) {
+      expect((await runCli([...args, "-o", output])).exitCode).toBe(1);
+    }
+    expect(await Bun.file(output).exists()).toBe(false);
+    expect((await runCli(["watermark", input, "--text=2026", "-o", output])).exitCode).toBe(0);
+  });
+
+  test("passwords come from stdin, and one that would not protect is refused", async () => {
+    const directory = await temporaryDirectory();
+    const input = join(directory, "in.pdf");
+    const locked = join(directory, "locked.pdf");
+    await Bun.write(input, await createPdf("Statement"));
+    for (const password of ["", "café2026"]) {
+      expect((await runCli(["encrypt", input, "--password", password, "-o", locked])).exitCode).toBe(1);
+    }
+    expect(await Bun.file(locked).exists()).toBe(false);
+    expect((await runCli(["encrypt", input, "--password-stdin", "-o", locked], "open this\n")).exitCode).toBe(0);
+    expect((await openPdf(await Bun.file(locked).bytes(), "open this")).numPages).toBe(1);
+
+    const merged = join(directory, "merged.pdf");
+    const result = await runCli(["merge", input, locked, "-o", merged]);
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr).toContain("locked.pdf is locked");
+    expect(await Bun.file(merged).exists()).toBe(false);
+  });
 });
 
 describe("pages taken out", () => {
