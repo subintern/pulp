@@ -38,7 +38,7 @@ export function PasswordInput({ id, value, onChange, onEnter, autoFocus }: { id:
 }
 
 /** Whether the PDF carries a certificate signature. Those cover the exact bytes, so a rewrite breaks them. */
-async function isSigned(file: File): Promise<boolean> {
+export async function isSigned(file: File): Promise<boolean> {
   const mark = "/ByteRange", step = 4 * 1024 * 1024;
   const latin = new TextDecoder("latin1");
   for (let at = 0; at < file.size; at += step) {

@@ -1,17 +1,37 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useDesk, useKept } from "@/components/Desk";
 import { Pages } from "@/components/Pages";
 import { Act, Layout, PanelHead, useJob, Workspace } from "@/components/Workspace";
-import { Field, Picks, Segment } from "@/components/ui";
+import { Field, Note, Picks, Segment } from "@/components/ui";
+import { openDoc } from "@/lib/doc";
 import { formatSize } from "@/lib/pdf";
 import { COMPRESS_PRESETS } from "@/lib/ops";
 import { bytesOf, primeCompressor, shrink, shrinkTo } from "@/lib/engine";
 import { Say } from "@/lib/say";
+import { isSigned } from "./EncryptTool";
 
 export function CompressTool() {
   return <Workspace slug="compress">{({ file }) => <Compress file={file} />}</Workspace>;
+}
+
+/** What a smaller copy cannot keep, for the visitor to read before and after; empty when there is nothing. */
+async function losses(file: File): Promise<string> {
+  let lost: string[];
+  try {
+    const doc = await openDoc(file);
+    const fields = Object.values((await doc.getFieldObjects()) ?? {}).flat() as { type?: string }[];
+    const signed = await isSigned(file);
+    lost = [
+      signed ? "its digital signature" : "",
+      fields.some((f) => f.type && !(signed && f.type === "signature")) ? "its fillable form fields" : "",
+      Object.keys((await doc.getAttachments()) ?? {}).length ? "its attached files" : "",
+    ].filter(Boolean);
+  } catch {
+    lost = ["any digital signature", "fillable form fields", "attached files"];
+  }
+  return lost.length ? `The smaller copy loses ${new Intl.ListFormat("en-GB").format(lost)}.` : "";
 }
 
 function Compress({ file }: { file: File }) {
@@ -25,6 +45,15 @@ function Compress({ file }: { file: File }) {
 
   // fetch the compressor while the visitor is still choosing
   useEffect(() => void primeCompressor().catch(() => {}), []);
+
+  const [lost, setLost] = useState("");
+  useEffect(() => {
+    let gone = false;
+    void losses(file).then((l) => !gone && setLost(l));
+    return () => {
+      gone = true;
+    };
+  }, [file]);
 
   const run = () =>
     job.start(async (ctx) => {
@@ -40,12 +69,14 @@ function Compress({ file }: { file: File }) {
         );
       }
       const missed = mode === "target" && out.length > target;
+      const lose = await losses(file);
+      ctx.signal.throwIfAborted();
       desk.commit(new File([out as BlobPart], file.name, { type: "application/pdf" }), {
         slug: "compress",
         edit: "compress",
         title: `${Math.round((1 - out.length / file.size) * 100)}% smaller`,
         sizes: [file.size, out.length],
-        note: missed ? `This is the smallest pulp can make it, still over ${mb} MB. Splitting it in two would get you there.` : undefined,
+        note: [missed && `This is the smallest pulp can make it, still over ${mb} MB. Splitting it in two would get you there.`, lose].filter(Boolean).join(" ") || undefined,
       });
     });
 
@@ -79,6 +110,7 @@ function Compress({ file }: { file: File }) {
           <Field label="Or another size, in MB">{(id) => <input id={id} className="field" inputMode="decimal" value={mb} onChange={(e) => setMb(e.target.value)} />}</Field>
         </>
       )}
+      {lost && <Note>{lost}</Note>}
     </Layout>
   );
 }
