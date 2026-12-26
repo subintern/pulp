@@ -36,12 +36,12 @@ export function Segment<T extends string | number>({
   showLabel?: boolean;
 }) {
   const id = useId();
-  const at = Math.max(0, options.findIndex((o) => o.value === value));
+  const at = options.findIndex((o) => o.value === value); // -1: something typed instead
   return (
     <div role="radiogroup" aria-label={label}>
       {showLabel && <div className="label">{label}</div>}
       <div className="seg" style={{ "--n": options.length, "--at": at } as CSSProperties}>
-        <span className="seg-thumb" />
+        {at >= 0 && <span className="seg-thumb" />}
         {options.map((o) => (
           <label key={String(o.value)}>
             <input type="radio" name={id} checked={o.value === value} onChange={() => onChange(o.value)} />
