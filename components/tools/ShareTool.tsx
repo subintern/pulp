@@ -20,7 +20,15 @@ const b64 = (u8: Uint8Array) => {
 };
 const unb64 = (s: string) => Uint8Array.from(atob(s.trim()), (c) => c.charCodeAt(0));
 const encode = (obj: unknown) => b64(deflateSync(strToU8(JSON.stringify(obj))));
-const decode = (code: string) => JSON.parse(strFromU8(inflateSync(unb64(code))));
+/** The code the other side made, or null when it is anything else. */
+const decode = (code: string, type: RTCSdpType): RTCSessionDescriptionInit | null => {
+  try {
+    const made = JSON.parse(strFromU8(inflateSync(unb64(code))));
+    return made?.type === type ? made : null;
+  } catch {
+    return null;
+  }
+};
 
 const ICE = { iceServers: [{ urls: ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302"] }] };
 const CHUNK = 16 * 1024;
@@ -92,11 +100,15 @@ function Share({ file }: { file: File | null }) {
   const acceptReply = async () => {
     const pc = pcRef.current;
     if (!pc || !theirCode.trim()) return;
+    const wrong = "That is not the reply code. Copy the whole code the other person sent back and paste it again.";
+    // our own invite would be accepted here and end the invite
+    const reply = decode(theirCode, "answer");
+    if (!reply) return setStatus(wrong);
     try {
       setStatus("Connecting");
-      await pc.setRemoteDescription(decode(theirCode));
+      await pc.setRemoteDescription(reply);
     } catch {
-      setStatus("That is not a reply code. Copy the whole code and paste it again.");
+      setStatus(wrong);
     }
   };
 
@@ -125,6 +137,9 @@ function Share({ file }: { file: File | null }) {
   // ── RECEIVER ──────────────────────────────────────────────────────────────
   const generateReply = async () => {
     if (!theirCode.trim()) return;
+    const wrong = "That is not an invite code. Copy the whole code and paste it again.";
+    const offer = decode(theirCode, "offer");
+    if (!offer) return setStatus(wrong);
     reset();
     setStatus("Making the reply");
     const pc = new RTCPeerConnection(ICE);
@@ -157,9 +172,9 @@ function Share({ file }: { file: File | null }) {
       };
     };
     try {
-      await pc.setRemoteDescription(decode(theirCode));
+      await pc.setRemoteDescription(offer);
     } catch {
-      setStatus("That is not an invite code. Copy the whole code and paste it again.");
+      setStatus(wrong);
       return;
     }
     await pc.setLocalDescription(await pc.createAnswer());
