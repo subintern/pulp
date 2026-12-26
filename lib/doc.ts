@@ -65,6 +65,22 @@ export function getInfo(file: File): Promise<DocInfo> {
   return reading;
 }
 
+/** Open a locked file with the visitor's password, for every tool from now on. False: that is not the password. */
+export async function unlockDoc(file: File, password: string): Promise<boolean> {
+  // pdf.js sends one byte per letter to older locks, but some writers, pulp's too, stored letters like ü as UTF-8
+  const spellings = /[^ -~]/.test(password) ? [password, String.fromCharCode(...new TextEncoder().encode(password))] : [password];
+  for (const spelling of spellings) {
+    setPassword(file, spelling);
+    try {
+      await openDoc(file);
+      return true;
+    } catch (e) {
+      if ((e as Error).name !== "PasswordException") throw e;
+    }
+  }
+  return false;
+}
+
 /** Files pulp locked itself: they open here, but other tools cannot edit them. */
 export function markLocked(file: File, info: DocInfo, password: string) {
   setPassword(file, password);

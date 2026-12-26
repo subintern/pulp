@@ -7,7 +7,7 @@ import { Act, Layout, PanelHead, useJob, Workspace, type Ready } from "@/compone
 import { Field, Note } from "@/components/ui";
 import { engine } from "@/lib/engine";
 import { Say } from "@/lib/say";
-import { openDoc, setPassword } from "@/lib/doc";
+import { unlockDoc } from "@/lib/doc";
 import { pagePictures } from "@/lib/raster";
 import { PasswordInput } from "./EncryptTool";
 
@@ -25,14 +25,7 @@ function Unlock({ file, info }: Ready) {
   const run = () => {
     if (!info || (needs && !password)) return;
     void job.start(async (ctx) => {
-      if (needs) {
-        setPassword(file, password);
-        try {
-          await openDoc(file);
-        } catch (e) {
-          throw (e as Error).name === "PasswordException" ? new Say("That is not the password. Check capitals and try again.") : e;
-        }
-      }
+      if (needs && !(await unlockDoc(file, password))) throw new Say("That is not the password. Check capitals and try again.");
       const pages = await pagePictures(file, ctx, { scale: 2, quality: 0.95, label: "Unlocking" });
       const bytes = await engine("assemble", { pages }, ctx.signal);
       desk.commit(new File([bytes as BlobPart], file.name, { type: "application/pdf" }), {
