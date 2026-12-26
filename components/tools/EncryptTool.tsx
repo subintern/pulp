@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useDesk } from "@/components/Desk";
 import { Pages } from "@/components/Pages";
 import { Act, Layout, PanelHead, useJob, Workspace, type Ready } from "@/components/Workspace";
@@ -36,12 +36,30 @@ export function PasswordInput({ id, value, onChange, onEnter, autoFocus }: { id:
   );
 }
 
+/** Whether the PDF carries a certificate signature. Those cover the exact bytes, so a rewrite breaks them. */
+async function isSigned(file: File): Promise<boolean> {
+  const mark = "/ByteRange", step = 4 * 1024 * 1024;
+  const latin = new TextDecoder("latin1");
+  for (let at = 0; at < file.size; at += step) {
+    if (latin.decode(await file.slice(at, at + step + mark.length).arrayBuffer()).includes(mark)) return true;
+  }
+  return false;
+}
+
 function Encrypt({ file, info }: Ready) {
   const desk = useDesk();
   const job = useJob();
   const [password, setPassword] = useState("");
   const [separate, setSeparate] = useState(false);
   const [owner, setOwner] = useState("");
+  const [signed, setSigned] = useState(false);
+  useEffect(() => {
+    let gone = false;
+    void isSigned(file).then((s) => !gone && setSigned(s));
+    return () => {
+      gone = true;
+    };
+  }, [file]);
   const invalid = [password, ...(separate ? [owner] : [])].some((s) => s.length > 32 || /[^ -~]/.test(s));
   const disabled = !info || !password || invalid || (separate && !owner);
   const run = () => {
@@ -62,6 +80,7 @@ function Encrypt({ file, info }: Ready) {
       <Switch label="Separate owner password" checked={separate} onChange={setSeparate} />
       {separate && <Field label="Owner password">{(id) => <PasswordInput id={id} value={owner} onChange={setOwner} onEnter={run} />}</Field>}
       {separate && <Note>Both passwords open the file. Neither stops anyone from printing, copying or changing it.</Note>}
+      {signed && <Note>This PDF is digitally signed. Adding a password breaks the signature.</Note>}
       <Note>This uses the older 128-bit RC4 standard. For sensitive documents, use a PDF tool with AES encryption.</Note>
     </Layout>
   );

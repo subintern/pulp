@@ -218,7 +218,9 @@ function encryptStringsInObject(
     return PDFHexString.of(bytesToHex(encryptObject(obj.asBytes(), objNum, gen, key)));
   }
   if (obj instanceof PDFDict) {
+    const signature = obj.has(PDFName.of("ByteRange"));
     for (const [name, value] of obj.entries()) {
+      if (signature && name === PDFName.of("Contents")) continue; // the standard leaves these bytes as they are
       const encrypted = encryptStringsInObject(value, objNum, gen, key);
       if (encrypted !== value) obj.set(name, encrypted);
     }
