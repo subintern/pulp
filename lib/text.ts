@@ -13,6 +13,8 @@ export interface Box {
   h: number;
   /** its line runs up or down the page */
   tall?: boolean;
+  /** free space on its line before and behind it, up to the next word, as fractions too */
+  room?: [before: number, after: number];
   /** all of a painted area and not a word */
   area?: boolean;
 }
@@ -52,6 +54,8 @@ export interface PageWords {
   looks?: PageWords;
   /** words in patterns, once for each time the page paints with one, and the area when it is known; after exactWords() */
   patterns?: { text: string; area?: Box }[];
+  /** the boxes of all words, without the signs between them, for withRoom() */
+  all?: Box[];
 }
 
 export interface Hit {
@@ -372,6 +376,24 @@ export function boxesFor({ pieces, width, height }: PageWords, start: number, en
   return out;
 }
 
+/** Boxes of marked words with the free space beside them, for the black to grow into. After exactWords(). */
+export function withRoom(words: PageWords, boxes: Box[]): Box[] {
+  const all = (words.all ??= [words, words.looks].flatMap((w) => (w ? [...w.text.matchAll(/[\p{Alphabetic}\p{N}]+/gu)].flatMap((m) => boxesFor(w, m.index, m.index + m[0].length)) : [])));
+  return boxes.map((b) => {
+    const [from, long, top, high] = b.tall ? (["y", "h", "x", "w"] as const) : (["x", "w", "y", "h"] as const);
+    const end = b[from] + b[long];
+    const room: Box["room"] = [b[from], 1 - end];
+    for (const o of all) {
+      const beside = Math.min(o[top] + o[high], b[top] + b[high]) - Math.max(o[top], b[top]);
+      if (beside <= Math.min(o[high], b[high]) / 2 || o[high] > b[high] * 3) continue; // another line, or large words behind the text
+      const middle = o[from] + o[long] / 2;
+      if (middle < b[from]) room[0] = Math.min(room[0], Math.max(0, b[from] - o[from] - o[long]));
+      else if (middle > end) room[1] = Math.min(room[1], Math.max(0, o[from] - end));
+    }
+    return { ...b, room };
+  });
+}
+
 /** The words whose middle lies inside a box somebody drew. */
 export function wordsInside(words: PageWords, box: Box): string {
   const out: string[] = [];
@@ -427,13 +449,13 @@ export async function findAll(file: File, pages: number, rules: Rule[], signal?:
       const places = (from: PageWords, m: RegExpMatchArray) => boxesFor(from, m.index!, m.index! + m[0].length);
       for (const m of matches(words.text)) {
         const boxes = places(words, m);
-        if (boxes.length) add(m[0], boxes);
+        if (boxes.length) add(m[0], exact ? withRoom(words, boxes) : boxes);
       }
       const fields: Box[] = [];
       for (const { text, typed, box } of words.held) {
         if (exact && !typed) continue;
         for (const m of matches(text)) {
-          add(m[0], [box]);
+          add(m[0], exact ? withRoom(words, [box]) : [box]);
           fields.push(box);
         }
       }
@@ -441,7 +463,7 @@ export async function findAll(file: File, pages: number, rules: Rule[], signal?:
       for (const m of matches(words.looks!.text)) {
         // a field that is marked is black from edge to edge
         const boxes = places(words.looks!, m).filter((b) => !fields.some((f) => b.x + b.w / 2 > f.x && b.x + b.w / 2 < f.x + f.w && b.y + b.h / 2 > f.y && b.y + b.h / 2 < f.y + f.h));
-        if (boxes.length) add(m[0], boxes);
+        if (boxes.length) add(m[0], withRoom(words, boxes));
       }
       const painted = new Map<string, Hit>();
       for (const { text, area } of words.patterns!)

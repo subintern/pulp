@@ -222,13 +222,13 @@ export function SelectionBar() {
       }
       if (part) parts.push(part);
     }
-    const { boxesFor, exactWords } = await import("@/lib/text");
+    const { boxesFor, exactWords, withRoom } = await import("@/lib/text");
     const hits = await Promise.all(
       parts.map(async ({ page, from, to }): Promise<Hit> => {
         const words = await exactWords(desk.file!, page);
         // the text layer holds the pieces of the page one by one, in the same order
         const span: [number, number] = [words.pieces[from[0]].start + from[1], words.pieces[to[0]].start + to[1]];
-        return { page, text: words.text.slice(...span).replace(/\s+/g, " ").trim(), boxes: boxesFor(words, ...span) };
+        return { page, text: words.text.slice(...span).replace(/\s+/g, " ").trim(), boxes: withRoom(words, boxesFor(words, ...span)) };
       })
     );
     return hits.filter((h) => h.boxes.length);

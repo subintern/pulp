@@ -250,6 +250,23 @@ test("the finished picture, drawn again, is black in the boxes and has nothing o
   expect(wrong).toEqual([]);
 });
 
+test("the black grows over free space, and over another word only when it has to", async () => {
+  const wide = (text: string) => ([...text].reduce((sum, c) => sum + Number(WIDTHS.split(" ")[c.charCodeAt(0) - 32]), 0) * 12) / 1000;
+  const boxOf = async (line: string) => {
+    const [box] = blackBoxes(await found(page(`BT /F1 12 Tf 72 700 Td (${line}) Tj ET`), "Kranzelmann"), SIZE);
+    return [box!.x * 600 - 72, (box!.x + box!.w) * 600 - 72];
+  };
+  // free behind it: the word before stays whole
+  expect((await boxOf("Offer for Kranzelmann"))[0]).toBeGreaterThan(wide("Offer for"));
+  // free before it: the word behind stays whole
+  const [from, to] = await boxOf("                Kranzelmann today");
+  expect(to).toBeLessThan(wide("                Kranzelmann "));
+  expect(to! - from!).toBeGreaterThan(wide("Kranzelmann") + 5);
+  // no room on either side: the word before stays whole, the one behind gives way
+  expect((await boxOf("for Kranzelmann today"))[0]).toBeGreaterThan(wide("for"));
+  expect((await boxOf("ida.Kranzelmann@mail.example"))[0]).toBeGreaterThan(wide("ida"));
+});
+
 test("a word in a pattern is found, with all that is painted with it", async () => {
   const pattern = (paint: string) =>
     page(`/Pattern cs /P1 scn ${paint} 0 g 72 100 50 50 re f`, {

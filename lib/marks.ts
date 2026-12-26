@@ -32,6 +32,9 @@ export interface Black extends Box {
 interface Strip {
   from: number;
   to: number;
+  /** how far it can grow before it meets another word */
+  least: number;
+  most: number;
   top: number;
   end: number;
   /** height of the letters */
@@ -55,8 +58,10 @@ export function blackBoxes(marks: Pick<Mark, "id" | "boxes" | "from">[], [w, h]:
           const tall = !!b.tall;
           const [from, long, top, high] = tall ? [b.y * h, b.h * h, b.x * w, b.w * w] : [b.x * w, b.w * w, b.y * h, b.h * h];
           const across = high * 0.16;
-          const along = Math.max(across, Math.min(high, LINE) * 0.35);
-          return { from: from - along, to: from + long + along, top: top - across, end: top + high + across, letters: high, tall, of: [m.id] };
+          const letters = Math.min(high, LINE);
+          const along = Math.max(across, letters * 0.2);
+          const [before, behind] = (b.room ?? [1, 1]).map((r) => r * (tall ? h : w) - letters * 0.1);
+          return { from: from - along, to: from + long + along, least: from - before, most: from + long + behind, top: top - across, end: top + high + across, letters: high, tall, of: [m.id] };
         })
       : []
   );
@@ -72,12 +77,22 @@ export function blackBoxes(marks: Pick<Mark, "id" | "boxes" | "from">[], [w, h]:
   return [...drawn, ...found].filter((b) => b.w > 0 && b.h > 0);
 }
 
-/** Longer up to the next step; at the end of the line it grows to the front. */
+/** Longer up to the next step: over the free space behind it, then before it, and over another word only
+ * when that is not enough. */
 function stepped(s: Strip, line: number): Strip {
+  let [from, to] = [Math.max(0, s.from), Math.min(line, s.to)];
   const step = 3 * Math.max(1, Math.min(s.letters, LINE));
-  const long = Math.min(line, Math.ceil((s.to - s.from) / step - 1e-6) * step);
-  const from = Math.max(0, Math.min(s.from, line - long));
-  return { ...s, from, to: from + long };
+  let more = Math.min(line, Math.ceil((to - from) / step - 1e-6) * step) - (to - from);
+  const grow = (space: number) => {
+    const by = Math.max(0, Math.min(more, space));
+    more -= by;
+    return by;
+  };
+  to += grow(s.most - to);
+  from -= grow(from - s.least);
+  to += grow(line - to);
+  from -= more;
+  return { ...s, from, to };
 }
 
 function joined(strips: Strip[]): Strip[] {
@@ -85,7 +100,7 @@ function joined(strips: Strip[]): Strip[] {
   for (const s of strips.toSorted((a, b) => a.from - b.from)) {
     const same = out.find((o) => o.tall === s.tall && s.from <= o.to && Math.min(o.end, s.end) - Math.max(o.top, s.top) > Math.min(o.end - o.top, s.end - s.top) / 2);
     if (!same) out.push({ ...s });
-    else Object.assign(same, { to: Math.max(same.to, s.to), top: Math.min(same.top, s.top), end: Math.max(same.end, s.end), letters: Math.max(same.letters, s.letters), of: [...new Set([...same.of, ...s.of])] });
+    else Object.assign(same, { to: Math.max(same.to, s.to), least: Math.min(same.least, s.least), most: Math.max(same.most, s.most), top: Math.min(same.top, s.top), end: Math.max(same.end, s.end), letters: Math.max(same.letters, s.letters), of: [...new Set([...same.of, ...s.of])] });
   }
   return out;
 }
