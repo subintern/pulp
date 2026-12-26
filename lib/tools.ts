@@ -58,7 +58,7 @@ export const TOOLS: Tool[] = [
   { slug: "pdf-to-word", name: "PDF to Word", about: "Get the text into a .docx you can edit.", group: "convert", icon: "file-type", accepts: PDF, opensLocked: true, words: "word doc docx editable document microsoft office convert" },
   { slug: "excel-to-pdf", name: "Excel to PDF", about: "Print the first sheet as a table.", group: "convert", icon: "sheet", accepts: ["excel"], words: "excel xls xlsx spreadsheet sheet table office convert" },
   { slug: "pdf-to-excel", name: "PDF to Excel", about: "Pull the rows into a spreadsheet, one sheet per page.", group: "convert", icon: "table", accepts: PDF, opensLocked: true, words: "excel xls xlsx spreadsheet table tables rows bank statement csv convert" },
-  { slug: "scan", name: "Photos to a clean scan", about: "Turn phone photos of paper into bright, straight-to-send A4 pages.", group: "convert", icon: "scan-line", accepts: ["image"], many: true, words: "scan scanner photo photos camera paper document receipt phone picture jpg clean black white heic" },
+  { slug: "scan", name: "Photos to a clean scan", about: "Brighten phone photos of paper and put each on an A4 page.", group: "convert", icon: "scan-line", accepts: ["image"], many: true, words: "scan scanner photo photos camera paper document receipt phone picture jpg clean black white heic" },
   { slug: "csv-to-pdf", name: "CSV to PDF", about: "Print a CSV as a table.", group: "convert", icon: "clipboard-list", accepts: ["csv"], words: "csv table data rows convert comma" },
   { slug: "create", name: "Write a new PDF", about: "Type or paste text and save it as a PDF.", group: "convert", icon: "pen-line", accepts: [], words: "create new blank write type markdown text note notes letter md txt" },
 

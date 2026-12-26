@@ -39,11 +39,18 @@ function jpegTurned(b: Uint8Array): boolean {
   return false;
 }
 
-async function toCanvas(file: Blob) {
+/** The most pixels Safari on a phone draws. A photo with more is made smaller. */
+const MOST = 4096 * 4096;
+
+async function toCanvas(file: Blob, side = Infinity) {
   const bmp = await createImageBitmap(file, { imageOrientation: "from-image" });
-  const canvas = new OffscreenCanvas(bmp.width, bmp.height);
+  const k = Math.min(1, side / Math.max(bmp.width, bmp.height), Math.sqrt(MOST / (bmp.width * bmp.height)));
+  const canvas = new OffscreenCanvas(Math.max(1, Math.floor(bmp.width * k)), Math.max(1, Math.floor(bmp.height * k)));
   const ctx = canvas.getContext("2d")!;
-  ctx.drawImage(bmp, 0, 0);
+  ctx.fillStyle = "#fff"; // a JPEG would show see-through parts black
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(bmp, 0, 0, canvas.width, canvas.height);
   bmp.close();
   return { canvas, ctx };
 }
@@ -170,13 +177,9 @@ const handlers: Handlers = {
 
   photos: async ({ files, scan }, progress) => {
     const doc = await PDFDocument.create({ updateMetadata: false });
-    for (let i = 0; i < files.length; i++) {
-      const file = files[i];
-      const raw = new Uint8Array(await file.arrayBuffer());
-      const jpeg = raw[0] === 0xff && raw[1] === 0xd8;
-      const png = raw[0] === 0x89 && raw[1] === 0x50;
+    const add = async (file: File) => {
       if (scan) {
-        const { canvas, ctx } = await toCanvas(file);
+        const { canvas, ctx } = await toCanvas(file, 3508); // A4 at 300 dpi
         const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
         const d = img.data;
         const curve = new Uint8ClampedArray(256);
@@ -191,18 +194,31 @@ const handlers: Handlers = {
         }
         ctx.putImageData(img, 0, 0);
         const pic = await doc.embedJpg(await bytesOf(canvas, "image/jpeg", 0.9));
-        const k = Math.min(A4[0] / pic.width, A4[1] / pic.height);
+        const [W, H] = pic.width > pic.height ? [A4[1], A4[0]] : A4;
+        const k = Math.min(W / pic.width, H / pic.height);
         const [w, h] = [pic.width * k, pic.height * k];
-        doc.addPage(A4).drawImage(pic, { x: (A4[0] - w) / 2, y: (A4[1] - h) / 2, width: w, height: h });
-      } else {
-        const pic =
-          jpeg && !jpegTurned(raw)
-            ? await doc.embedJpg(bareJpeg(raw))
-            : jpeg
-              ? await doc.embedJpg(await bytesOf((await toCanvas(file)).canvas, "image/jpeg", 0.94))
-              : await doc.embedPng(png ? raw : await bytesOf((await toCanvas(file)).canvas, "image/png"));
-        doc.addPage([pic.width, pic.height]).drawImage(pic, { x: 0, y: 0, width: pic.width, height: pic.height });
+        doc.addPage([W, H]).drawImage(pic, { x: (W - w) / 2, y: (H - h) / 2, width: w, height: h });
+        return;
       }
+      const raw = new Uint8Array(await file.arrayBuffer());
+      const jpeg = raw[0] === 0xff && raw[1] === 0xd8;
+      const png = raw[0] === 0x89 && raw[1] === 0x50;
+      const photo = jpeg || /hei[cf]|avif|webp/i.test(`${file.type} ${file.name}`); // as a PNG these get ten times as big
+      const pic =
+        jpeg && !jpegTurned(raw)
+          ? await doc.embedJpg(bareJpeg(raw))
+          : photo
+            ? await doc.embedJpg(await bytesOf((await toCanvas(file)).canvas, "image/jpeg", 0.94))
+            : await doc.embedPng(png ? raw : await bytesOf((await toCanvas(file)).canvas, "image/png"));
+      // no longer than A4, so that page numbers and text added later have a size one can read
+      const k = Math.min(1, A4[1] / Math.max(pic.width, pic.height));
+      const [w, h] = [pic.width * k, pic.height * k];
+      doc.addPage([w, h]).drawImage(pic, { x: 0, y: 0, width: w, height: h });
+    };
+    for (let i = 0; i < files.length; i++) {
+      await add(files[i]).catch(() => {
+        throw new Say(`pulp could not use ${files[i].name}. Take it out, or save it as a smaller JPG and add that.`);
+      });
       progress(i + 1, files.length);
     }
     return doc.save();
