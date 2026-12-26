@@ -180,6 +180,12 @@ export function Words({ file, page, size, near }: { file: File; page: number; si
 export function SelectionBar() {
   const desk = useDesk();
   const [at, setAt] = useState<{ x: number; y: number; text: string } | null>(null);
+  // the file on screen, for an answer that comes when another one may be open
+  const open = useRef<File | null>(null);
+  useEffect(() => {
+    open.current = desk.file;
+    return () => void (open.current = null);
+  }, [desk.file]);
 
   useEffect(() => {
     let t: ReturnType<typeof setTimeout>;
@@ -236,7 +242,7 @@ export function SelectionBar() {
   const act = async (tool: "redact" | "edit-text") => {
     // words without a sure place go along to be named there
     const m = (await marks()).filter((h) => h.boxes.length || (tool === "redact" && h.text));
-    if (!m.length) return;
+    if (!m.length || open.current !== desk.file) return;
     desk.intent.current = tool === "redact" ? { tool, marks: m } : { tool, page: m[0].page, x: m[0].boxes[0].x, y: m[0].boxes[0].y + m[0].boxes[0].h / 2 };
     getSelection()?.removeAllRanges();
     void desk.go(tool);
