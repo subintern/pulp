@@ -1,7 +1,7 @@
 // Runs the text engine away from the page. Plain messages in and out; the page
 // ends this worker to cancel. Served as it is from public/pdf-text/.
 
-import init, { add_face, edit_lines, page_lines, remove_areas } from "./pulp_pdf.js";
+import init, { add_face, edit_lines, page_lines, remove_areas, terms_left } from "./pulp_pdf.js";
 
 const ready = init({ module_or_path: new URL("./pulp_pdf_bg.wasm", import.meta.url) });
 const FAMILIES = ["LiberationSans", "LiberationSerif", "LiberationMono", "Carlito", "Caladea"];
@@ -39,6 +39,7 @@ const jobs = {
     const out = remove_areas(bytes, JSON.stringify(areas), JSON.stringify(terms));
     return { report: JSON.parse(out.report), bytes: out.take() };
   },
+  left: ({ bytes, terms }) => JSON.parse(terms_left(bytes, JSON.stringify(terms))),
 };
 
 onmessage = async ({ data: { id, job, args } }) => {

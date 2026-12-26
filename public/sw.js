@@ -5,7 +5,7 @@
 
 // Raise this when a file in public/ changes: those have no hash in their name,
 // and the cache below serves them first.
-const VERSION = "pulp-v3";
+const VERSION = "pulp-v4";
 const CORE = ["/", "/manifest.webmanifest", "/icon-192.png", "/icon-512.png"];
 
 self.addEventListener("install", (event) => {

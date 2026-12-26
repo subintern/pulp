@@ -11,6 +11,8 @@ use reader_ops::pdf::{EditDoc, SaveMode, SaveOptions, Source};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+mod sweep;
+
 #[derive(Deserialize)]
 pub struct Edit {
     pub page: usize,
@@ -132,14 +134,31 @@ pub fn edit(bytes: &[u8], mut edits: Vec<Edit>) -> Result<Done, String> {
     Ok(Done { bytes: save(&doc)?, report: json!({ "edits": how }) })
 }
 
-/// Take out everything under the areas and paint them black. Bookmarks, properties and notes that
-/// hold one of the terms go too.
+/// Take out everything under the areas and paint them black, and the terms out of every other place
+/// that holds them. The report's `cleared` names those places; `left` names the ones that still hold
+/// a term, read from the finished file.
 pub fn remove(bytes: &[u8], areas: Vec<Area>, terms: &[String]) -> Result<Done, String> {
     let mut doc = open(bytes)?;
     let areas: Vec<(usize, Vec<[f64; 4]>)> = areas.into_iter().map(|a| (a.page, a.rects)).collect();
     let images = redact::images_under(&doc, &areas).map_err(|e| e.to_string())?;
-    let report = redact::redact(&mut doc, &areas, &images, Some([0.0, 0.0, 0.0]), terms, true).map_err(|e| e.to_string())?;
-    Ok(Done { bytes: save(&doc)?, report: serde_json::to_value(&report).map_err(|e| e.to_string())? })
+    let words = sweep::Words::new(terms);
+    let before = sweep::before(&mut doc);
+    // The engine gets no terms: it would match them inside longer words and numbers.
+    let mut report = redact::redact(&mut doc, &areas, &images, Some([0.0, 0.0, 0.0]), &[], true).map_err(|e| e.to_string())?;
+    let gone = sweep::taken(&mut doc, before, &mut report);
+    let cleared = sweep::sweep(&mut doc, &words, gone, true);
+    let bytes = save(&doc)?;
+    let left = left(&bytes, terms)?;
+    report.short_terms = words.short;
+    let mut report = serde_json::to_value(&report).map_err(|e| e.to_string())?;
+    report["cleared"] = json!(cleared);
+    report["left"] = left;
+    Ok(Done { bytes, report })
+}
+
+/// Where a file still holds one of the terms, outside what its pages draw: `term` and `place`.
+pub fn left(bytes: &[u8], terms: &[String]) -> Result<Value, String> {
+    Ok(json!(sweep::sweep(&mut open(bytes)?, &sweep::Words::new(terms), Default::default(), false)))
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -185,6 +204,11 @@ mod web {
     #[wasm_bindgen]
     pub fn remove_areas(bytes: &[u8], areas: &str, terms: &str) -> Result<Output, JsError> {
         out(super::remove(bytes, read(areas)?, &read::<Vec<String>>(terms)?))
+    }
+
+    #[wasm_bindgen]
+    pub fn terms_left(bytes: &[u8], terms: &str) -> Result<String, JsError> {
+        super::left(bytes, &read::<Vec<String>>(terms)?).map(|v| v.to_string()).map_err(|e| JsError::new(&e))
     }
 
     /// One of the look-alike faces an edit falls back to, compressed as it is shipped. True once
