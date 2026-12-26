@@ -210,7 +210,8 @@ function Sign({ file, info }: { file: File; info: DocInfo }) {
           checked={every}
           onChange={(v) => {
             setEvery(v);
-            setSpots((s) => s.map((x) => ({ ...x, used: undefined })));
+            // the mark on the page in view is the one that goes on all of them
+            setSpots((s) => s.toSorted((a, b) => (v ? Number(b.page === at) - Number(a.page === at) : 0)).map((x) => ({ ...x, used: undefined })));
           }}
         />
       )}
