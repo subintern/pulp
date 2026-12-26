@@ -32,6 +32,7 @@ function Invert({ file }: { file: File }) {
       const pages = await pagePictures(file, ctx, { scale: 2, quality: 0.92, label: "Swapping", paint: (c) => invert(c, gray) });
       const bytes = await engine("assemble", { pages }, ctx.signal);
       desk.commit(new File([bytes as BlobPart], file.name, { type: "application/pdf" }), { slug: "invert", edit: "invert", title: "Light and dark swapped" });
+      desk.setNight(false); // the dark view would turn the new pages light again
     });
   return (
     <Layout stage={<div className={gray ? "look-invert-gray" : "look-invert"}><Pages file={file} /></div>} act={<Act job={job} label="Swap light and dark" onRun={run} />}>

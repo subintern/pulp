@@ -796,8 +796,9 @@ html:has(.desk) { overscroll-behavior-y: contain; } /* pulling down would reload
 @media (pointer: coarse) { .type-run { background: rgb(52 97 212 / 0.1); } }
 .stage[data-night] .sheet { background: #171614; box-shadow: 0 0 0 1px rgb(255 255 255 / 0.1); }
 .stage[data-night] .sheet > canvas { filter: invert(0.92) hue-rotate(180deg); }
-.look-invert .sheet > canvas { filter: invert(1); }
-.look-invert-gray .sheet > canvas { filter: invert(1) grayscale(1); }
+/* also in the dark view, which would hide what the tool does */
+.stage .look-invert .sheet > canvas { filter: invert(1); }
+.stage .look-invert-gray .sheet > canvas { filter: invert(1) grayscale(1); }
 
 /* real text over the drawn page (pdf.js text layer), invisible until selected */
 .textLayer { position: absolute; inset: 0; overflow: clip; line-height: 1; text-align: initial; text-size-adjust: none; -webkit-text-size-adjust: none; forced-color-adjust: none; transform-origin: 0 0; }
