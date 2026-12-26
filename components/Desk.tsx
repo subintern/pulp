@@ -82,7 +82,7 @@ interface DeskValue {
   dragging: boolean;
   /** put files on the desk, each as its own tab */
   open: (files: File[], from?: { x: number; y: number }) => Promise<void>;
-  setFiles: (files: File[], active?: number) => void;
+  setFiles: (files: File[]) => void;
   setActive: (i: number) => Promise<void>;
   /** a tool changed the document: this becomes the open file */
   commit: (file: File, done: Omit<Done, "before"> & { edit: string; from?: File[] }) => void;
@@ -350,10 +350,14 @@ export function Desk({ children }: { children: ReactNode }) {
     [router, settle]
   );
 
-  const setFiles = useCallback((next: File[], active?: number) => {
+  const setFiles = useCallback((next: File[]) => {
+    const accepts = TOOLS.find((t) => t.slug === live.current.slug)?.accepts;
+    const fits = (d?: Doc) => !!d && (!accepts || accepts.includes(kindOf(d.file)));
     setTable((t) => {
       const docs = next.map((f) => t.docs.find((d) => d.file === f) ?? { file: f, edits: [], past: [] });
-      return { docs, active: Math.min(active ?? t.active, Math.max(0, docs.length - 1)) };
+      // the open file stays the open one; without it, one this tool can use
+      const at = docs.findIndex((d) => d.file === t.docs[t.active]?.file);
+      return { docs, active: at >= 0 ? at : fits(docs[t.active]) ? t.active : Math.max(0, docs.findIndex(fits)) };
     });
     setDone(null);
   }, []);
