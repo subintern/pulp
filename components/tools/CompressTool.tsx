@@ -59,13 +59,17 @@ function Compress({ file, info }: Ready) {
     job.start(async (ctx) => {
       const input = await bytesOf(file);
       const out = mode === "level" ? await shrink(input, COMPRESS_PRESETS[level], ctx) : await shrinkTo(input, target, ctx);
-      if (out.length >= file.size) {
+      const saved = 1 - out.length / file.size;
+      // a rewrite that wins next to nothing is not worth it, unless it makes the file fit
+      if (out.length >= file.size || (saved < 0.01 && !(mode === "target" && out.length <= target))) {
         throw new Say(
           mode === "target" && file.size <= target
             ? `It is already ${formatSize(file.size)}, under your ${mb} MB.`
-            : level === "heavy" || mode === "target"
+            : mode === "target"
               ? "This PDF is already as small as pulp can make it."
-              : "This PDF is already packed tighter than that. Try “Smallest file”."
+              : level === "heavy"
+                ? "This PDF is already packed tighter than that. “By size” can sometimes go further."
+                : "This PDF is already packed tighter than that. Try “Smallest file”."
         );
       }
       const missed = mode === "target" && out.length > target;
@@ -75,7 +79,7 @@ function Compress({ file, info }: Ready) {
       desk.commit(new File([out as BlobPart], file.name, { type: "application/pdf" }), {
         slug: "compress",
         edit: "compress",
-        title: `${Math.round((1 - out.length / file.size) * 100)}% smaller`,
+        title: `${Math.min(99, Math.round(saved * 100)) || "Less than 1"}% smaller`,
         sizes: [file.size, out.length],
         note: [missed && `This is the smallest pulp can make it, still over ${mb} MB.${info && info.pages >= parts ? ` Splitting it into ${parts} or more parts could get you there.` : ""}`, lose].filter(Boolean).join(" ") || undefined,
       });
