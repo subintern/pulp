@@ -171,6 +171,16 @@ function buildGhostscriptArgs(config) {
   return args;
 }
 
+let answered = false;
+function answer(message) {
+  if (answered) return;
+  answered = true;
+  self.postMessage(message);
+}
+
+// Ghostscript starts inside a promise: running out of memory there is no error event for the page
+self.addEventListener("unhandledrejection", (e) => answer({ error: String((e.reason && e.reason.message) || e.reason) }));
+
 function _GSPS2PDF(dataStruct, responseCallback) {
   var xhr = new XMLHttpRequest();
   xhr.open("GET", dataStruct.psDataURL);
@@ -263,11 +273,5 @@ function _GSPS2PDF(dataStruct, responseCallback) {
 
 self.addEventListener("message", function ({ data: e }) {
   if (e.target !== "wasm") return;
-  _GSPS2PDF(e.data, (result) => {
-    if (result.error) {
-      self.postMessage({ error: result.error });
-    } else {
-      self.postMessage(result);
-    }
-  });
+  _GSPS2PDF(e.data, answer);
 });
