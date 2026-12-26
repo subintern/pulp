@@ -10,7 +10,7 @@ import { Note } from "@/components/ui";
 import { baseName } from "@/lib/files";
 import { engine, type JobContext } from "@/lib/engine";
 import { Say } from "@/lib/say";
-import { loadDocxPreview, loadXLSX, pagesToPdf } from "@/lib/office";
+import { loadDocxPreview, loadXLSX, markPageNumbers, pagesToPdf } from "@/lib/office";
 
 interface Sheet {
   rows: string[][];
@@ -181,18 +181,20 @@ function Table({ slug, file, read }: { slug: "csv-to-pdf" | "excel-to-pdf"; file
   );
 }
 
-async function wordToPdf(file: File, ctx: JobContext): Promise<Uint8Array> {
+async function wordToPdf(file: File, ctx: JobContext) {
   if (/\.doc$/i.test(file.name)) throw new Say("pulp reads .docx, not the older .doc. Open it in Word, save it as .docx and add that.");
   ctx.progress("Loading the Word reader");
   const preview = await loadDocxPreview();
   ctx.signal.throwIfAborted();
   ctx.progress("Laying out the pages");
-  // laid out off screen with its real pages, headers, footers and fonts
+  const data = await markPageNumbers(await file.arrayBuffer());
+  ctx.signal.throwIfAborted();
+  // laid out off screen with its headers, footers and fonts
   const holder = document.createElement("div");
   holder.style.cssText = "position:fixed;left:-9999px;top:0;background:#fff;";
   document.body.appendChild(holder);
   try {
-    await preview.renderAsync(await file.arrayBuffer(), holder, undefined, {
+    await preview.renderAsync(data, holder, undefined, {
       inWrapper: false,
       renderAltChunks: false, // never put embedded HTML into a same-origin iframe
       breakPages: true,
@@ -222,14 +224,20 @@ function Word({ file }: { file: File }) {
   const job = useJob();
   const run = () =>
     job.start(async (ctx) => {
-      const bytes = await wordToPdf(file, ctx);
+      const { bytes, lost } = await wordToPdf(file, ctx);
       ctx.signal.throwIfAborted();
-      desk.commit(new File([bytes as BlobPart], `${baseName(file.name)}.pdf`, { type: "application/pdf" }), { slug: "word-to-pdf", edit: "word-to-pdf", from: [file], title: "Your document is a PDF" });
+      desk.commit(new File([bytes as BlobPart], `${baseName(file.name)}.pdf`, { type: "application/pdf" }), {
+        slug: "word-to-pdf",
+        edit: "word-to-pdf",
+        from: [file],
+        title: "Your document is a PDF",
+        note: lost && `Letters such as “${lost}” are only in the picture of the page. They can’t be copied, and search, “Black out parts” and “Find private details” do not see them.`,
+      });
     });
   return (
     <Layout stage={<FileCard file={file} />} act={<Act job={job} label="Make the PDF" onRun={run} />}>
       <PanelHead slug="word-to-pdf" />
-      <Note>Headers, footers and fonts stay, and the text can still be selected.</Note>
+      <Note>Headers and footers stay, and the text can still be selected, except the numbers of lists and headings. A font this device does not have is replaced, so lines can break in other places.</Note>
     </Layout>
   );
 }
