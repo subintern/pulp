@@ -26,7 +26,7 @@ npm run dev
 - **structure** — merge, split, organize (visual reorder/rotate/delete), rotate, crop, resize, repair
 - **size & conversion** — compress (real Ghostscript, compiled to WASM), images→pdf, pdf→images, word/excel↔pdf, csv→pdf, create (markdown→pdf), scan (photos → clean document)
 - **text** — extract text, OCR (on-device), edit text in place, compare two PDFs
-- **privacy & security** — privacy scan (PII detection), redact (find names and numbers, review, black out for good, then check the new file), inspect/strip metadata, encrypt (RC4-128), unlock, fingerprint
+- **privacy & security** — privacy scan (PII detection), redact (find names and numbers, review, black them out; every page becomes a picture in a new file), inspect/strip metadata, encrypt (RC4-128), unlock, fingerprint
 - **plumbing** — workflow (chain tools into one pipeline), share (device-to-device over WebRTC: the file passes no server, only the devices' addresses are looked up through Google's STUN)
 
 Notable: compression is **actual Ghostscript** running as WASM in a worker, not a re-encode hack — typically ~90% off an image-heavy scan. The privacy scanner is India-aware (Aadhaar, PAN, GST, IFSC) alongside Luhn-validated cards and context-gated bank accounts.
@@ -59,7 +59,7 @@ It's designed to be **agent-legible**: `--help` is the entire contract, read com
 
 ## Licensing
 
-Compression is backed by a Ghostscript WASM build, which is AGPL-licensed. Text editing and redaction in the browser use a WASM build of [reader-ops](https://github.com/anomalyco/darkline) (MIT or Apache-2.0, © 2026 Anomaly); its notices are in `engine/` and at `/licences`. The RC4-128 PDF encryption handler and the PII scanner are hand-written TypeScript.
+Compression is backed by a Ghostscript WASM build, which is AGPL-licensed. Text editing in the browser uses a WASM build of [reader-ops](https://github.com/anomalyco/darkline) (MIT or Apache-2.0, © 2026 Anomaly); its notices are in `engine/` and at `/licences`. The RC4-128 PDF encryption handler and the PII scanner are hand-written TypeScript.
 
 ## Limits
 
@@ -68,7 +68,7 @@ Worth knowing before you trust it with something important:
 - **`encrypt` is RC4-128** (the PDF spec's standard r3 handler). It deters casual opening; it is not protection against a determined attacker.
 - **Three CLI commands need local executables:** `compress` needs Ghostscript, `ocr` needs Tesseract, and `word-to-pdf` needs LibreOffice. Every other command ships in the Bun package/binary.
 - **`pulp edit-text` (CLI) is an overlay edit**: it covers the old words with white, so they stay in the file. The web tool changes the text itself and only falls back to an overlay, with a note, when it can't.
-- **`redact` removes what is under a box.** The CLI turns touched pages into pictures; the web tool takes the words and pixels out and keeps the rest of the page as text, then reads the saved file again to check.
+- **`redact` removes what is under a box.** The web tool and the CLI turn every page into a picture with the boxes in it, and check that the new file holds nothing else. Its text can't be selected afterwards. Words beside a box keep their places, so the gap still tells roughly how long the covered words are.
 - **`share` stays web-only** because it is an interactive WebRTC session between two people, not a file transformation.
 
 ## Layout

@@ -1,13 +1,7 @@
-// The engine that changes and removes real text inside a PDF (engine/README.md).
-// Loaded only by the two tools that need it.
+// The engine that changes real text inside a PDF (engine/README.md).
+// Loaded only by "Change the text".
 
 import { workerClient } from "@/lib/worker-client";
-
-/** Words found outside the page text; `place` reads "in a link on page 3". */
-export interface Place {
-  term: string;
-  place: string;
-}
 
 export interface TextLine {
   id: number;
@@ -27,8 +21,6 @@ interface TextJobs {
     in: { bytes: Uint8Array; edits: { page: number; index: number; text: string }[] };
     out: { bytes: Uint8Array; report: { edits: { page: number; id: number; otherFonts: { font: string; chars: string }[] }[] } };
   };
-  /** also takes out attached files and what a page draws past its edges; `files`: some were attached */
-  remove: { in: { bytes: Uint8Array; areas: { page: number; rects: [number, number, number, number][] }[]; terms: string[] }; out: { bytes: Uint8Array; report: { cleared: Place[]; files: boolean } } };
 }
 
-export const { call: pdfText, warm: warmPdfText } = workerClient<TextJobs>(() => new Worker("/pdf-text/worker.js", { type: "module" }));
+export const { call: pdfText } = workerClient<TextJobs>(() => new Worker("/pdf-text/worker.js", { type: "module" }));

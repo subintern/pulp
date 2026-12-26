@@ -5,7 +5,6 @@ import { tmpdir } from "node:os";
 import { createCanvas, loadImage } from "@napi-rs/canvas";
 import { PDFDict, PDFDocument, PDFName, PDFString, StandardFonts } from "pdf-lib";
 import { encryptPdf } from "@/lib/encrypt";
-import { hasEmbeddedFiles } from "@/lib/ops";
 import {
   imagesToPdf,
   invertPdf,
@@ -70,11 +69,13 @@ describe("canvas-backed operations", () => {
     expect((await PDFDocument.load(inverted)).getPageCount()).toBe(1);
   });
 
-  test("permanently removes matched text by rasterizing touched pages", async () => {
-    const result = await redactPdf(await secretPdf(), { matches: ["SECRET"] });
+  test("a match on one page makes every page a picture", async () => {
+    const doc = await PDFDocument.load(await secretPdf());
+    doc.addPage([300, 200]).drawText("ANOTHER PAGE");
+    const result = await redactPdf(await doc.save(), { matches: ["SECRET"] });
     expect(result.redactions).toBe(1);
-    expect(result.pages).toBe(1);
-    expect(await allText(result.bytes)).not.toContain("SECRET");
+    expect(result.pages).toBe(2);
+    expect((await allText(result.bytes)).trim()).toBe("");
   });
 
   test("matches and redacts text spanning adjacent PDF text runs", async () => {
@@ -83,16 +84,6 @@ describe("canvas-backed operations", () => {
     });
     expect(result.redactions).toBe(4);
     expect(await allText(result.bytes)).toBe("");
-  });
-
-  test("detects associated files outside the attachments name tree", async () => {
-    const plain = await secretPdf();
-    expect(await hasEmbeddedFiles(plain)).toBe(false);
-    const doc = await PDFDocument.load(plain);
-    const stream = doc.context.register(doc.context.stream("private copy"));
-    const spec = doc.context.obj({ Type: "Filespec", F: PDFString.of("form.txt"), EF: { F: stream } });
-    doc.catalog.set(PDFName.of("AF"), doc.context.obj([spec]));
-    expect(await hasEmbeddedFiles(await doc.save())).toBe(true);
   });
 
   test("password protection preserves literal PDF strings and document IDs", async () => {

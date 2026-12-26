@@ -45,23 +45,26 @@ tools keeps the document.
   Tools never download by themselves; the visitor presses Save.
 - `desk.pending`: a tool with unapplied page changes registers how to keep them, so switching
   tools or pressing Save applies them. It returns `false` when it stopped or when its result says
-  something the visitor has to read first (a word is still there, pages became pictures): then
-  nothing is saved and nobody moves on.
+  something the visitor has to read first (the pages became pictures): then nothing is saved and
+  nobody moves on.
 - The page is where people work: `components/Reader.tsx` has find, the selectable text layer with
   its Copy, Change and Black out bar, the dark view and the touch magnifier; `Movable.tsx` is
   anything you drag on a page. `desk.intent` hands a picked place to the next tool.
-- `lib/text.ts`: where the words are on a page. Find, redaction, its proof and text editing use it.
-  Boxes that take words out come from `exactWords()`, not from the estimate `pageWords()` starts with.
-- Redaction reads the finished file again (`prove()` in `RedactTool.tsx`) and reports what it found:
-  once through pdf.js, once from the raw file (`lib/leaks.ts`, which shares no code with Find or the
-  text engine; keep it so). A marked word that only the second reading sees turns the pages into
-  pictures. Keep both checks in front of any claim that text is gone; `cli/src/blackout.test.ts` runs them.
+- `lib/text.ts`: where the words are on a page. Find, redaction and text editing use it.
+  Boxes that black words out come from `exactWords()`, not from the estimate `pageWords()` starts with.
+- Redaction makes every page a picture in a new file (`RedactTool.tsx`). Do not go back to cutting
+  words out of the PDF: fonts, letter spacing, patterns and properties kept giving them away.
+  `lib/marks.ts` has the boxes, the same on screen and in the picture. `lib/picture-pdf.ts` writes the
+  file and reads its raw bytes back with a whitelist: anything but pages and their pictures, and there
+  is no file. Keep writer and check apart; `cli/src/blackout.test.ts` runs both.
+- Marks belong to the file, not to the open tool: while a file has some (`isMarked()` in `Desk.tsx`),
+  Save does not write it and no other tool opens it.
 - `lib/engine.ts` calls `lib/engine.worker.ts` (pdf-lib work) and Ghostscript. Aborting the signal
   ends the worker. Throw `Say` for a message already written for the visitor; `explain()`
   translates everything else (both in `lib/say.ts`).
 - `lib/pdf-text.ts` calls the text engine (`public/pdf-text/`, built by `engine/build.sh`, see
-  `engine/README.md`). Only "Change the text" and "Black out parts" load it. When it refuses a file
-  they fall back to covering the words or to turning the page into a picture, and say so.
+  `engine/README.md`). Only "Change the text" loads it. When it refuses a file the tool falls back to
+  covering the words, and says so.
   `/licences` credits everything; add new dependencies there.
 - `lib/doc.ts`: one open pdf.js document per file and a cache of drawn pages, shared by all tools.
 - `lib/files.ts` `suggest()`: which next steps a file gets.

@@ -164,18 +164,6 @@ export function shownToPage(turn: number, box: { x: number; y: number; width: nu
   return { x: box.x + vx, y: box.y + box.height - vy };
 }
 
-/** Associated files (/AF) need not appear in the PDF.js attachment list. */
-export async function hasEmbeddedFiles(bytes: Uint8Array): Promise<boolean> {
-  const { PDFDocument, PDFDict, PDFName, PDFRawStream } = await loadPdfLib();
-  const doc = await PDFDocument.load(bytes, { updateMetadata: false, throwOnInvalidObject: true });
-  for (const [, obj] of doc.context.enumerateIndirectObjects()) {
-    const dict = obj instanceof PDFRawStream ? obj.dict : obj instanceof PDFDict ? obj : null;
-    if (!dict) continue;
-    if (dict.has(PDFName.of("AF")) || dict.has(PDFName.of("EF")) || dict.get(PDFName.of("Type")) === PDFName.of("EmbeddedFile")) return true;
-  }
-  return false;
-}
-
 /**
  * A JPEG without what stands beside the picture: place, time, camera and owner, captions,
  * and the previews or clips some phones add behind its end. The pixels stay as they are.

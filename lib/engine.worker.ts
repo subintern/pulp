@@ -5,8 +5,7 @@ import { zipSync } from "fflate";
 import { decodePDFRawStream, degrees, PDFDict, PDFDocument, PDFHexString, PDFName, PDFNumber, PDFPageLeaf, PDFRawStream, PDFString, rgb, StandardFonts, type PDFFont, type PDFPage } from "pdf-lib";
 import { encryptPdf } from "@/lib/encrypt";
 import type { Jobs } from "@/lib/engine";
-import { leaks } from "@/lib/leaks";
-import { bareJpeg, hasEmbeddedFiles, OPS, photosWithData, shownToPage } from "@/lib/ops";
+import { bareJpeg, OPS, photosWithData, shownToPage } from "@/lib/ops";
 import { Say } from "@/lib/say";
 import { rowsToPdf } from "@/lib/table-pdf";
 import { pagesFrom } from "@/lib/take-pages";
@@ -135,10 +134,6 @@ const handlers: Handlers = {
     if (!pages) throw new Error("There are no pages left to save in this file.");
     return { bytes: await doc.save({ useObjectStreams: false }), pages };
   },
-
-  hasEmbeddedFiles: ({ bytes }) => hasEmbeddedFiles(bytes),
-
-  leaks: ({ bytes, words, seen }) => leaks(bytes, words, seen),
 
   metadata: async ({ bytes }) => {
     const doc = await PDFDocument.load(bytes, { ignoreEncryption: true, updateMetadata: false });

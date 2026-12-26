@@ -59,7 +59,7 @@ ${A.b("write")}  ${A.d("(default output is <name>-<command>.pdf; override with -
   pdf-to-images <in.pdf> [--format png|jpeg] [--dpi 144] [--out-dir DIR]
   scan-images <a.jpg> [...] [--preset enhance|grayscale|bw|original]
   invert <in.pdf> [--grayscale]
-  redact <in.pdf> --match TEXT [...]                  ${A.d("permanent raster redaction")}
+  redact <in.pdf> --match TEXT [...]                  ${A.d("black boxes; every page becomes a picture")}
   redact <in.pdf> --box "PAGE:X,Y,W,H" [...]          ${A.d("normalized 0..1 coordinates")}
   unlock <in.pdf> --password PW                       ${A.d("rebuilds pages as images")}
   encrypt <in.pdf> --password PW [--owner-password PW]
@@ -488,7 +488,7 @@ async function main() {
         maxParallel
       );
       await writeOut(result.bytes, outFlag ?? defaultOut(input, "redacted"), bytes.byteLength);
-      note(`${result.redactions} redactions across ${result.pages} pages · covered text was removed from the output layer`);
+      note(`${result.redactions} redactions · all ${result.pages} pages are pictures now, and the file holds nothing else`);
       return;
     }
 

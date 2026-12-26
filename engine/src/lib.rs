@@ -1,29 +1,21 @@
-//! What pulp asks of the engine: the lines of text on a page, new words for some of them, and areas
-//! removed for good. Bytes in, bytes out; nothing is kept between calls.
+//! What pulp asks of the engine: the lines of text on a page, and new words for some of them. Bytes
+//! in, bytes out; nothing is kept between calls.
 //!
 //! Pages count from 0. Rectangles are `[x0, y0, x1, y1]` in points on the page as shown.
 
 use std::sync::Arc;
 
 use reader_ops::Bytes;
-use reader_ops::edit::{PageGeom, content, redact, text};
-use reader_ops::pdf::{EditDoc, Obj, Ref, SaveMode, SaveOptions, Source};
+use reader_ops::edit::text;
+use reader_ops::pdf::{EditDoc, SaveMode, SaveOptions, Source};
 use serde::Deserialize;
 use serde_json::{Value, json};
-
-mod sweep;
 
 #[derive(Deserialize)]
 pub struct Edit {
     pub page: usize,
     pub index: usize,
     pub text: String,
-}
-
-#[derive(Deserialize)]
-pub struct Area {
-    pub page: usize,
-    pub rects: Vec<[f64; 4]>,
 }
 
 /// The new file, and what to tell the visitor about it (JSON).
@@ -134,64 +126,6 @@ pub fn edit(bytes: &[u8], mut edits: Vec<Edit>) -> Result<Done, String> {
     Ok(Done { bytes: save(&doc)?, report: json!({ "edits": how }) })
 }
 
-/// The text each page draws past its own edges. No viewer shows it, but copying a page gives it out.
-fn beyond(doc: &EditDoc) -> Vec<(usize, Vec<[f64; 4]>)> {
-    const EDGE: f64 = 0.5;
-    let readable = |page: Ref| {
-        let parts = match doc.key(page, b"Contents").map(|c| doc.resolve(&c)) {
-            Some(Obj::Array(parts)) => parts,
-            Some(one) => vec![one],
-            None => vec![],
-        };
-        let mut all = Vec::new();
-        for part in parts {
-            if let Obj::Stream(s) = doc.resolve(&part) {
-                all.extend(doc.stream_decoded(&s).unwrap_or_default());
-                all.push(b'\n');
-            }
-        }
-        content::parse_complete(&all).1
-    };
-    let mut out = Vec::new();
-    for (p, page) in doc.pages().into_iter().enumerate() {
-        let (w, h) = PageGeom::of(doc, page).size();
-        let [x0, y0, x1, y1] = text::runs(doc, p)
-            .unwrap_or_default()
-            .iter()
-            .fold([0.0, 0.0, w, h], |a, r| [r.rect[0].min(a[0]), r.rect[1].min(a[1]), r.rect[2].max(a[2]), r.rect[3].max(a[3])]);
-        // one area a side: cutting a drawing around many takes the engine very long
-        let mut rects = vec![[x0, y0, -EDGE, y1], [w + EDGE, y0, x1, y1], [x0, y0, x1, -EDGE], [x0, h + EDGE, x1, y1]];
-        rects.retain(|r| r[0] < r[2] && r[1] < r[3]);
-        // a page that cannot be read to its end would lose what follows
-        if !rects.is_empty() && readable(page) {
-            out.push((p, rects));
-        }
-    }
-    out
-}
-
-/// Take out everything under the areas and paint them black, the text past the pages' edges, the
-/// attached files, and the terms out of every other place that holds them. The report's `cleared`
-/// names those places, `files` says whether files were attached.
-pub fn remove(bytes: &[u8], areas: Vec<Area>, terms: &[String]) -> Result<Done, String> {
-    let mut doc = open(bytes)?;
-    let areas: Vec<(usize, Vec<[f64; 4]>)> = areas.into_iter().map(|a| (a.page, a.rects)).collect();
-    let images = redact::images_under(&doc, &areas).map_err(|e| e.to_string())?;
-    let words = sweep::Words::new(terms);
-    let before = sweep::before(&mut doc);
-    // The engine gets no terms: it would match them inside longer words and numbers.
-    let mut report = redact::redact(&mut doc, &areas, &images, Some([0.0, 0.0, 0.0]), &[], true).map_err(|e| e.to_string())?;
-    let beyond = beyond(&doc);
-    redact::redact(&mut doc, &beyond, &[], None, &[], false).map_err(|e| e.to_string())?;
-    let gone = sweep::taken(&mut doc, before, &mut report);
-    let (cleared, files) = sweep::sweep(&mut doc, &words, gone);
-    report.short_terms = words.short;
-    let mut report = serde_json::to_value(&report).map_err(|e| e.to_string())?;
-    report["cleared"] = json!(cleared);
-    report["files"] = json!(files);
-    Ok(Done { bytes: save(&doc)?, report })
-}
-
 #[cfg(target_arch = "wasm32")]
 mod web {
     use wasm_bindgen::prelude::*;
@@ -214,14 +148,6 @@ mod web {
         }
     }
 
-    fn out(done: Result<super::Done, String>) -> Result<Output, JsError> {
-        done.map(|d| Output { bytes: d.bytes, report: d.report.to_string() }).map_err(|e| JsError::new(&e))
-    }
-
-    fn read<T: serde::de::DeserializeOwned>(json: &str) -> Result<T, JsError> {
-        serde_json::from_str(json).map_err(|e| JsError::new(&e.to_string()))
-    }
-
     #[wasm_bindgen]
     pub fn page_lines(bytes: &[u8], page: usize) -> Result<String, JsError> {
         super::page_lines(bytes, page).map(|v| v.to_string()).map_err(|e| JsError::new(&e))
@@ -229,12 +155,8 @@ mod web {
 
     #[wasm_bindgen]
     pub fn edit_lines(bytes: &[u8], edits: &str) -> Result<Output, JsError> {
-        out(super::edit(bytes, read(edits)?))
-    }
-
-    #[wasm_bindgen]
-    pub fn remove_areas(bytes: &[u8], areas: &str, terms: &str) -> Result<Output, JsError> {
-        out(super::remove(bytes, read(areas)?, &read::<Vec<String>>(terms)?))
+        let edits = serde_json::from_str(edits).map_err(|e| JsError::new(&e.to_string()))?;
+        super::edit(bytes, edits).map(|d| Output { bytes: d.bytes, report: d.report.to_string() }).map_err(|e| JsError::new(&e))
     }
 
     /// One of the look-alike faces an edit falls back to, compressed as it is shipped. True once

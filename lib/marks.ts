@@ -1,0 +1,102 @@
+// What "Black out parts" has marked on a file, and the black that covers it. The page
+// shows and burns the same boxes.
+
+import { fileId } from "@/lib/files";
+import type { Box } from "@/lib/text";
+
+export interface Mark {
+  id: number;
+  page: number; // from 1
+  boxes: Box[];
+  /** the words underneath; empty for a drawn box until it is looked up */
+  text: string;
+  /** which search it came from; drawn boxes have none */
+  from?: string;
+  on: boolean;
+}
+
+export const marksKey = (file: File) => `redact.${fileId(file)}`;
+
+/** Does this file have marks that are not black in it yet? They belong to the file, not to the
+ * open tool: until they are burnt in or taken off, it is not saved and no other tool gets it. */
+export function waitsForBlack(kept: ReadonlyMap<string, unknown>, file: File): boolean {
+  return !!(kept.get(marksKey(file)) as Mark[] | undefined)?.some((m) => m.on);
+}
+
+export interface Black extends Box {
+  /** the marks it covers */
+  of: number[];
+}
+
+/** A box along its line, in points. */
+interface Strip {
+  from: number;
+  to: number;
+  top: number;
+  end: number;
+  /** height of the letters */
+  letters: number;
+  tall: boolean;
+  of: number[];
+}
+
+/** Margin and step grow with the letters up to this height: a form field can be half a page high. */
+const LINE = 40;
+
+/** Marks as they get black on a page of `w` by `h` points. A drawn box stays as it was drawn. Found
+ * words get a margin, because letters reach past their measured place, one box where two touch on a
+ * line, and a length in steps of three times their height, so that it does not fit one name. */
+export function blackBoxes(marks: Pick<Mark, "id" | "boxes" | "from">[], [w, h]: [number, number]): Black[] {
+  const drawn = marks.flatMap((m) => (m.from ? [] : m.boxes.map((b) => ({ ...b, of: [m.id] }))));
+  let strips = marks.flatMap((m) =>
+    m.from
+      ? m.boxes.map((b): Strip => {
+          const tall = !!b.tall;
+          const [from, long, top, high] = tall ? [b.y * h, b.h * h, b.x * w, b.w * w] : [b.x * w, b.w * w, b.y * h, b.h * h];
+          const across = high * 0.16;
+          const along = Math.max(across, Math.min(high, LINE) * 0.35);
+          return { from: from - along, to: from + long + along, top: top - across, end: top + high + across, letters: high, tall, of: [m.id] };
+        })
+      : []
+  );
+  for (let before = Infinity; strips.length < before; ) {
+    before = strips.length;
+    strips = joined(strips.map((s) => stepped(s, s.tall ? h : w)));
+  }
+  const found = strips.map(({ from, to, top, end, tall, of }) => {
+    const [x0, x1, y0, y1] = tall ? [top, end, from, to] : [from, to, top, end];
+    const [x, y] = [Math.max(0, x0 / w), Math.max(0, y0 / h)];
+    return { x, y, w: Math.min(1, x1 / w) - x, h: Math.min(1, y1 / h) - y, of };
+  });
+  return [...drawn, ...found].filter((b) => b.w > 0 && b.h > 0);
+}
+
+/** Longer up to the next step; at the end of the line it grows to the front. */
+function stepped(s: Strip, line: number): Strip {
+  const step = 3 * Math.max(1, Math.min(s.letters, LINE));
+  const long = Math.min(line, Math.ceil((s.to - s.from) / step - 1e-6) * step);
+  const from = Math.max(0, Math.min(s.from, line - long));
+  return { ...s, from, to: from + long };
+}
+
+function joined(strips: Strip[]): Strip[] {
+  const out: Strip[] = [];
+  for (const s of strips.toSorted((a, b) => a.from - b.from)) {
+    const same = out.find((o) => o.tall === s.tall && s.from <= o.to && Math.min(o.end, s.end) - Math.max(o.top, s.top) > Math.min(o.end - o.top, s.end - s.top) / 2);
+    if (!same) out.push({ ...s });
+    else Object.assign(same, { to: Math.max(same.to, s.to), top: Math.min(same.top, s.top), end: Math.max(same.end, s.end), letters: Math.max(same.letters, s.letters), of: [...new Set([...same.of, ...s.of])] });
+  }
+  return out;
+}
+
+/** The pixels of a box in a picture, never fewer than it covers. */
+export function pixelsOf(b: Box, width: number, height: number): [x: number, y: number, w: number, h: number] {
+  const [x, y] = [Math.max(0, Math.floor(b.x * width)), Math.max(0, Math.floor(b.y * height))];
+  return [x, y, Math.min(width, Math.ceil((b.x + b.w) * width)) - x, Math.min(height, Math.ceil((b.y + b.h) * height)) - y];
+}
+
+/** Are these pixels black, but for the faint shimmer a JPEG leaves along an edge? */
+export function isBlack(rgba: Uint8ClampedArray): boolean {
+  for (let i = 0; i < rgba.length; i += 4) if (rgba[i] * 0.299 + rgba[i + 1] * 0.587 + rgba[i + 2] * 0.114 > 80) return false;
+  return rgba.length > 0;
+}

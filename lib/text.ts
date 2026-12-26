@@ -1,7 +1,7 @@
-// Where the words are. One reading of each page, shared by find, redaction, the
-// proof after a redaction and text editing.
+// Where the words are. One reading of each page, shared by find, redaction and
+// text editing.
 
-import type { PageViewport } from "pdfjs-dist";
+import type { PageViewport, PDFPageProxy } from "pdfjs-dist";
 import { openDoc } from "@/lib/doc";
 import { loadPdfjs } from "@/lib/pdf";
 
@@ -11,17 +11,17 @@ export interface Box {
   y: number;
   w: number;
   h: number;
+  /** its line runs up or down the page */
+  tall?: boolean;
 }
 
 interface Piece {
   start: number;
   str: string;
-  font: string;
   family: string;
-  /** how wide the PDF draws it, in thousandths of the letter size */
-  wide: number;
-  /** where each character starts, 0..1; only after exactWords() */
-  ends?: number[];
+  /** where each character starts, 0..1, and where the last one ends; only after exactWords().
+   * null: nobody can tell, as with letters that run right to left, so a box takes all of it */
+  ends?: number[] | null;
   /** baseline start, direction and up vector, in fractions of the page */
   o: [number, number];
   along: [number, number];
@@ -30,17 +30,12 @@ interface Piece {
   again: boolean;
 }
 
-/** Text a page carries in a comment, form field or link. */
+/** Text a page carries in a comment or form field. */
 export interface Held {
-  /** reads after "in" */
-  kind: "a comment" | "a form field" | "the hint of a form field" | "the name of a form field" | "a link" | "an attached file";
   text: string;
-  /** a visitor sees it on the page or in the comment */
-  shown: boolean;
   /** stands on the page itself: what was typed into a field or a text box */
   typed: boolean;
-  /** null: nothing on the page to mark */
-  box: Box | null;
+  box: Box;
 }
 
 export interface PageWords {
@@ -57,8 +52,6 @@ export interface Hit {
   page: number; // from 1
   text: string;
   boxes: Box[];
-  /** its characters in the page's text; words in a comment, field or link have none */
-  span?: [number, number];
 }
 
 const read = new WeakMap<File, Map<number, Promise<PageWords>>>();
@@ -100,8 +93,7 @@ async function readPage(file: File, page: number): Promise<PageWords> {
       pieces.push({
         start: text.length,
         str: it.str,
-        font: it.fontName,
-        wide: (it.width / size) * 1000,
+        ends: /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc]/.test(it.str) ? null : undefined,
         family: styles[it.fontName]?.fontFamily ?? "sans-serif",
         o: [d[4] / vp.width, d[5] / vp.height],
         along: [((d[0] / run) * it.width) / vp.width, ((d[1] / run) * it.width) / vp.height],
@@ -117,112 +109,160 @@ async function readPage(file: File, page: number): Promise<PageWords> {
 }
 
 function heldBy(a: Record<string, any>, vp: PageViewport): Held[] { // eslint-disable-line @typescript-eslint/no-explicit-any
+  if (a.subtype === "Popup") return []; // stands beside the comment it repeats
   const [x1, y1, x2, y2] = vp.convertToViewportRectangle(a.rect) as number[];
   const cut = (v: number, end: number) => Math.min(end, Math.max(0, v));
   const [l, t, r, b] = [cut(Math.min(x1, x2), vp.width), cut(Math.min(y1, y2), vp.height), cut(Math.max(x1, x2), vp.width), cut(Math.max(y1, y2), vp.height)];
   // a hair smaller, so marking one field never touches the one beside it
   const edge = Math.min(r - l, b - t) * 0.12;
-  const popup = a.subtype === "Popup"; // stands beside the comment it repeats
-  const box = popup ? null : { x: (l + edge) / vp.width, y: (t + edge) / vp.height, w: Math.max(0.005, (r - l - 2 * edge) / vp.width), h: Math.max(0.005, (b - t - 2 * edge) / vp.height) };
+  const box = { x: (l + edge) / vp.width, y: (t + edge) / vp.height, w: Math.max(0.005, (r - l - 2 * edge) / vp.width), h: Math.max(0.005, (b - t - 2 * edge) / vp.height) };
   const out: Held[] = [];
   const seen = !((a.annotationFlags ?? 0) & 0x22) && !a.password; // not hidden, not shown as dots
-  const add = (kind: Held["kind"], value: unknown, shown: boolean, at = box, typed = false) => {
+  const add = (value: unknown, typed: boolean) => {
     const text = Array.isArray(value) ? value.join(", ") : String(value ?? "");
-    if (text.trim()) out.push({ kind, text, shown: shown && !popup, typed: typed && seen, box: at });
+    if (text.trim()) out.push({ text, typed: typed && seen, box });
   };
-  add("a form field", a.fieldValue, a.fieldType !== "Btn", box, a.fieldType === "Tx" || a.fieldType === "Ch");
-  add("a form field", a.defaultFieldValue, false);
-  add("the hint of a form field", a.alternativeText, false);
-  add("the name of a form field", a.fieldName, false, null);
-  add("a comment", a.contentsObj?.str, true, box, a.subtype === "FreeText");
-  add("a comment", a.titleObj?.str, false);
-  add("a link", unescaped(a.url ?? a.unsafeUrl), false);
-  if (a.file) out.push({ kind: "an attached file", text: a.file.filename ?? "", shown: false, typed: false, box: null });
+  if (a.fieldType !== "Btn") add(a.fieldValue, a.fieldType === "Tx" || a.fieldType === "Ch");
+  add(a.contentsObj?.str, a.subtype === "FreeText");
   return out;
 }
 
-function unescaped(url: string | undefined): string | undefined {
-  try {
-    return url && decodeURIComponent(url);
-  } catch {
-    return url; // a literal percent
-  }
-}
-
-/** The same words, with every letter where the PDF's own widths put it. Slower: for boxes that take text away. */
+/** The same words, with every letter where the PDF draws it. Slower: for boxes that take text away. */
 export async function exactWords(file: File, page: number): Promise<PageWords> {
   const words = await pageWords(file, page);
-  await (words.exact ??= measure(file, page, words.pieces));
+  await (words.exact ??= measure(file, page, words));
   return words;
 }
 
-async function measure(file: File, page: number, pieces: Piece[]) {
-  const { OPS } = await loadPdfjs();
-  const pg = await (await openDoc(file)).getPage(page);
+interface Glyph {
+  text: string;
+  /** where it starts and ends on its baseline, in points of the page */
+  from: number[];
+  to: number[];
+}
+
+/** Every letter the page draws, in its order, from the drawing steps themselves. */
+async function glyphsOn(pg: PDFPageProxy): Promise<Glyph[]> {
+  const { OPS, Util } = await loadPdfjs();
   const { fnArray, argsArray } = await pg.getOperatorList();
-  const fonts = new Map<string, Map<string, number>>();
-  let font = new Map<string, number>();
-  const saved: (typeof font)[] = [];
+  const still = [1, 0, 0, 1, 0, 0];
+  let now = { ctm: still, size: 0, unit: 0.001, letter: 0, word: 0, wide: 1, lead: 0, rise: 0 };
+  const saved: (typeof now)[] = [];
+  let [line, at] = [still, still];
+  const out: Glyph[] = [];
+  const by = (m: number[], x: number, y: number): number[] => Util.transform(m, [1, 0, 0, 1, x, y]);
+  const newLine = (x: number, y: number) => (line = at = by(line, x, y));
+  const go = (x: number) => (at = by(at, x * now.wide, 0));
+  const setFont = (name: string, size: number) => {
+    now.size = size;
+    now.unit = pg.commonObjs.has(name) ? (pg.commonObjs.get(name).fontMatrix?.[0] ?? 0.001) : 0.001;
+  };
   for (const [i, fn] of fnArray.entries()) {
-    if (fn === OPS.save || fn === OPS.paintFormXObjectBegin) saved.push(font);
-    else if (fn === OPS.restore || fn === OPS.paintFormXObjectEnd) font = saved.pop() ?? font;
-    else if (fn === OPS.setFont) {
-      const name = argsArray[i][0] as string;
-      font = fonts.get(name) ?? new Map();
-      fonts.set(name, font);
+    const a = argsArray[i];
+    if (fn === OPS.beginAnnotation) break; // comments and fields come after the page's own text
+    if (fn === OPS.save || fn === OPS.paintFormXObjectBegin) saved.push({ ...now });
+    if (fn === OPS.restore || fn === OPS.paintFormXObjectEnd) now = saved.pop() ?? now;
+    else if (fn === OPS.paintFormXObjectBegin && a[0]) now.ctm = Util.transform(now.ctm, a[0]);
+    else if (fn === OPS.transform) now.ctm = Util.transform(now.ctm, a);
+    else if (fn === OPS.beginText) line = at = still;
+    else if (fn === OPS.setTextMatrix) line = at = a.flat();
+    else if (fn === OPS.moveText) newLine(a[0], a[1]);
+    else if (fn === OPS.setLeadingMoveText) {
+      now.lead = -a[1];
+      newLine(a[0], a[1]);
+    } else if (fn === OPS.nextLine) newLine(0, -now.lead);
+    else if (fn === OPS.setLeading) now.lead = a[0];
+    else if (fn === OPS.setCharSpacing) now.letter = a[0];
+    else if (fn === OPS.setWordSpacing) now.word = a[0];
+    else if (fn === OPS.setHScale) now.wide = a[0] / 100;
+    else if (fn === OPS.setTextRise) now.rise = a[0];
+    else if (fn === OPS.setFont) setFont(a[0], a[1]);
+    else if (fn === OPS.setGState) {
+      for (const [key, value] of a[0]) if (key === "Font") setFont(value[0], value[1]);
     } else if (fn === OPS.showText) {
-      for (const g of argsArray[i][0] as (number | null | { unicode: string; width: number })[]) {
-        if (!g || typeof g === "number") continue;
-        const letters = [...g.unicode.normalize("NFKC")];
-        if ([...g.unicode].length === 1) font.set(g.unicode, g.width);
-        // a joined “fi” comes back as two letters
-        if (letters.length === 1) font.set(letters[0], g.width);
-        else for (const c of letters) if (!font.has(c)) font.set(c, g.width / letters.length);
+      for (const g of a[0] as (number | null | { unicode: string; width: number; isSpace: boolean })[]) {
+        if (typeof g === "number") go((-g * now.size) / 1000);
+        else if (g) {
+          const spot = () => by(Util.transform(now.ctm, at), 0, now.rise).slice(4);
+          const from = spot();
+          go(g.width * now.unit * now.size);
+          out.push({ text: g.unicode, from, to: spot() });
+          go(now.letter + (g.isSpace ? now.word : 0));
+        }
       }
     }
   }
+  return out;
+}
+
+async function measure(file: File, page: number, { pieces, width, height }: PageWords) {
+  const pg = await (await openDoc(file)).getPage(page);
+  const vp = pg.getViewport({ scale: 1 });
+  const glyphs = (await glyphsOn(pg)).filter((g) => !/^[\s\p{Cf}]*$/u.test(g.text));
   pg.cleanup(); // the pictures that came along
+  let next = 0;
   for (const p of pieces) {
-    const widths = fonts.get(p.font);
-    const letters = [...p.str];
-    const w = letters.map((c) => widths?.get(c) ?? (/\s/.test(c) ? 0 : NaN));
-    const sum = w.reduce((a, b) => a + b, 0);
-    if (!(sum > 0)) continue; // a letter the PDF never names: stay with the estimate
-    // what the letters do not fill is mostly wider spaces in a justified line
-    const spaces = letters.filter((c) => /\s/.test(c)).length;
-    const over = p.wide - sum;
-    const gap = over > 0 && over < spaces * 1000 ? over / spaces : 0;
-    const total = sum + gap * spaces;
-    const ends = [0];
-    let x = 0;
-    for (const [i, c] of letters.entries()) {
-      x += w[i] + (/\s/.test(c) ? gap : 0);
-      for (let k = 0; k < c.length; k++) ends.push(x / total);
+    if (p.ends === null || !p.str.trim()) continue;
+    p.ends = null;
+    const [ax, ay] = [p.along[0] * width, p.along[1] * height];
+    const long = ax * ax + ay * ay;
+    const near = Math.hypot(p.up[0] * width, p.up[1] * height) * 0.1;
+    /** how far along the piece a spot is, and how far beside its start */
+    const place = (spot: number[]) => {
+      const [x, y] = vp.convertToViewportPoint(spot[0], spot[1]);
+      const [dx, dy] = [x - p.o[0] * width, y - p.o[1] * height];
+      return { t: (dx * ax + dy * ay) / long, off: Math.hypot(dx, dy) };
+    };
+    // the piece's own letters: the first ones drawn where it starts
+    const first = glyphs.findIndex((g, i) => i >= next && place(g.from).off <= near && lettersOf(g, p.str, 0));
+    if (first < 0 || !long) continue;
+    const ends: number[] = [];
+    let i = first;
+    let end = 0;
+    while (ends.length < p.str.length) {
+      const k = ends.length;
+      if (/\s/.test(p.str[k])) {
+        ends.push(end);
+        continue;
+      }
+      const letters = i < glyphs.length && lettersOf(glyphs[i], p.str, k);
+      if (!letters) break;
+      const start = place(glyphs[i].from).t;
+      end = place(glyphs[i].to).t;
+      for (let c = 0; c < letters.length; c++) ends.push(start + ((end - start) * c) / letters.length);
+      i++;
     }
-    p.ends = ends;
+    if (ends.length !== p.str.length || Math.abs(end - 1) > 0.1) continue;
+    p.ends = [...ends, end];
+    next = i;
   }
+}
+
+/** The letters of a glyph as they stand in the text from `at` on: a joined “fi” is two there. */
+function lettersOf(g: Glyph, text: string, at: number): string | undefined {
+  return [g.text, g.text.normalize("NFKC")].find((t) => text.startsWith(t, at));
 }
 
 let ruler: CanvasRenderingContext2D | null = null;
 
 /** How far into a piece a character starts, 0..1. Without exactWords() an estimate from a similar font. */
 function reach(p: Piece, chars: number): number {
+  if (p.ends) return p.ends[chars];
   if (chars <= 0) return 0;
   if (chars >= p.str.length) return 1;
-  if (p.ends) return p.ends[chars];
   ruler ??= document.createElement("canvas").getContext("2d")!;
   ruler.font = `100px ${p.family}`;
   return ruler.measureText(p.str.slice(0, chars)).width / (ruler.measureText(p.str).width || 1);
 }
 
 /** The boxes around characters start..end, one for each line. */
-export function boxesFor({ pieces }: PageWords, start: number, end: number): Box[] {
+export function boxesFor({ pieces, width, height }: PageWords, start: number, end: number): Box[] {
   const out: Box[] = [];
   for (const p of pieces) {
     const a = Math.max(start, p.start) - p.start;
     const b = Math.min(end, p.start + p.str.length) - p.start;
     if (b <= a) continue;
-    const [ra, rb] = [reach(p, a), reach(p, b)];
+    const [ra, rb] = p.ends === null ? [0, 1] : [reach(p, a), reach(p, b)];
     const xs: number[] = [];
     const ys: number[] = [];
     for (const r of [ra, rb])
@@ -230,7 +270,8 @@ export function boxesFor({ pieces }: PageWords, start: number, end: number): Box
         xs.push(p.o[0] + p.along[0] * r + p.up[0] * u);
         ys.push(p.o[1] + p.along[1] * r + p.up[1] * u);
       }
-    const box = { x: Math.min(...xs), y: Math.min(...ys), w: 0, h: 0 };
+    const box: Box = { x: Math.min(...xs), y: Math.min(...ys), w: 0, h: 0 };
+    if (Math.abs(p.along[1] * height) > Math.abs(p.along[0] * width)) box.tall = true;
     box.w = Math.max(...xs) - box.x;
     box.h = Math.max(...ys) - box.y;
     const last = out.at(-1);
@@ -263,7 +304,7 @@ export interface Rule {
 const IN_WORD = /[\p{Alphabetic}\p{N}]/u;
 
 /** Plain words as a search: any case, any spacing between the words. `loose` is for taking words
- * out: six letters or digits are also found spread out, broken at a line's end or grouped otherwise. */
+ * out: they are also found spread out, and six letters or digits broken at a line's end or grouped otherwise. */
 export function wordRule(query: string, loose = false): Rule | null {
   const parts = query.trim().split(/\s+/).filter(Boolean);
   if (!parts.length) return null;
@@ -273,15 +314,20 @@ export function wordRule(query: string, loose = false): Rule | null {
   const spelled = (signs: string[], between: string) => signs.map((c) => `(?:${[...new Set([c, c.normalize("NFD")])].map(plain).join("|")})[\\u0300-\\u036f]*`).join(between);
   const signs = [...parts.join(" ").normalize("NFC")];
   const letters = signs.filter((c) => IN_WORD.test(c));
-  if (letters.length < 6) return { regex: new RegExp(parts.map((p) => spelled([...p.normalize("NFC")], "[\\u00ad\\u200b-\\u200d\\u2060\\ufeff]*")).join("\\s+"), "giu") };
+  if (letters.length < 6) {
+    const closed = parts.map((p) => spelled([...p.normalize("NFC")], "[\\u00ad\\u200b-\\u200d\\u2060\\ufeff]*")).join("\\s+");
+    if (letters.length < 3) return { regex: new RegExp(closed, "giu") };
+    // or every letter on its own: M E H T A
+    return { regex: new RegExp(`${closed}|(?<![\\p{Alphabetic}\\p{N}])${spelled(letters, "\\s+")}(?![\\p{Alphabetic}\\p{N}])`, "giu") };
+  }
   // a sign at either end, such as the + of a phone number, goes along
   const ends = [signs[0], signs.at(-1)!].map((c) => (IN_WORD.test(c) ? "" : `(?:${plain(c)})?`));
   return { regex: new RegExp(ends[0] + spelled(letters, "[^\\p{Alphabetic}\\p{N}]*") + ends[1], "giu") };
 }
 
-/** Every place in the document that a rule matches, page by page. `deep` is for taking words out:
- * exact boxes, and also what only the file holds, such as the address behind a link. */
-export async function findAll(file: File, pages: number, rules: Rule[], signal?: AbortSignal, onPage?: (done: number) => void, deep = false): Promise<Hit[]> {
+/** Every place in the document that a rule matches, page by page. `exact` is for blacking words out:
+ * exact boxes, and only what a picture of the page shows. */
+export async function findAll(file: File, pages: number, rules: Rule[], signal?: AbortSignal, onPage?: (done: number) => void, exact = false): Promise<Hit[]> {
   const hits: Hit[] = [];
   for (let page = 1; page <= pages; page++) {
     signal?.throwIfAborted();
@@ -290,13 +336,12 @@ export async function findAll(file: File, pages: number, rules: Rule[], signal?:
       for (const m of words.text.matchAll(regex)) {
         const around = words.text.slice(Math.max(0, m.index - 90), m.index + m[0].length + 90);
         if (accept && !accept(m[0].trim(), around)) continue;
-        if (deep) await exactWords(file, page);
-        const span: [number, number] = [m.index, m.index + m[0].length];
-        const boxes = boxesFor(words, ...span);
-        if (boxes.length) hits.push({ page, text: m[0].replace(/\s+/g, " ").trim(), boxes, span });
+        if (exact) await exactWords(file, page);
+        const boxes = boxesFor(words, m.index, m.index + m[0].length);
+        if (boxes.length) hits.push({ page, text: m[0].replace(/\s+/g, " ").trim(), boxes });
       }
-      for (const { text, shown, box } of words.held) {
-        if (!box || !(shown || deep)) continue;
+      for (const { text, typed, box } of words.held) {
+        if (exact && !typed) continue;
         for (const m of text.matchAll(regex)) if (!accept || accept(m[0].trim(), text)) hits.push({ page, text: m[0].replace(/\s+/g, " ").trim(), boxes: [box] });
       }
     }
@@ -327,7 +372,7 @@ export async function plainText(file: File, page: number): Promise<string> {
   const { text, pieces, held, width, height } = await pageWords(file, page);
   const changes = pieces.filter((p) => p.again).map((p) => ({ at: text[p.start - 1] === " " ? p.start - 1 : p.start, to: p.start + p.str.length, put: "" }));
   for (const { typed, box, text: value } of held) {
-    if (!typed || !box) continue;
+    if (!typed) continue;
     // after the words to its left, else at the end of the page
     let label: Piece | undefined;
     for (const p of pieces) {
@@ -395,7 +440,7 @@ export async function pageLines(file: File, page: number, exact = false): Promis
     }
   }
   for (const { typed, box, text } of held) {
-    if (!typed || !box) continue;
+    if (!typed) continue;
     const [a, b] = [place(box.x, box.y), place(box.x + box.w, box.y + box.h)];
     const [x0, x1, top, tall] = [Math.min(a[0], b[0]), Math.max(a[0], b[0]), Math.min(a[1], b[1]), Math.abs(a[1] - b[1])];
     const lines = text.trim().split(/\r\n?|\n/);

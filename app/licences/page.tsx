@@ -21,7 +21,7 @@ const PARTS: Part[] = [
     name: "Darkline (reader-ops), © 2026 Anomaly",
     url: "https://github.com/anomalyco/darkline",
     licence: "MIT or Apache-2.0",
-    does: "changes and removes text",
+    does: "changes text",
     texts: [["MIT", "/licences/reader-ops-MIT.txt"], ["Apache-2.0", "/licences/reader-ops-APACHE.txt"], ["Texts of the crates below", "/licences/text-engine-crates.txt"]],
   },
   { name: "Liberation, Carlito and Caladea fonts", url: "https://github.com/liberationfonts", licence: "OFL-1.1", does: "fill in letters a PDF’s font lacks", texts: [["Liberation", "/licences/font-Liberation.txt"], ["Carlito", "/licences/font-Carlito.txt"], ["Caladea", "/licences/font-Caladea.txt"]] },

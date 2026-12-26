@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds public/pdf-text/ (the wasm engine behind "Change the text" and "Black out parts").
+# Builds public/pdf-text/ (the wasm engine behind "Change the text").
 # Needs git, Rust with rustup, node and curl. Takes about two minutes the first time.
 # The engine is pinned: raise COMMIT on purpose, then run the comparison in engine/README.md again.
 set -euo pipefail

@@ -3,7 +3,6 @@
 
 import { loadPdfjs } from "@/lib/pdf";
 import { workerClient } from "@/lib/worker-client";
-import type { Leaks } from "@/lib/leaks";
 import { runCompress, TARGET_LADDER, type CompressRung, type OpParams, type WorkflowStep, OPS } from "@/lib/ops";
 
 export interface Jobs {
@@ -14,9 +13,6 @@ export interface Jobs {
   encrypt: { in: { bytes: Uint8Array; open: string; owner: string }; out: Uint8Array };
   repair: { in: { bytes: Uint8Array }; out: { bytes: Uint8Array; pages: number } };
   metadata: { in: { bytes: Uint8Array }; out: [string, string][] };
-  hasEmbeddedFiles: { in: { bytes: Uint8Array }; out: boolean };
-  /** where a saved file still holds the words; `seen` is the text Find reads on each page */
-  leaks: { in: { bytes: Uint8Array; words: string[]; seen: string[] }; out: Leaks };
   photos: { in: { files: File[]; scan?: { gray: boolean; brightness: number; contrast: number } }; out: Uint8Array };
   assemble: { in: { pages: { jpeg: Uint8Array; width: number; height: number }[] }; out: Uint8Array };
   retype: { in: { bytes: Uint8Array; edits: { page: number; x: number; y: number; size: number; width: number; text: string; font: "sans" | "serif" | "mono" }[] }; out: Uint8Array };

@@ -228,7 +228,7 @@ export function SelectionBar() {
         const words = await exactWords(desk.file!, page);
         // the text layer holds the pieces of the page one by one, in the same order
         const span: [number, number] = [words.pieces[from[0]].start + from[1], words.pieces[to[0]].start + to[1]];
-        return { page, text: words.text.slice(...span).replace(/\s+/g, " ").trim(), boxes: boxesFor(words, ...span), span };
+        return { page, text: words.text.slice(...span).replace(/\s+/g, " ").trim(), boxes: boxesFor(words, ...span) };
       })
     );
     return hits.filter((h) => h.boxes.length);

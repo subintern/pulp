@@ -5,6 +5,8 @@
 
 import { createCanvas, loadImage, type Canvas } from "@napi-rs/canvas";
 import { PDFDocument } from "pdf-lib";
+import { blackBoxes, pixelsOf, type Mark } from "@/lib/marks";
+import { onlyPictures, picturePdf, sharpness } from "@/lib/picture-pdf";
 import { loadHeadlessPdfjs, openPdf, warmNativeRuntime } from "./pdf-runtime.ts";
 import { DEFAULT_MAX_PARALLEL, mapPool } from "./concurrency.ts";
 
@@ -348,11 +350,13 @@ export async function redactPdf(
 ): Promise<RedactResult> {
   const source = await openPdf(bytes);
   const pageNumbers = Array.from({ length: source.numPages }, (_, index) => index + 1);
-  const boxesByPage = new Map<number, RedactionBox[]>();
+  const marks: Mark[] = [];
+  const mark = ({ page, x, y, width, height }: RedactionBox, from?: string) =>
+    marks.push({ id: marks.length, page, boxes: [{ x, y, w: width, h: height }], text: "", from, on: true });
   for (const input of options.boxes ?? []) {
     const box = normalizedBox(input);
     if (box.page > source.numPages) throw new Error(`PDF has no page ${box.page}`);
-    boxesByPage.set(box.page, [...(boxesByPage.get(box.page) ?? []), box]);
+    mark(box);
   }
 
   const expressionSpecs = matchExpressions(options).map((expression) => ({
@@ -400,76 +404,36 @@ export async function redactPdf(
           mapped.item.transform as number[]
         );
         const height = Math.max(1, Math.hypot(transform[2]!, transform[3]!));
-        const x = Math.max(0, transform[4]! - 1);
-        const y = Math.max(0, transform[5]! - height - 1);
-        const width = Math.min(viewport.width - x, (mapped.item.width as number) + 2);
         return {
           page: pageNumber,
-          x: x / viewport.width,
-          y: y / viewport.height,
-          width: width / viewport.width,
-          height: Math.min(viewport.height - y, height + 2) / viewport.height,
+          x: transform[4]! / viewport.width,
+          y: (transform[5]! - height * 0.95) / viewport.height,
+          width: (mapped.item.width as number) / viewport.width,
+          height: (height * 1.19) / viewport.height,
         };
       });
     });
-    for (let index = 0; index < matchedBoxes.length; index++) {
-      const pageNumber = index + 1;
-      if (matchedBoxes[index]!.length) {
-        boxesByPage.set(pageNumber, [
-          ...(boxesByPage.get(pageNumber) ?? []),
-          ...matchedBoxes[index]!,
-        ]);
-      }
-    }
+    for (const box of matchedBoxes.flat()) mark(box, "match");
   }
 
-  const redactions = [...boxesByPage.values()].reduce((total, boxes) => total + boxes.length, 0);
-  if (!redactions) throw new Error("no redaction boxes or matching text found");
+  if (!marks.length) throw new Error("no redaction boxes or matching text found");
 
   const renderedPages = await mapPool(pageNumbers, maxParallel, async (pageNumber) => {
-    const boxes = boxesByPage.get(pageNumber) ?? [];
-    if (!boxes.length) return null;
     onPage?.(pageNumber, source.numPages);
     const page = await source.getPage(pageNumber);
-    const base = page.getViewport({ scale: 1 });
-    const { canvas } = await renderPage(page, 3);
+    const { width, height } = page.getViewport({ scale: 1 });
+    const { canvas } = await renderPage(page, sharpness([width, height]));
     const context = canvas.getContext("2d");
     context.fillStyle = "#000000";
-    for (const box of boxes) {
-      context.fillRect(
-        box.x * canvas.width,
-        box.y * canvas.height,
-        box.width * canvas.width,
-        box.height * canvas.height
-      );
+    for (const box of blackBoxes(marks.filter((m) => m.page === pageNumber), [width, height])) {
+      context.fillRect(...pixelsOf(box, canvas.width, canvas.height));
     }
-    return {
-      width: base.width,
-      height: base.height,
-      jpeg: jpegOf(canvas, 95),
-    };
+    return { width, height, jpeg: jpegOf(canvas, 90) };
   });
 
-  const original = await PDFDocument.load(bytes, { ignoreEncryption: true });
-  const output = await PDFDocument.create();
-  let touchedPages = 0;
-  for (let index = 0; index < renderedPages.length; index++) {
-    const rendered = renderedPages[index];
-    if (!rendered) {
-      const [copied] = await output.copyPages(original, [index]);
-      output.addPage(copied!);
-      continue;
-    }
-    touchedPages++;
-    const image = await output.embedJpg(rendered.jpeg);
-    output.addPage([rendered.width, rendered.height]).drawImage(image, {
-      x: 0,
-      y: 0,
-      width: rendered.width,
-      height: rendered.height,
-    });
-  }
-  return { bytes: await output.save(), redactions, pages: touchedPages };
+  const output = picturePdf(renderedPages);
+  onlyPictures(output); // the whitelist check of the web tool
+  return { bytes: output, redactions: marks.length, pages: renderedPages.length };
 }
 
 export interface OcrPage {
