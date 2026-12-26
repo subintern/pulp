@@ -31,6 +31,8 @@ npm run dev
 
 Notable: compression is **actual Ghostscript** running as WASM in a worker, not a re-encode hack — typically ~90% off an image-heavy scan. The privacy scanner is India-aware (Aadhaar, PAN, GST, IFSC) alongside Luhn-validated cards and context-gated bank accounts.
 
+On an iPhone, iPad or Mac it needs Safari 16.4 or newer.
+
 The web tools share one workspace: the file stays open while you switch tools, each result feeds the next step, and every step can be undone.
 
 ## The CLI
