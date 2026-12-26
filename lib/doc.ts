@@ -11,6 +11,7 @@ const MAX_DOCS = 8;
 const docs = new Map<File, Promise<PDFDocumentProxy>>();
 const passwords = new WeakMap<File, string>();
 const infos = new WeakMap<File, Promise<DocInfo>>();
+const lost = new WeakMap<File, Promise<string[]>>();
 
 /** Remember the password of a file the visitor just locked or opened. */
 export function setPassword(file: File, password: string) {
@@ -37,7 +38,7 @@ export function openDoc(file: File): Promise<PDFDocumentProxy> {
     const [oldFile, old] = docs.entries().next().value!;
     docs.delete(oldFile);
     // A merge can be reading more than MAX_DOCS at once.
-    old.then(async (d) => { await infos.get(oldFile); await d.destroy(); }).catch(() => {});
+    old.then(async (d) => { await Promise.allSettled([infos.get(oldFile), lost.get(oldFile)]); await d.destroy(); }).catch(() => {});
   }
   return opening;
 }
@@ -81,6 +82,29 @@ export function getInfo(file: File): Promise<DocInfo> {
     return { pages: 0, sizes: [], locked, restricted: false, hasText: false, broken: !locked };
   });
   infos.set(file, reading);
+  return reading;
+}
+
+/** What the file has that a new PDF made from its pages does not get. For the tools that make one: opening a file does not wait for this. */
+export function leftBehind(file: File): Promise<string[]> {
+  const hit = lost.get(file);
+  if (hit) return hit;
+  const reading = (async () => {
+    const doc = await openDoc(file);
+    const outline = await doc.getOutline();
+    const labels = await doc.getPageLabels();
+    const { info } = await doc.getMetadata();
+    // going through every field takes a while in a long form, so only where there are some
+    const form = "IsAcroFormPresent" in info && info.IsAcroFormPresent;
+    const fields = form ? (Object.values((await doc.getFieldObjects()) ?? {}).flat() as { type?: string }[]) : [];
+    return [
+      outline?.length ? "bookmarks" : "",
+      labels?.some((label, i) => label !== String(i + 1)) ? "page labels" : "",
+      fields.some((f) => f.type && f.type !== "signature" && f.type !== "button") ? "fillable fields" : "",
+    ].filter(Boolean);
+  })();
+  lost.set(file, reading);
+  reading.catch(() => lost.delete(file));
   return reading;
 }
 
@@ -166,7 +190,7 @@ export function drawPage(file: File, page: number, px: number, wanted: () => boo
 export function closeDoc(file: File) {
   const open = docs.get(file);
   docs.delete(file);
-  open?.then(async (d) => { await infos.get(file); await d.destroy(); }).catch(() => {});
+  open?.then(async (d) => { await Promise.allSettled([infos.get(file), lost.get(file)]); await d.destroy(); }).catch(() => {});
   for (const [k, c] of drawn) {
     if (!k.startsWith(`${fileId(file)}:`)) continue;
     drawn.delete(k);

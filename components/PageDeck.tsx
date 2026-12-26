@@ -3,7 +3,9 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { useDesk } from "./Desk";
 import { Sheet } from "./Pages";
-import { Icon } from "./ui";
+import { Icon, Note } from "./ui";
+import { leftBehind } from "@/lib/doc";
+import { fileId } from "@/lib/files";
 import { useTouchReorder } from "@/lib/use-touch-reorder";
 
 export interface Card {
@@ -34,6 +36,25 @@ export function TurnedSheet({ file, page, size, turn }: { file: File; page: numb
       />
     </div>
   );
+}
+
+/** Says what these files have that the new PDF, or each of `many`, will not have. */
+export function LostNote({ files, many }: { files: File[]; many?: boolean }) {
+  const [lost, setLost] = useState<string[]>([]);
+  useEffect(() => {
+    let live = true;
+    void (async () => {
+      const found = new Set<string>();
+      for (const f of files) for (const what of await leftBehind(f).catch(() => [])) found.add(what);
+      if (live) setLost(["bookmarks", "page labels", "fillable fields"].filter((what) => found.has(what)));
+    })();
+    return () => {
+      live = false;
+    };
+    // the same files come in a new list every time
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [files.map(fileId).join()]);
+  return lost.length > 0 && <Note>{`The new ${many ? "files have" : "file has"} ${new Intl.ListFormat("en-GB").format(lost.map((what) => `no ${what}`))}.`}</Note>;
 }
 
 /** Bring pages back and leave alone what else has changed since they were deleted. */

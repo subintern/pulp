@@ -1,7 +1,7 @@
 "use client";
 
 import { useDesk, useKept } from "@/components/Desk";
-import { TurnedSheet } from "@/components/PageDeck";
+import { LostNote, TurnedSheet } from "@/components/PageDeck";
 import { Pages } from "@/components/Pages";
 import { Act, Layout, PanelHead, useJob, Workspace } from "@/components/Workspace";
 import { Field, Icon, Note, Picks, Switch } from "@/components/ui";
@@ -165,6 +165,7 @@ function Split({ file, info }: { file: File; info: DocInfo }) {
         </button>
       )}
       {mode === "ranges" && <Note>To keep several ranges in one PDF, use “Keep some pages”.</Note>}
+      {wanted.length > 0 && <LostNote files={[file]} many={wanted.length > 1} />}
     </Layout>
   );
 }

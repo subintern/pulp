@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useDesk, useKept } from "@/components/Desk";
-import { cardsOf, ChosenPages, PageDeck, type Card } from "@/components/PageDeck";
+import { cardsOf, ChosenPages, LostNote, PageDeck, type Card } from "@/components/PageDeck";
 import { Act, Layout, PanelHead, useJob, Workspace } from "@/components/Workspace";
 import { Pages } from "@/components/Pages";
 import { Note } from "@/components/ui";
@@ -72,6 +72,7 @@ function Organize({ file, info }: { file: File; info: DocInfo }) {
         <span className="pointer-coarse:hidden">Drag a page to move it. Click pages to choose several.</span>
         <span className="hidden pointer-coarse:inline">Hold a page, then drag it. Tap pages to choose several.</span>
       </Note>
+      {gone > 0 && <LostNote files={[file]} />}
       <button className="btn w-fit" disabled={!changed} onClick={() => setCards(null)}>
         Put everything back
       </button>

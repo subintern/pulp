@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useDesk, useKept } from "@/components/Desk";
-import { cardsOf, ChosenPages, PageDeck, TileButton, type Card } from "@/components/PageDeck";
+import { cardsOf, ChosenPages, LostNote, PageDeck, TileButton, type Card } from "@/components/PageDeck";
 import { Sheet } from "@/components/Pages";
 import { Act, Layout, PanelHead, useJob, Workspace } from "@/components/Workspace";
 import { Icon, Note, Segment } from "@/components/ui";
@@ -184,6 +184,7 @@ function Join() {
         onChange={setView}
       />
       {view === "files" ? <Note>The top file comes first.</Note> : <Note>Drag pages into order, or choose some to turn or delete.</Note>}
+      {ready && files.length > 1 && <LostNote files={files} />}
     </Layout>
   );
 }
