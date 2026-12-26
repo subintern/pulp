@@ -36,11 +36,13 @@ export const bytesOf = async (file: Blob) => new Uint8Array(await file.arrayBuff
 
 // --- making files smaller ------------------------------------------------------
 
-const GS_SIZE = 16_300_000;
+const GS_SIZE = 13_987_253;
 let gsReady: Promise<void> | null = null;
+let gsHeard: ((done: number) => void) | undefined;
 
 /** Fetch Ghostscript once, with progress, so the first run is not a silent wait (and works offline later). */
 export function primeCompressor(onProgress?: (done: number) => void): Promise<void> {
+  if (onProgress) gsHeard = onProgress; // the download may have begun before anyone was watching
   gsReady ??= (async () => {
     void fetch("/background-worker.js");
     void fetch("/gs-worker.js");
@@ -52,7 +54,7 @@ export function primeCompressor(onProgress?: (done: number) => void): Promise<vo
       const { done, value } = await reader.read();
       if (done) break;
       got += value.length;
-      onProgress?.(Math.min(0.99, got / GS_SIZE));
+      gsHeard?.(Math.min(0.99, got / GS_SIZE));
     }
   })();
   gsReady.catch(() => (gsReady = null));
