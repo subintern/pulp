@@ -208,6 +208,10 @@ function EditText({ file, info }: { file: File; info: DocInfo }) {
             const letters = [...new Set(other.flatMap((o) => [...o.chars]))].filter((c) => c.trim());
             note = `The PDF’s own font has no ${letters.slice(0, 8).map((c) => `“${c}”`).join(", ")}${letters.length > 8 ? " and others" : ""}, so a look-alike, ${[...new Set(other.map((o) => o.font))].join(" and ")}, was used for ${letters.length === 1 ? "it" : "those"}.`;
           }
+          const { left } = done.report;
+          if (left.length) {
+            note += `${note && " "}${left.map((w) => `“${w}”`).join(", ")} ${left.length === 1 ? "is" : "are"} still in the file, outside the words on its pages: in its title, a bookmark, a note or a similar place.`;
+          }
         } catch (e) {
           ctx.signal.throwIfAborted();
           if (notLoaded(e)) throw e;
