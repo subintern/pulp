@@ -160,9 +160,10 @@ export const PATTERNS: Record<string, Pattern> = {
     label: "Bank Account Number",
     severity: "CRITICAL",
     description: "Bank account number detected near banking keywords",
-    // Written in groups it counts only right after its name, and not when it starts with a date.
+    // Written in groups it counts only right after its name, and not when it starts with a date. This
+    // comes first, or a number of nine digits would end before its next group.
     regex:
-      /\b(?:\d{1,6}-)*\d{9,18}(?:-\d{1,6})*\b|(?<!\d)(?=\d)(?<=\b(?:account|a\/c|acct?|ac\s*no)\b\D{0,25})(?!\d{1,2}[\s-]\d{1,2}[\s-]\d{2,4}(?!\d)|\d{4}-\d\d-\d\d)\d(?:[\s-]{0,3}\d){8,17}(?!\d)/gi,
+      /(?<!\d)(?=\d)(?<=\b(?:account|a\/c|acct?|ac\s*no)\b\D{0,25})(?!\d{1,2}[\s-]\d{1,2}[\s-]\d{2,4}(?!\d)|\d{4}-\d\d-\d\d)\d(?:[\s-]{0,3}\d){8,17}(?![-.,/]?\d)|\b(?:\d{1,6}-)*\d{9,18}(?:-\d{1,6})*\b/gi,
     validate: (_m, ctx) =>
       /account|a\/c|acc\.?|bank|saving|current|neft|rtgs|imps|ifsc/i.test(ctx),
   },

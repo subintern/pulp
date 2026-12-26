@@ -70,6 +70,8 @@ describe("shared privacy scanner", () => {
     const numbers = (text: string) => [...text.matchAll(PATTERNS.BANK_ACCOUNT!.regex)].map((m) => m[0]);
     expect(numbers("Account 123456789-0123")).toEqual(["123456789-0123"]);
     expect(numbers("Account 123456789012 500.00")).toEqual(["123456789012"]);
+    expect(numbers("Account 123456789 12345678")).toEqual(["123456789 12345678"]);
+    expect(numbers("Account 123456789012 05/04/2024")).toEqual(["123456789012"]);
   });
 
   test("names every page of a value, reads form fields, and says which pages have no text", () => {
