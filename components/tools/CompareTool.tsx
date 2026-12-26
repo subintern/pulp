@@ -7,6 +7,13 @@ import { Act, Layout, PanelHead, useJob, Workspace } from "@/components/Workspac
 import { Icon, Note } from "@/components/ui";
 import { kindOf } from "@/lib/files";
 import { openDoc } from "@/lib/doc";
+import { heldTexts } from "@/lib/scanner";
+import { pagesOf } from "@/lib/text";
+
+interface Sentence {
+  page: number;
+  text: string;
+}
 
 interface Diff {
   page: number;
@@ -18,35 +25,62 @@ export function CompareTool() {
   return <Workspace slug="compare">{() => <Compare />}</Workspace>;
 }
 
-async function sentences(file: File, page: number): Promise<string[]> {
+/** What a page says, in its text, form fields and comments. `bare`: next to no text, so a picture or a blank page. */
+async function read(file: File, page: number): Promise<{ all: Sentence[]; bare: boolean }> {
   const doc = await openDoc(file);
-  if (page > doc.numPages) return [];
-  const { items } = await (await doc.getPage(page)).getTextContent();
+  if (page > doc.numPages) return { all: [], bare: false };
+  const pg = await doc.getPage(page);
+  const { items } = await pg.getTextContent();
   const text = items.map((it) => ("str" in it ? it.str : "")).join(" ").replace(/\s+/g, " ").trim();
-  return text.split(/(?<=[.!?])\s+/).filter(Boolean);
+  const said = [...text.split(/(?<=[.!?])\s+/).filter(Boolean), ...heldTexts(await pg.getAnnotations())];
+  return { all: said.map((text) => ({ page, text })), bare: text.replace(/\s/g, "").length < 20 };
+}
+
+/** The sentences that `other` does not have, or not as often: on the same page, or anywhere. */
+function extra(all: Sentence[], other: Sentence[], samePage: boolean): Sentence[] {
+  const key = (s: Sentence) => (samePage ? `${s.page} ${s.text}` : s.text);
+  const left = new Map<string, number>();
+  for (const s of other) left.set(key(s), (left.get(key(s)) ?? 0) + 1);
+  return all.filter((s) => {
+    const n = left.get(key(s)) ?? 0;
+    left.set(key(s), n - 1);
+    return n < 1;
+  });
 }
 
 function Compare() {
   const desk = useDesk();
   const job = useJob();
   const [a, b] = desk.files.filter((f) => kindOf(f) === "pdf");
-  const [diffs, setDiffs] = useState<{ pages: number; list: Diff[] } | null>(null);
+  const [diffs, setDiffs] = useState<{ pages: number; list: Diff[]; same: string; bare: string[] } | null>(null);
   useEffect(() => setDiffs(null), [a, b]);
 
   const run = () =>
     job.start(async (ctx) => {
       const pages = Math.max((await openDoc(a)).numPages, (await openDoc(b)).numPages);
-      const list: Diff[] = [];
+      const old: Sentence[] = [];
+      const now: Sentence[] = [];
+      const bare: [number[], number[]] = [[], []];
       for (let page = 1; page <= pages; page++) {
         ctx.signal.throwIfAborted();
         ctx.progress(`Page ${page} of ${pages}`, (page - 1) / pages);
-        const [was, now] = [await sentences(a, page), await sentences(b, page)];
-        const [old, fresh] = [new Set(was), new Set(now)];
-        const removed = [...old].filter((s) => !fresh.has(s));
-        const added = [...fresh].filter((s) => !old.has(s));
-        if (removed.length || added.length) list.push({ page, added, removed });
+        for (const [i, [file, all]] of ([[a, old], [b, now]] as const).entries()) {
+          const found = await read(file, page);
+          all.push(...found.all);
+          if (found.bare) bare[i].push(page);
+        }
       }
-      setDiffs({ pages, list });
+      // what stayed on its page goes first, then what only moved to another one
+      const [out, into] = [extra(old, now, true), extra(now, old, true)];
+      const [removed, added] = [extra(out, into, false), extra(into, out, false)];
+      const list: Diff[] = [];
+      for (let page = 1; page <= pages; page++) {
+        const [r, d] = [removed, added].map((all) => all.filter((s) => s.page === page).map((s) => s.text));
+        if (r.length || d.length) list.push({ page, removed: r, added: d });
+      }
+      const unread = bare.flatMap((p, i) => (p.length ? `${pagesOf(p)} of the ${i ? "new" : "old"} PDF` : []));
+      const same = !old.length && !now.length ? "No words to compare" : old.some((s, i) => s.text !== now[i]?.text) ? "The same sentences, in another order" : unread.length ? "No difference found" : "The text is the same";
+      setDiffs({ pages, list, same, bare: unread });
     });
 
   return (
@@ -89,7 +123,8 @@ function Compare() {
       }
       act={<Act job={job} label="Compare" disabled={!a || !b} why="Add a second PDF." onRun={run} />}
     >
-      <PanelHead slug="compare" title={diffs ? (diffs.list.length ? `${diffs.list.length} of ${diffs.pages} pages differ` : "The text is the same") : undefined} />
+      <PanelHead slug="compare" title={diffs ? (diffs.list.length ? `${diffs.list.length} of ${diffs.pages} pages differ` : diffs.same) : undefined} />
+      {diffs && diffs.bare.length > 0 && <Note>pulp sees next to no words on {diffs.bare.join(" and ")}. Compare them yourself.</Note>}
       {b && (
         <button className="btn w-fit" onClick={() => desk.setFiles([b, a, ...desk.files.filter((f) => f !== a && f !== b)])}>
           Swap old and new
