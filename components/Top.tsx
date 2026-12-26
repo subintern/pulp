@@ -95,7 +95,7 @@ function DocBar() {
               </div>
             </div>
             {desk.canUndo && desk.done?.slug !== slug && (
-              <button className="icon-btn sm:!w-auto sm:!px-3" onClick={desk.undo} aria-label="Undo the last step" disabled={desk.busy}>
+              <button className="icon-btn sm:!w-auto sm:!px-3" onClick={desk.undo} aria-label="Undo the last step" disabled={desk.busy || desk.waiting}>
                 <span className="flex items-center gap-1.5 text-[14px] font-medium">
                   <Icon name="undo-2" size={18} />
                   <span className="max-sm:hidden">Undo</span>

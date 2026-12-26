@@ -105,6 +105,8 @@ interface DeskValue {
   wanted: string | null;
   /** page tools register how to keep their unsaved changes; false: it stopped, or the result has to be read first, so stay */
   pending: RefObject<(() => Promise<File | null | false>) | null>;
+  /** true while a tool holds such changes */
+  waiting: boolean;
   pick: () => void;
   toast: (text: string, action?: ToastState["action"]) => void;
   finder: boolean;
@@ -164,7 +166,19 @@ export function Desk({ children }: { children: ReactNode }) {
   const [closing, setClosing] = useState<File | null>(null);
   const [find, setFind] = useState<Find | null>(null);
   const [night, setNightState] = useState(false);
-  const pending = useRef<(() => Promise<File | null | false>) | null>(null);
+  const [waiting, setWaiting] = useState(false);
+  const pending = useMemo<DeskValue["pending"]>(() => {
+    let now: DeskValue["pending"]["current"] = null;
+    return {
+      get current() {
+        return now;
+      },
+      set current(next) {
+        now = next;
+        setWaiting(next !== null);
+      },
+    };
+  }, []);
   const intent = useRef<Intent | null>(null);
   const input = useRef<HTMLInputElement>(null);
 
@@ -201,7 +215,7 @@ export function Desk({ children }: { children: ReactNode }) {
       toast(explain(e));
       return false;
     }
-  }, [toast]);
+  }, [pending, toast]);
 
   const open = useCallback(
     async (list: File[], from?: { x: number; y: number }) => {
@@ -279,7 +293,7 @@ export function Desk({ children }: { children: ReactNode }) {
       return { ...t, docs };
     });
     setDone(null);
-  }, []);
+  }, [pending]);
 
   const shut = useCallback((f: File) => {
     pending.current = null;
@@ -291,7 +305,7 @@ export function Desk({ children }: { children: ReactNode }) {
     });
     setDone(null);
     setClosing(null);
-  }, []);
+  }, [pending]);
   const isUnsaved = (i: number) => {
     const d = table.docs[i];
     return !!d && ((d.edits.length > 0 && d.saved !== d.file) || (i === table.active && pending.current !== null));
@@ -466,7 +480,7 @@ export function Desk({ children }: { children: ReactNode }) {
 
   const value: DeskValue = {
     files, active: table.active, file, edits, done, canUndo: (doc?.past.length ?? 0) > 0, unsaved, isUnsaved, busy, setBusy, arrival, dragging, open,
-    setFiles, setActive, commit, finish, dismiss, undo, close, save, go, wanted, pending, intent, find, setFind, night, setNight, pick, toast, finder, setFinder,
+    setFiles, setActive, commit, finish, dismiss, undo, close, save, go, wanted, pending, waiting, intent, find, setFind, night, setNight, pick, toast, finder, setFinder,
   };
 
   return (
