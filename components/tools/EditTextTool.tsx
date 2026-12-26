@@ -84,6 +84,8 @@ async function readLines(file: File, page: number, [w, h]: [number, number]): Pr
     if (notLoaded(e)) throw e;
     return { runs: seen, all: true, behind: false }; // the older way still works on this file
   }
+  // the first visit after an update can still get the engine from the old cache (public/sw.js); that one loses words
+  if (lines.some((l) => l.hidden === undefined)) throw new Say("pulp was just updated. Reload this page once.");
   const runs: Run[] = [];
   for (const l of lines) {
     if (l.blocked || l.hidden) continue; // new words behind a picture would not show
