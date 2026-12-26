@@ -7,6 +7,7 @@ import { encryptPdf } from "@/lib/encrypt";
 import type { Jobs } from "@/lib/engine";
 import { bareJpeg, hasEmbeddedFiles, OPS, photosWithData, shownToPage } from "@/lib/ops";
 import { rowsToPdf } from "@/lib/table-pdf";
+import { pagesFrom } from "@/lib/take-pages";
 import { writePdf } from "@/lib/write-pdf";
 
 type Handlers = { [K in keyof Jobs]: (args: Jobs[K]["in"], progress: (done: number, total: number) => void) => Promise<Jobs[K]["out"]> };
@@ -59,9 +60,9 @@ const handlers: Handlers = {
     // copy each source once, so pages that share fonts and pictures keep sharing them
     const copies: Map<number, PDFPage>[] = [];
     for (let s = 0; s < sources.length; s++) {
-      const src = await PDFDocument.load(sources[s]);
+      const src = await PDFDocument.load(sources[s], { updateMetadata: false });
       const wanted = pages.filter((p) => p.src === s).map((p) => p.page);
-      const copied = await out.copyPages(src, wanted);
+      const copied = pagesFrom(src)(out, wanted);
       copies.push(new Map(wanted.map((n, i) => [n, copied[i]])));
       progress(s + 1, sources.length + 1);
     }
@@ -74,11 +75,11 @@ const handlers: Handlers = {
   },
 
   split: async ({ bytes, parts }, progress) => {
-    const src = await PDFDocument.load(bytes);
+    const take = pagesFrom(await PDFDocument.load(bytes, { updateMetadata: false }));
     const out: { name: string; bytes: Uint8Array }[] = [];
     for (const part of parts) {
       const doc = await PDFDocument.create({ updateMetadata: false });
-      for (const page of await doc.copyPages(src, part.pages)) doc.addPage(page);
+      for (const page of take(doc, part.pages)) doc.addPage(page);
       out.push({ name: part.name, bytes: await doc.save() });
       progress(out.length, parts.length);
     }
