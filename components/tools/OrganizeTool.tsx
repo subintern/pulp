@@ -1,12 +1,12 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import { useDesk } from "@/components/Desk";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useDesk, useKept } from "@/components/Desk";
 import { cardsOf, ChosenPages, PageDeck, type Card } from "@/components/PageDeck";
 import { Act, Layout, PanelHead, useJob, Workspace } from "@/components/Workspace";
 import { Pages } from "@/components/Pages";
 import { Note } from "@/components/ui";
-import type { DocInfo } from "@/lib/files";
+import { fileId, type DocInfo } from "@/lib/files";
 import { bytesOf, engine } from "@/lib/engine";
 import { Say } from "@/lib/say";
 
@@ -18,7 +18,10 @@ function Organize({ file, info }: { file: File; info: DocInfo }) {
   const desk = useDesk();
   const { commit, pending } = desk;
   const job = useJob();
-  const [cards, setCards] = useState<Card[]>(() => cardsOf(file, info.sizes));
+  // kept with the file, so the browser's Back button does not lose them
+  const [changes, setCards] = useKept<Card[] | null>(`organize.${fileId(file)}`, null);
+  const untouched = useMemo(() => cardsOf(file, info.sizes), [file, info]);
+  const cards = changes ?? untouched;
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const kept = cards.filter((c) => !c.gone);
   const gone = cards.length - kept.length;
@@ -33,6 +36,7 @@ function Organize({ file, info }: { file: File; info: DocInfo }) {
       const bytes = await engine("rebuild", { sources: [await bytesOf(file)], pages: kept.map((c) => ({ src: 0, page: c.page - 1, turn: c.turn % 360 })) }, ctx.signal);
       const next = new File([bytes as BlobPart], file.name, { type: "application/pdf" });
       const what = [gone && `${gone} deleted`, turned && `${turned} turned`, moved && "new order"].filter(Boolean).join(", ");
+      setCards(null); // undo brings back the file as it was
       commit(next, { slug: "organize", edit: "organize", title: `${kept.length} ${kept.length === 1 ? "page" : "pages"}: ${what}` });
       made = next;
     });
@@ -68,7 +72,7 @@ function Organize({ file, info }: { file: File; info: DocInfo }) {
         <span className="pointer-coarse:hidden">Drag a page to move it. Click pages to choose several.</span>
         <span className="hidden pointer-coarse:inline">Hold a page, then drag it. Tap pages to choose several.</span>
       </Note>
-      <button className="btn w-fit" disabled={!changed} onClick={() => setCards(cardsOf(file, info.sizes))}>
+      <button className="btn w-fit" disabled={!changed} onClick={() => setCards(null)}>
         Put everything back
       </button>
     </Layout>

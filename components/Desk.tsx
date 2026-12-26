@@ -18,7 +18,7 @@ import {
 import Bot from "./Bot";
 import { download } from "@/lib/pdf";
 import { keep, restoreKept } from "@/lib/keep";
-import { ACCEPT, baseName, kindOf, type DocInfo } from "@/lib/files";
+import { ACCEPT, baseName, fileId, kindOf, type DocInfo } from "@/lib/files";
 import { explain } from "@/lib/say";
 import type { Hit } from "@/lib/text";
 import { TOOLS } from "@/lib/tools";
@@ -472,11 +472,15 @@ export function Desk({ children }: { children: ReactNode }) {
   const unsaved = !!doc && edits.length > 0 && doc.saved !== file;
   const anyUnsaved = table.docs.some((d) => d.edits.length > 0 && d.saved !== d.file);
   useEffect(() => {
-    if (!anyUnsaved) return;
-    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    if (!files.length) return;
+    const warn = (e: BeforeUnloadEvent) => {
+      // changes that wait on the page count too, also when Back led away from them
+      const held = files.some((f) => [...kept].some(([key, v]) => Array.isArray(v) && v.length > 0 && (key.endsWith(`.${fileId(f)}`) || v.some((x) => x.file === f))));
+      if (anyUnsaved || pending.current || held) e.preventDefault();
+    };
     addEventListener("beforeunload", warn);
     return () => removeEventListener("beforeunload", warn);
-  }, [anyUnsaved]);
+  }, [anyUnsaved, files, pending]);
 
   const value: DeskValue = {
     files, active: table.active, file, edits, done, canUndo: (doc?.past.length ?? 0) > 0, unsaved, isUnsaved, busy, setBusy, arrival, dragging, open,
@@ -583,13 +587,14 @@ const kept = new Map<string, unknown>();
 /** Like useState, but a tool finds its settings again after undo or a detour. */
 export function useKept<T>(key: string, initial: T): [T, (v: T | ((old: T) => T)) => void] {
   const [value, setValue] = useState<T>(() => (kept.has(key) ? (kept.get(key) as T) : initial));
+  const first = useRef(initial);
   const set = useCallback(
-    (v: T | ((old: T) => T)) =>
-      setValue((old) => {
-        const next = typeof v === "function" ? (v as (old: T) => T)(old) : v;
-        kept.set(key, next);
-        return next;
-      }),
+    (v: T | ((old: T) => T)) => {
+      const old = kept.has(key) ? (kept.get(key) as T) : first.current;
+      const next = typeof v === "function" ? (v as (old: T) => T)(old) : v;
+      kept.set(key, next); // at once: the tool may be gone before it is drawn again
+      setValue(() => next);
+    },
     [key]
   );
   return [value, set];
