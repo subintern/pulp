@@ -15,7 +15,7 @@ import { constants } from "node:os";
 import {
   comparePdfs, compress, compressToTarget, createPdf, csvToPdf, editPdfText, encrypt,
   excelToPdf, extractText, fingerprint, imagesToPdf, inspect, invertPdf, isLocked, merge, ocrPdf,
-  pages, parseSize, pdfToExcel, pdfToImages, pdfToWord, redactPdf, repairPdf, runOp,
+  opInfo, pages, parseSize, pdfToExcel, pdfToImages, pdfToWord, redactPdf, repairPdf, runOp,
   runWorkflow, scan, scanImagesToPdf, split, unlockPdf, wordToPdf, MissingGhostscript,
   MissingLibreOffice, MissingTesseract, type RedactionBox, type ScanPreset, type TextReplacement,
   type WorkflowStep,
@@ -84,7 +84,11 @@ ${A.b("flags")}
 
 // `bun run src/cli.ts` / the linked shebang include the script at argv[1].
 // A `bun build --compile` executable starts user arguments at argv[1].
-const argv = process.argv.slice(process.argv[1] === import.meta.path ? 2 : 1);
+// `--key=value` counts as `--key value`.
+const argv = process.argv.slice(process.argv[1] === import.meta.path ? 2 : 1).flatMap((arg) => {
+  const pair = /^(--[a-z-]+)=([^]*)$/.exec(arg);
+  return pair ? [pair[1]!, pair[2]!] : [arg];
+});
 
 function pullFlag(args: string[], ...names: string[]): boolean {
   let found = false;
@@ -134,32 +138,34 @@ async function pullPassword(): Promise<string[] | undefined> {
   return given === undefined ? undefined : [given];
 }
 
-/** Every remaining `--key value` pair becomes an op param, numbers coerced. */
-function pullParams(args: string[]): OpParams {
+/** Called with what is left once a command took all it knows. A typing mistake must not pass for done. */
+function noExtra(left: string | undefined) {
+  if (left !== undefined) fail(`can't use "${left}" here — run \`pulp --help\``);
+}
+
+function param(opId: string, key: string, raw: string): unknown {
+  const standard = opInfo(opId)!.defaults[key];
+  if (standard === undefined) fail(`there is no option "${key}" here — run \`pulp --help\``);
+  if (typeof standard !== "number") return raw;
+  const n = Number(raw);
+  if (!raw.trim() || !Number.isFinite(n)) fail(`${key} needs a number, not "${raw}"`);
+  return n;
+}
+
+/** Every remaining `--key value` pair becomes an op param. */
+function pullParams(opId: string): OpParams {
   const params: OpParams = {};
-  for (let i = 0; i < args.length; ) {
-    const token = args[i]!;
-    if (!token.startsWith("--")) {
-      i++;
-      continue;
-    }
-    const key = token.slice(2);
-    const raw = args[i + 1];
-    if (raw === undefined || raw.startsWith("--")) {
-      params[key] = true;
-      args.splice(i, 1);
-    } else {
-      params[key] = /^-?\d+(\.\d+)?$/.test(raw) ? Number(raw) : raw;
-      args.splice(i, 2);
-    }
+  while (argv[0]?.startsWith("--")) {
+    const key = argv[0].slice(2);
+    params[key] = param(opId, key, pullVal(argv, argv[0])!);
   }
+  noExtra(argv[0]);
   return params;
 }
 
 const json = pullFlag(argv, "--json");
 const quiet = pullFlag(argv, "-q", "--quiet");
 const outFlag = pullVal(argv, "-o", "--out");
-const outDir = pullVal(argv, "--out-dir");
 const maxParallelValue = pullVal(argv, "--max-parallel");
 let maxParallel = DEFAULT_MAX_PARALLEL;
 
@@ -278,6 +284,7 @@ async function main() {
   switch (cmd) {
     case "inspect": {
       const input = argv.shift() ?? fail("usage: pulp inspect <in.pdf>");
+      noExtra(argv[0]);
       const info = await inspect(await readIn(input));
       if (json) return void console.log(JSON.stringify(info, null, 2));
       const sizes = new Set(info.pageSizes.map((p) => `${p.width}×${p.height}`));
@@ -295,6 +302,7 @@ async function main() {
     case "text": {
       const input = argv.shift() ?? fail("usage: pulp text <in.pdf>");
       const only = pullVal(argv, "--page");
+      noExtra(argv[0]);
       let pageTexts = await extractText(await readIn(input), maxParallel);
       if (only) pageTexts = pageTexts.filter((p) => p.page === Number(only));
       if (json) return void console.log(JSON.stringify(pageTexts, null, 2));
@@ -307,6 +315,7 @@ async function main() {
 
     case "scan": {
       const input = argv.shift() ?? fail("usage: pulp scan <in.pdf>");
+      noExtra(argv[0]);
       const result = await scan(await readIn(input), maxParallel);
       if (json) return void console.log(JSON.stringify(result, null, 2));
       if (result.unread.length) console.log(`${A.y("not checked")} — next to no text on page ${result.unread.join(", ")}; look there yourself`);
@@ -327,6 +336,7 @@ async function main() {
 
     case "fingerprint": {
       const input = argv.shift() ?? fail("usage: pulp fingerprint <file>");
+      noExtra(argv[0]);
       const result = await fingerprint(await readIn(input));
       const output = { file: basename(input), ...result };
       if (json) return void console.log(JSON.stringify(output, null, 2));
@@ -340,6 +350,7 @@ async function main() {
       const left = argv.shift() ?? fail("usage: pulp compare <a.pdf> <b.pdf>");
       const right = argv.shift() ?? fail("usage: pulp compare <a.pdf> <b.pdf>");
       const failOnDiff = pullFlag(argv, "--fail-on-diff");
+      noExtra(argv[0]);
       const diffs = await comparePdfs(await readIn(left), await readIn(right), maxParallel);
       const changed = diffs.filter((diff) => !diff.same);
       if (json) {
@@ -361,6 +372,7 @@ async function main() {
     case "ocr": {
       const input = argv.shift() ?? fail("usage: pulp ocr <in.pdf> [--lang eng]");
       const lang = pullVal(argv, "--lang") ?? "eng";
+      noExtra(argv[0]);
       const pages = await ocrPdf(await readIn(input), lang, (page, total, status, progress) => {
         const pct = progress === undefined ? "" : ` ${Math.round(progress * 100)}%`;
         note(`page ${Math.max(1, page)} / ${total} · ${status}${pct}`);
@@ -377,7 +389,8 @@ async function main() {
     }
 
     case "merge": {
-      const inputs = argv.filter((a) => !a.startsWith("-"));
+      noExtra(argv.find((a) => a.startsWith("-")));
+      const inputs = argv;
       if (inputs.length < 2) fail("usage: pulp merge <a.pdf> <b.pdf> [...] -o out.pdf");
       const files = await mapPool(inputs, maxParallel, readUnlocked);
       const out = await merge(files, maxParallel);
@@ -388,6 +401,9 @@ async function main() {
     case "split": {
       const input = argv.shift() ?? fail("usage: pulp split <in.pdf> [--ranges \"1-3,7\"]");
       const ranges = pullVal(argv, "--ranges") ?? "";
+      const outDir = pullVal(argv, "--out-dir");
+      if (outFlag) fail("split writes several files — use --out-dir");
+      noExtra(argv[0]);
       const parts = await split(await readUnlocked(input), ranges, maxParallel);
       const dir = outDir ?? ".";
       if (outDir) await mkdir(dir, { recursive: true });
@@ -404,6 +420,7 @@ async function main() {
       const input = argv.shift() ?? fail("usage: pulp pages <in.pdf> --select \"1-3\" [--drop]");
       const drop = pullFlag(argv, "--drop");
       const select = pullVal(argv, "--select") ?? fail("--select is required, e.g. --select \"3,1,2\"");
+      noExtra(argv[0]);
       const out = await pages(await readUnlocked(input), select, drop);
       await writeOut(out, outFlag ?? defaultOut(input, "pages"));
       return;
@@ -411,6 +428,7 @@ async function main() {
 
     case "repair": {
       const input = argv.shift() ?? fail("usage: pulp repair <in.pdf>");
+      noExtra(argv[0]);
       const bytes = await readUnlocked(input);
       const output = await repairPdf(bytes);
       await writeOut(output, outFlag ?? defaultOut(input, "repaired"), bytes.byteLength);
@@ -418,7 +436,8 @@ async function main() {
     }
 
     case "images-to-pdf": {
-      const inputs = argv.filter((arg) => !arg.startsWith("-"));
+      noExtra(argv.find((arg) => arg.startsWith("-")));
+      const inputs = argv;
       if (!inputs.length) fail("usage: pulp images-to-pdf <a.jpg> <b.png> [...]");
       const images = await mapPool(
         inputs,
@@ -437,6 +456,8 @@ async function main() {
         fail("--format must be png or jpeg");
       }
       const dpi = Number(pullVal(argv, "--dpi") ?? "144");
+      const outDir = pullVal(argv, "--out-dir");
+      noExtra(argv[0]);
       const images = await pdfToImages(
         await readIn(input),
         { format: format === "png" ? "png" : "jpeg", dpi },
@@ -464,7 +485,8 @@ async function main() {
       if (!["original", "enhance", "grayscale", "bw"].includes(preset)) {
         fail("--preset must be original, enhance, grayscale, or bw");
       }
-      const inputs = argv.filter((arg) => !arg.startsWith("-"));
+      noExtra(argv.find((arg) => arg.startsWith("-")));
+      const inputs = argv;
       if (!inputs.length) fail("usage: pulp scan-images <a.jpg> [...] [--preset enhance]");
       const images = await mapPool(
         inputs,
@@ -481,6 +503,7 @@ async function main() {
     case "invert": {
       const input = argv.shift() ?? fail("usage: pulp invert <in.pdf> [--grayscale]");
       const grayscale = pullFlag(argv, "--grayscale");
+      noExtra(argv[0]);
       const bytes = await readIn(input);
       const output = await invertPdf(bytes, grayscale, (page, total) =>
         note(`inverting page ${page} / ${total}`)
@@ -496,6 +519,7 @@ async function main() {
       const matches = pullVals(argv, "--match");
       const boxes = pullVals(argv, "--box").map(parseRedactionBox);
       if (!matches.length && !boxes.length) fail("at least one --match or --box is required");
+      noExtra(argv[0]);
       const bytes = await readUnlocked(input);
       const result = await redactPdf(
         bytes,
@@ -511,6 +535,7 @@ async function main() {
     case "unlock": {
       const input = argv.shift() ?? fail("usage: pulp unlock <in.pdf> --password PW");
       const [password] = (await pullPassword()) ?? [""]; // one that is only protected against changes needs none
+      noExtra(argv[0]);
       const bytes = await readIn(input);
       const output = await unlockPdf(bytes, password, (page, total) =>
         note(`rebuilding page ${page} / ${total}`)
@@ -524,6 +549,7 @@ async function main() {
       const input = argv.shift() ?? fail("usage: pulp encrypt <in.pdf> --password PW");
       const [password, second] = (await pullPassword()) ?? fail("--password or --password-stdin is required");
       const owner = pullVal(argv, "--owner-password") ?? (second || undefined);
+      noExtra(argv[0]);
       const out = await encrypt(await readIn(input), password, owner);
       await writeOut(out, outFlag ?? defaultOut(input, "encrypted"));
       note("RC4-128 (PDF standard handler r3) — deters casual opening, not a determined attacker");
@@ -535,6 +561,7 @@ async function main() {
       const inferredMode = /\.txt$/i.test(input) ? "text" : "markdown";
       const mode = pullVal(argv, "--mode") ?? inferredMode;
       const theme = pullVal(argv, "--theme") ?? "light";
+      noExtra(argv[0]);
       if (mode !== "markdown" && mode !== "text") fail("--mode must be markdown or text");
       if (theme !== "light" && theme !== "dark") fail("--theme must be light or dark");
       const source = input === "-" ? await Bun.stdin.text() : await Bun.file(input).text();
@@ -548,10 +575,12 @@ async function main() {
     case "compress": {
       const input = argv.shift() ?? fail("usage: pulp compress <in.pdf> [--level heavy | --target 5MB]");
       const target = pullVal(argv, "--target");
+      const level = pullVal(argv, "--level");
+      if (target !== undefined && level !== undefined) fail("give --level or --target, not both");
+      noExtra(argv[0]);
       const bytes = await readIn(input);
 
-      if (!target) {
-        const level = pullVal(argv, "--level") ?? "medium";
+      if (target === undefined) {
         const out = await compress(bytes, level);
         if (out.byteLength === bytes.byteLength) {
           note("already well-compressed — kept the original (never returns a bigger file)");
@@ -583,6 +612,7 @@ async function main() {
     case "excel-to-pdf": {
       const input = argv.shift() ?? fail("usage: pulp excel-to-pdf <in.xlsx> [--sheet NAME]");
       const sheet = pullVal(argv, "--sheet");
+      noExtra(argv[0]);
       const output = await excelToPdf(await readIn(input), sheet);
       await writeOut(output, outFlag ?? defaultOut(input, "table"));
       return;
@@ -590,6 +620,7 @@ async function main() {
 
     case "pdf-to-excel": {
       const input = argv.shift() ?? fail("usage: pulp pdf-to-excel <in.pdf>");
+      noExtra(argv[0]);
       const output = await pdfToExcel(await readIn(input), maxParallel);
       await writeOut(output, outFlag ?? defaultOut(input, "table", "xlsx"));
       return;
@@ -597,6 +628,7 @@ async function main() {
 
     case "pdf-to-word": {
       const input = argv.shift() ?? fail("usage: pulp pdf-to-word <in.pdf>");
+      noExtra(argv[0]);
       const output = await pdfToWord(await readIn(input), maxParallel);
       await writeOut(output, outFlag ?? defaultOut(input, "document", "docx"));
       return;
@@ -604,6 +636,7 @@ async function main() {
 
     case "word-to-pdf": {
       const input = argv.shift() ?? fail("usage: pulp word-to-pdf <in.docx>");
+      noExtra(argv[0]);
       const output = await wordToPdf(await readIn(input), basename(input));
       await writeOut(output, outFlag ?? defaultOut(input, "document"));
       return;
@@ -620,6 +653,7 @@ async function main() {
         parseReplacement(value, { regex, ignoreCase, page })
       );
       if (!replacements.length) fail("at least one --replace old=new is required");
+      noExtra(argv[0]);
       const bytes = await readUnlocked(input);
       const result = await editPdfText(bytes, replacements, maxParallel);
       if (!result.edits) fail("no matching text runs found");
@@ -630,6 +664,7 @@ async function main() {
 
     case "csv": {
       const input = argv.shift() ?? fail("usage: pulp csv <in.csv> [-o out.pdf]");
+      noExtra(argv[0]);
       const out = await csvToPdf(await Bun.file(input).text());
       await writeOut(out, outFlag ?? defaultOut(input, "table"));
       return;
@@ -638,6 +673,7 @@ async function main() {
     case "workflow": {
       const input = argv.shift() ?? fail("usage: pulp workflow <in.pdf> --steps \"compress:level=heavy,watermark\"");
       const spec = pullVal(argv, "--steps") ?? fail("--steps is required");
+      noExtra(argv[0]);
       const steps = parseSteps(spec);
       const bytes = await readUnlocked(input);
       const out = await runWorkflow(bytes, steps, (i, op) => note(`[${i + 1}/${steps.length}] ${op}`));
@@ -649,7 +685,7 @@ async function main() {
       const opId = OP_COMMANDS[cmd];
       if (!opId) fail(`unknown command "${cmd}" — run \`pulp --help\``);
       const input = argv.shift() ?? fail(`usage: pulp ${cmd} <in.pdf>`);
-      const params = pullParams(argv);
+      const params = pullParams(opId);
       const bytes = await readUnlocked(input);
       const out = await runOp(opId, bytes, params);
       await writeOut(out, outFlag ?? defaultOut(input, cmd), bytes.byteLength);
@@ -660,16 +696,17 @@ async function main() {
 
 /** "compress:level=heavy,watermark:text=DRAFT,strip-metadata" → steps */
 function parseSteps(spec: string): WorkflowStep[] {
-  return spec.split(",").map((chunk) => {
+  // a comma or semicolon that belongs to a text is written \, or \;
+  return spec.split(/(?<!\\),/).map((chunk) => {
     const [name, ...rest] = chunk.trim().split(":");
     const opId = OP_COMMANDS[name!.trim()];
     if (!opId) fail(`unknown step "${name}" — run \`pulp --help\` for the op list`);
     const params: OpParams = {};
-    for (const pair of rest.join(":").split(";")) {
+    for (const pair of rest.join(":").split(/(?<!\\);/)) {
       if (!pair.trim()) continue;
       const [key, ...value] = pair.split("=");
-      const raw = value.join("=");
-      params[key!.trim()] = /^-?\d+(\.\d+)?$/.test(raw) ? Number(raw) : raw;
+      const option = key!.trim();
+      params[option] = param(opId, option, value.join("=").replace(/\\([,;])/g, "$1"));
     }
     return { op: opId, params };
   });

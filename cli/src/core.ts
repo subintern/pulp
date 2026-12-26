@@ -152,7 +152,8 @@ async function runRung(bytes: Uint8Array, rung: CompressRung): Promise<Uint8Arra
  * matching the web app's guard.
  */
 export async function compress(bytes: Uint8Array, level = "medium"): Promise<Uint8Array> {
-  const rung = COMPRESS_PRESETS[level] ?? COMPRESS_PRESETS.medium!;
+  const rung = COMPRESS_PRESETS[level];
+  if (!rung) throw new Error(`there is no level "${level}" (have: ${Object.keys(COMPRESS_PRESETS).join(", ")})`);
   const out = await runRung(bytes, rung);
   return out.byteLength < bytes.byteLength ? out : bytes;
 }

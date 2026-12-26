@@ -90,8 +90,9 @@ document in a private temp folder while Ghostscript runs; it is cleared afterwar
 pulp workflow in.pdf --steps "compress:level=heavy,watermark:text=DRAFT;size=40,strip-metadata"
 ```
 
-Step syntax: `op:key=value;key=value`, comma-separated. Any write op above is a valid step
-(use its CLI name; ops with no params need no colon).
+Step syntax: `op:key=value;key=value`, comma-separated; write a comma or semicolon inside a value as
+`\,` or `\;`. Steps can be `compress` (with `level`, not `target`), `rotate`, `crop`, `watermark`,
+`page-numbers`, `header-footer`, `flatten`, `strip-metadata` and `resize-a4`; ops with no params need no colon.
 
 ## Gotchas
 
