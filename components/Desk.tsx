@@ -19,7 +19,7 @@ import Bot from "./Bot";
 import { download } from "@/lib/pdf";
 import { keep, moving, restoreKept } from "@/lib/keep";
 import { ACCEPT, baseName, fileId, kindOf, type DocInfo } from "@/lib/files";
-import { explain } from "@/lib/say";
+import { explain, notLoaded } from "@/lib/say";
 import type { Hit } from "@/lib/text";
 import { TOOLS } from "@/lib/tools";
 
@@ -237,8 +237,7 @@ export function Desk({ children }: { children: ReactNode }) {
           files = files.map((x) => (x === f ? photo : x));
         } catch (e) {
           files = files.filter((x) => x !== f);
-          const offline = /failed to (load|fetch)|load failed|dynamically imported/i.test((e as Error)?.message ?? "");
-          failed.push(offline ? `Couldn’t open ${f.name}. ${explain(e)}` : `Couldn’t open ${f.name}. Save it as JPG and add that.`);
+          failed.push(notLoaded(e) ? `Couldn’t open ${f.name}. ${explain(e)}` : `Couldn’t open ${f.name}. Save it as JPG and add that.`);
         }
       }
       if (heic.length) setToast(null);
