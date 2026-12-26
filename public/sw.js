@@ -5,7 +5,7 @@
 
 // Raise this when a file in public/ changes: those have no hash in their name,
 // and the cache below serves them first.
-const VERSION = "pulp-v8";
+const VERSION = "pulp-v9";
 const CORE = ["/", "/manifest.webmanifest", "/icon-192.png", "/icon-512.png"];
 // what the tools load only when they need it; the installed app gets it ahead of time
 const ENGINES = ["/pdf.worker.min.mjs", "/background-worker.js", "/gs-worker.js", "/gs-worker.wasm", "/pdf-text/worker.js", "/pdf-text/pulp_pdf.js", "/pdf-text/pulp_pdf_bg.wasm"];

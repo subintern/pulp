@@ -128,9 +128,10 @@ fn lost(old: &str, changed: &[(Range<usize>, String)], new: &str) -> Vec<String>
         }
     }
     let new = simple(new);
-    // a short one says too little to look for: “of” is in every title
     let mut parts: Vec<String> = parts.into_iter().map(|p| old[p].trim_matches(|c: char| !c.is_alphanumeric()).to_string()).collect();
-    parts.retain(|p| p.chars().filter(|c| c.is_alphanumeric()).count() > 2 && !holds(&new, &simple(p)));
+    // A title may hold just the surname from a changed full name.
+    parts.extend(parts.iter().flat_map(|p| p.split_whitespace()).filter(|w| w.chars().count() >= 2).map(str::to_string).collect::<Vec<_>>());
+    parts.retain(|p| !p.is_empty() && !holds(&new, &simple(p)));
     parts
 }
 
@@ -176,7 +177,8 @@ fn left(doc: &EditDoc, mut words: Vec<String>) -> Vec<String> {
             _ => {}
         }
     }
-    words.into_iter().zip(there).filter_map(|(w, is)| is.then_some(w)).collect()
+    let found: Vec<_> = words.into_iter().zip(there).filter_map(|(w, is)| is.then_some(w)).collect();
+    found.iter().filter(|w| !found.iter().any(|phrase| phrase.len() > w.len() && holds(&simple(phrase), &simple(w)))).cloned().collect()
 }
 
 /// Letters that change their shape or place with the ones beside them, or run from right to left.
@@ -304,7 +306,10 @@ fn set_part(doc: &mut EditDoc, page: usize, line: &mut Line, at: Range<usize>, n
     let pair = |found: &[text::Run]| -> Result<Vec<text::Run>, String> {
         let mut now: Vec<text::Run> = found.iter().filter(filled).cloned().collect();
         if !text.is_empty() && place < now.len() {
-            now.remove(place);
+            let written = now.remove(place);
+            if written.text.split_whitespace().ne(text.split_whitespace()) {
+                return Err("the new words would not read as typed".into());
+            }
         }
         let same = now.len() == others.len() && now.iter().zip(&others).all(|(a, b)| a.text == b.text);
         if same { Ok(now) } else { Err("other words on the page would change".into()) }
@@ -328,11 +333,17 @@ fn set_part(doc: &mut EditDoc, page: usize, line: &mut Line, at: Range<usize>, n
             let space = x0 - was.found[before].rect[2];
             // wider than a word space (without a space that says so) is the next column
             let word = was.found[before].text.ends_with(char::is_whitespace) || was.found[r].text.starts_with(char::is_whitespace);
-            let x = if space < line.size * if word { 0.6 } else { 0.35 } { new_end + space } else { x0.max(new_end + line.size * 0.3) };
+            let x = if space < line.size * if word { 0.6 } else { 0.35 } {
+                new_end + space
+            } else if new_end > x0 + 0.05 {
+                return Err(format!("runs into “{}”", was.found[r].text.trim()));
+            } else {
+                x0
+            };
             (before, new_end) = (r, x + x1 - x0);
-            x
+            Ok(x)
         })
-        .collect();
+        .collect::<Result<_, String>>()?;
     let places: Vec<usize> = moved.iter().filter_map(|&r| others.iter().position(|o| o.index == r)).collect();
     let by = settle(&goal, line.size, |by| {
         let now = pair(&build(pen, by)?.1)?;
@@ -454,18 +465,16 @@ fn over(a: [f64; 4], b: [f64; 4]) -> [f64; 2] {
 }
 
 /// The words a changed line now runs into, if it did not before (`old`, its box as it was).
-fn hit(page: &Page, line: &Line, old: [f64; 4]) -> Option<String> {
-    let new = line.runs.iter().map(|&r| &page.found[r]).filter(|r| !r.text.trim().is_empty()).map(|r| r.rect).reduce(around)?;
+fn hit(page: &Page, line: &Line, old: [f64; 4], new: [f64; 4]) -> Option<String> {
     // along the line and across it; on a page turned a quarter the text runs down
     let (along, across) = if page.turned { (1, 0) } else { (0, 1) };
     let high = |r: [f64; 4]| r[across + 2] - r[across];
     let meets = |a: [f64; 4], b: [f64; 4]| {
         let o = over(a, b);
-        o[along] > line.size * 0.3 && o[across] > high(a).min(high(b)) * 0.5
+        o[along] > 0.05 && o[across] > high(a).min(high(b)) * 0.5
     };
     let other = page.found.iter().zip(&page.hidden).find(|(r, hidden)| {
-        // a watermark across the page is no neighbour
-        !**hidden && !line.runs.contains(&r.index) && !r.text.trim().is_empty() && high(r.rect) < high(new) * 2.0 && meets(new, r.rect) && !meets(old, r.rect)
+        !**hidden && !line.runs.contains(&r.index) && !r.text.trim().is_empty() && meets(new, r.rect) && !meets(old, r.rect)
     });
     other.map(|(r, _)| r.text.trim().to_string())
 }
@@ -510,8 +519,27 @@ pub fn edit(bytes: &[u8], mut edits: Vec<Edit>) -> Result<Done, String> {
             done.push((e, line));
         }
         let now = Page::read(&doc, page)?;
+        let (width, height) = reader_ops::edit::PageGeom::of(&doc, now.id).size();
         for (e, line) in &done {
-            if let Some(words) = hit(&now, line, line.rect) {
+            let mut bounds = None;
+            let mut written = String::new();
+            for &index in &line.runs {
+                let r = now.found.get(index).ok_or_else(|| fail(e, "a word would be lost".into()))?;
+                written.push_str(&r.text);
+                if !r.text.trim().is_empty() {
+                    bounds = Some(bounds.map_or(r.rect, |b| around(b, r.rect)));
+                }
+            }
+            // A gap between runs may represent a space. Every other character must survive.
+            let letters = |c: &char| !c.is_whitespace();
+            if written.chars().filter(letters).ne(e.text.chars().filter(letters)) {
+                return Err(fail(e, "the new words would not read as typed".into()));
+            }
+            let Some(rect) = bounds else { continue };
+            if rect[0] < -0.05 || rect[1] < -0.05 || rect[2] > width + 0.05 || rect[3] > height + 0.05 {
+                return Err(fail(e, "the new text would go off the page".into()));
+            }
+            if let Some(words) = hit(&now, line, line.rect, rect) {
                 return Err(fail(e, format!("runs into “{words}”")));
             }
         }
