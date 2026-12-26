@@ -76,12 +76,20 @@ function Sign({ file, info }: { file: File; info: DocInfo }) {
     const w = spots.at(-1)?.w ?? 0.28;
     setSpots((s) => [...s, { id: nextSpot++, page: at, x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height, w }]);
   };
-  const shown = every ? spots.slice(0, 1) : spots.filter((s) => s.page === at);
+  /** The same mark on another page: as large on paper, and whole where the page is smaller. */
+  const onPage = (s: Spot, page: number): Spot => {
+    const [[w0, h0], [w, h]] = [info.sizes[s.page], info.sizes[page]];
+    if (!ink || (w0 === w && h0 === h)) return { ...s, page };
+    const wide = Math.min((s.w * w0) / w, 1, (h * ink.ratio) / w);
+    const high = (wide * w) / ink.ratio / h;
+    return { ...s, page, w: wide, x: Math.min(1 - wide / 2, Math.max(wide / 2, s.x)), y: Math.min(1 - high / 2, Math.max(high / 2, s.y)) };
+  };
+  const shown = every ? spots.slice(0, 1).map((s) => onPage(s, at)) : spots.filter((s) => s.page === at);
 
   const run = async (): Promise<File | false> => {
     let made = false as File | false;
     await job.start(async (ctx) => {
-      const all = every ? info.sizes.map((_, page) => ({ ...spots[0], page })) : spots;
+      const all = every ? info.sizes.map((_, page) => onPage(spots[0], page)) : spots;
       const bytes = await engine(
         "place",
         { bytes: await bytesOf(file), png: await bytesOf(ink!.png), spots: all.map((s) => ({ page: s.page, x: s.x, y: s.y, w: s.w, h: (s.w / ink!.ratio) * (info.sizes[s.page][0] / info.sizes[s.page][1]) })) },
@@ -126,7 +134,7 @@ function Sign({ file, info }: { file: File; info: DocInfo }) {
                     at={s}
                     resize
                     label="your mark"
-                    onMove={(p) => setSpots((all) => all.map((x) => (x.id === s.id ? { ...x, ...p, used: undefined } : x)))}
+                    onMove={(p) => setSpots((all) => all.map((x) => (x.id === s.id ? { ...s, ...p, used: undefined } : x)))}
                     onRemove={every ? undefined : () => setSpots((all) => all.filter((x) => x.id !== s.id).map((x) => ({ ...x, used: undefined })))}
                   >
                     {/* eslint-disable-next-line @next/next/no-img-element */}
