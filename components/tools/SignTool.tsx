@@ -8,19 +8,23 @@ import { OnePage } from "@/components/OnePage";
 import { Pages, useObjectUrl } from "@/components/Pages";
 import { Act, Layout, PanelHead, useJob, Workspace } from "@/components/Workspace";
 import { Field, Icon, Note, Segment, Switch } from "@/components/ui";
-import type { DocInfo } from "@/lib/files";
+import { fileId, type DocInfo } from "@/lib/files";
 import { bytesOf, engine } from "@/lib/engine";
 
 interface Spot extends Place {
   id: number;
   page: number; // from 0
   w: number;
+  /** the signature it was already applied with: after undo it waits for the button or a change */
+  used?: Blob;
 }
 
 interface Ink {
   png: Blob;
   /** width divided by height */
   ratio: number;
+  /** the name it was written from */
+  name?: string;
 }
 
 export function SignTool() {
@@ -37,7 +41,8 @@ function Sign({ file, info }: { file: File; info: DocInfo }) {
   const [name, setName] = useKept("sign.name", "");
   const [every, setEvery] = useKept("sign.every", false);
   const [at, setAt] = useState(info.pages - 1);
-  const [spots, setSpots] = useState<Spot[]>([]);
+  // kept with the file, so a new signature, undo and a detour find the marks where they were
+  const [spots, setSpots] = useKept<Spot[]>(`sign.${fileId(file)}`, []);
   const url = useObjectUrl(ink?.png ?? null);
   const picture = useRef<HTMLInputElement>(null);
 
@@ -49,20 +54,21 @@ function Sign({ file, info }: { file: File; info: DocInfo }) {
     if (has && old.current) return;
     old.current = false;
     if (has) setSpots((s) => (s.length ? s : [{ id: nextSpot++, page: at, x: 0.7, y: 0.86, w: 0.28 }]));
-    else setSpots([]);
     // only when there is something to place, not on every page turn
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [has]);
 
   useEffect(() => {
     if (how !== "type") return;
-    if (!name.trim()) return setInk(null);
+    const now = name.trim();
+    if (!now) return setInk(null);
+    if (ink?.name === now) return;
     let live = true;
-    void typed(name.trim()).then((i) => live && setInk(i));
+    void typed(now).then((i) => live && setInk(i && { ...i, name: now }));
     return () => {
       live = false;
     };
-  }, [how, name, setInk]);
+  }, [how, name, ink, setInk]);
 
   const place = (e: PointerEvent<HTMLElement>) => {
     if (!has || (every && spots.length)) return;
@@ -83,6 +89,7 @@ function Sign({ file, info }: { file: File; info: DocInfo }) {
       );
       const pages = new Set(all.map((s) => s.page)).size;
       const next = new File([bytes as BlobPart], file.name, { type: "application/pdf" });
+      setSpots((s) => s.map((x) => ({ ...x, used: ink!.png })));
       desk.commit(next, {
         slug: "sign",
         edit: "sign",
@@ -98,9 +105,10 @@ function Sign({ file, info }: { file: File; info: DocInfo }) {
   const runRef = useRef(run);
   runRef.current = run;
   const placed = has && spots.length > 0;
+  const waits = placed && spots.some((s) => s.used !== ink?.png);
   useEffect(() => {
-    pending.current = placed ? () => runRef.current() : null;
-  }, [placed, pending]);
+    pending.current = waits ? () => runRef.current() : null;
+  }, [waits, pending]);
   useEffect(() => () => void (pending.current = null), [pending]);
 
   return (
@@ -118,8 +126,8 @@ function Sign({ file, info }: { file: File; info: DocInfo }) {
                     at={s}
                     resize
                     label="your mark"
-                    onMove={(p) => setSpots((all) => all.map((x) => (x.id === s.id ? { ...x, ...p } : x)))}
-                    onRemove={every ? undefined : () => setSpots((all) => all.filter((x) => x.id !== s.id))}
+                    onMove={(p) => setSpots((all) => all.map((x) => (x.id === s.id ? { ...x, ...p, used: undefined } : x)))}
+                    onRemove={every ? undefined : () => setSpots((all) => all.filter((x) => x.id !== s.id).map((x) => ({ ...x, used: undefined })))}
                   >
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img src={url} alt="" draggable={false} className="pointer-events-none block w-full" />
@@ -169,7 +177,16 @@ function Sign({ file, info }: { file: File; info: DocInfo }) {
           />
         </>
       )}
-      {has && info.pages > 1 && <Switch label="On every page" checked={every} onChange={setEvery} />}
+      {has && info.pages > 1 && (
+        <Switch
+          label="On every page"
+          checked={every}
+          onChange={(v) => {
+            setEvery(v);
+            setSpots((s) => s.map((x) => ({ ...x, used: undefined })));
+          }}
+        />
+      )}
       <Note>{has && !every ? "Drag it into place, pull the corner to resize, or click the page to add another. " : ""}This puts a picture of your signature on the page. It is not a certified digital signature.</Note>
     </Layout>
   );
