@@ -21,8 +21,9 @@ function Join() {
   const desk = useDesk();
   const { setFiles, toast } = desk;
   // every open PDF and photo joins, except the ones left out here (they stay open)
-  const [out, setOut] = useState<Set<File>>(new Set());
-  const files = useMemo(() => desk.files.filter((f) => !out.has(f) && ["pdf", "image"].includes(kindOf(f))), [desk.files, out]);
+  const [out, setOut] = useKept<Set<number>>("merge.out", new Set());
+  const files = useMemo(() => desk.files.filter((f) => !out.has(fileId(f)) && ["pdf", "image"].includes(kindOf(f))), [desk.files, out]);
+  const left = desk.files.filter((f) => out.has(fileId(f)));
   const job = useJob();
   const [view, setView] = useState<"files" | "pages">("files");
   const [infos, setInfos] = useState<Map<File, DocInfo>>(new Map());
@@ -45,11 +46,11 @@ function Join() {
       .then((bytes) => setFiles(desk.files.map((f) => (f === photo ? new File([bytes as BlobPart], `${baseName(photo.name)}.pdf`, { type: "application/pdf" }) : f))))
       .catch((e) => {
         if (stop.signal.aborted) return;
-        setOut((o) => new Set(o).add(photo));
+        setOut((o) => new Set(o).add(fileId(photo)));
         toast(explain(e));
       });
     return () => stop.abort();
-  }, [files, desk.files, setFiles, toast]);
+  }, [files, desk.files, setFiles, setOut, toast]);
 
   useEffect(() => {
     let live = true;
@@ -82,7 +83,7 @@ function Join() {
   const touch = useTouchReorder(move);
   const remove = (i: number) => {
     const before = out;
-    setOut(new Set(out).add(files[i]));
+    setOut(new Set(out).add(fileId(files[i])));
     toast(`Left out ${files[i].name}`, { label: "Undo", run: () => setOut(before) });
   };
 
@@ -151,6 +152,13 @@ function Join() {
                 <Icon name="plus" size={18} /> Add files
               </button>
             </li>
+            {left.length > 0 && (
+              <li>
+                <button className="btn w-full" onClick={() => setOut(new Set())}>
+                  <span className="truncate">Put back {left.length === 1 ? left[0].name : `${left.length} files`}</span>
+                </button>
+              </li>
+            )}
           </ol>
         )
       }
