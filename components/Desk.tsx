@@ -348,7 +348,7 @@ export function Desk({ children }: { children: ReactNode }) {
   useEffect(() => {
     restoreKept()
       .then((was) => {
-        if (was?.docs.length && !live.current.table.docs.length) setTable({ active: was.active, docs: was.docs.map((d) => ({ ...d, past: [] })) });
+        if (was?.docs.length && !live.current.table.docs.length) setTable(was);
       })
       .catch(() => {}) // unreadable copy: start empty
       .finally(() => (settled.current = true));

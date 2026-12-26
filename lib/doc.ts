@@ -17,6 +17,8 @@ export function setPassword(file: File, password: string) {
   docs.delete(file);
 }
 
+export const passwordOf = (file: File) => passwords.get(file);
+
 export function openDoc(file: File): Promise<PDFDocumentProxy> {
   const hit = docs.get(file);
   if (hit) {
