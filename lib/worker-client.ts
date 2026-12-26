@@ -1,6 +1,8 @@
 // One worker behind a promise. Aborting a call ends the worker; the next call
 // starts a fresh one.
 
+import { Say } from "@/lib/say";
+
 type JobMap<J> = { [K in keyof J]: { in: unknown; out: unknown } };
 
 export function workerClient<J extends JobMap<J>>(make: () => Worker) {
@@ -49,7 +51,7 @@ export function workerClient<J extends JobMap<J>>(make: () => Worker) {
       if (data.id !== id) return;
       if (data.total) return onStep?.(data.done, data.total);
       finish();
-      if (data.error) reject(new Error(data.error));
+      if (data.error) reject(new (data.say ? Say : Error)(data.error));
       else resolve(data.result);
     };
     w.addEventListener("message", onMessage);

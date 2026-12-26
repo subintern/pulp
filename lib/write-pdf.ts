@@ -1,21 +1,26 @@
 // Lays out plain text or simple Markdown (#, -, **bold**) on A4 pages.
 
+import { parts, writable } from "@/lib/letters";
 import { loadPdfLib } from "@/lib/pdf";
 
-type Word = { text: string; bold: boolean };
+/** `gap`: how many spaces stand before it */
+type Word = { text: string; bold: boolean; gap: number };
 
 /** Split a line into words, keeping the bold flag of **marked** runs. */
 function tokenize(line: string): Word[] {
   const out: Word[] = [];
-  let bold = false;
-  for (const seg of line.split("**")) {
-    for (const w of seg.split(/\s+/)) {
-      if (w) out.push({ text: w, bold });
+  let gap = 0;
+  line.split(/\*\*(?=\S)(.*?\S)\*\*/).forEach((seg, i) => {
+    for (const w of seg.match(/\s+|\S+/g) ?? []) {
+      if (w.trim()) out.push({ text: w, bold: i % 2 === 1, gap });
+      gap = w.trim() ? 0 : 1;
     }
-    bold = !bold;
-  }
+  });
   return out;
 }
+
+/** Plain text keeps its spaces and stars as they were typed. */
+const plainWords = (line: string): Word[] => [...line.matchAll(/( *)([^ ]+)/g)].map((m) => ({ text: m[2], bold: false, gap: m[1].length }));
 
 export async function writePdf(src: string, { markdown, dark }: { markdown: boolean; dark: boolean }): Promise<Uint8Array> {
   const { PDFDocument, StandardFonts, rgb } = await loadPdfLib();
@@ -59,23 +64,28 @@ export async function writePdf(src: string, { markdown, dark }: { markdown: bool
   }
   for (const word of words) {
     const f = word.bold ? bold : font;
-    const w = f.widthOfTextAtSize(word.text, size);
-    if (x + w > margin + maxW && x > margin + indent) {
-      y -= lh;
-      x = margin + indent;
-      newPageIfNeeded(lh);
+    const width = (t: string) => f.widthOfTextAtSize(t, size);
+    x += word.gap * space;
+    // a word wider than the line, such as a long link, goes on on the next one
+    for (const text of parts(word.text, maxW - indent, width)) {
+      const w = width(text);
+      if (x + w > margin + maxW + 0.01 && x > margin + indent) {
+        y -= lh;
+        x = margin + indent;
+        newPageIfNeeded(lh);
+      }
+      page.drawText(text, { x, y: y - size, size, font: f, color: ink });
+      x += w;
     }
-    page.drawText(word.text, { x, y: y - size, size, font: f, color: ink });
-    x += w + space;
   }
   y -= lh;
   };
 
   const lines = src.replace(/\r\n/g, "\n").split("\n");
-  for (const raw of lines) {
-  const line = raw.replace(/\s+$/, "");
+  for (const [i, raw] of lines.entries()) {
+  const line = writable(raw.replace(/\t/g, "    "), `Line ${i + 1}`).trimEnd();
   if (!markdown) {
-    writeWords(line.split(/\s+/).filter(Boolean).map((t) => ({ text: t, bold: false })), 11);
+    writeWords(plainWords(line), 11);
     continue;
   }
   if (!line.trim()) {
@@ -96,7 +106,7 @@ export async function writePdf(src: string, { markdown, dark }: { markdown: bool
     writeWords(tokenize(b[1]), 11, 14);
     continue;
   }
-  writeWords(tokenize(line), 11);
+  writeWords(tokenize(line.trimStart()), 11);
   }
 
   return doc.save();

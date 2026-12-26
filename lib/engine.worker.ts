@@ -7,6 +7,7 @@ import { encryptPdf } from "@/lib/encrypt";
 import type { Jobs } from "@/lib/engine";
 import { leaks } from "@/lib/leaks";
 import { bareJpeg, hasEmbeddedFiles, OPS, photosWithData, shownToPage } from "@/lib/ops";
+import { Say } from "@/lib/say";
 import { rowsToPdf } from "@/lib/table-pdf";
 import { pagesFrom } from "@/lib/take-pages";
 import { writePdf } from "@/lib/write-pdf";
@@ -268,6 +269,6 @@ port.onmessage = async ({ data: { id, job, args } }) => {
     const result = await run(args, (done, total) => port.postMessage({ id, done, total }));
     port.postMessage({ id, result }, result instanceof Uint8Array ? [result.buffer] : []);
   } catch (e) {
-    port.postMessage({ id, error: (e as Error).message || String(e) });
+    port.postMessage({ id, error: (e as Error).message || String(e), say: e instanceof Say });
   }
 };
