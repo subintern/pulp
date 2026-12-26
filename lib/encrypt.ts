@@ -206,6 +206,11 @@ function encryptObject(
   return new RC4(objKey.slice(0, Math.min(key.length + 5, 16))).process(data);
 }
 
+/** pdf-lib keeps the spaces and line breaks a hex string may have, and would read them as digits. */
+function stringBytes(s: PDFString | PDFHexString): Uint8Array {
+  return (s instanceof PDFHexString ? PDFHexString.of(s.asString().replace(/[^\da-f]/gi, "")) : s).asBytes();
+}
+
 function encryptStringsInObject(
   obj: PDFObject,
   objNum: number,
@@ -215,7 +220,7 @@ function encryptStringsInObject(
   // Ciphertext is arbitrary bytes. Hex digits inside a literal (...) string
   // would decrypt as twice as many bytes, corrupting titles and form values.
   if (obj instanceof PDFString || obj instanceof PDFHexString) {
-    return PDFHexString.of(bytesToHex(encryptObject(obj.asBytes(), objNum, gen, key)));
+    return PDFHexString.of(bytesToHex(encryptObject(stringBytes(obj), objNum, gen, key)));
   }
   if (obj instanceof PDFDict) {
     const signature = obj.has(PDFName.of("ByteRange"));
@@ -249,7 +254,7 @@ export async function encryptPdf(
   let idBytes: Uint8Array;
   const first = trailer.ID instanceof PDFArray ? trailer.ID.get(0) : null;
   if (first instanceof PDFString || first instanceof PDFHexString) {
-    idBytes = first.asBytes();
+    idBytes = stringBytes(first);
   } else {
     idBytes = new Uint8Array(16);
     crypto.getRandomValues(idBytes);
