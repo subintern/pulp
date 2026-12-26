@@ -36,6 +36,9 @@ export function TurnedSheet({ file, page, size, turn }: { file: File; page: numb
   );
 }
 
+/** Bring pages back and leave alone what else has changed since they were deleted. */
+const bringBack = (cards: Card[], ids: string[]) => cards.map((c) => (ids.includes(c.id) ? { ...c, gone: false } : c));
+
 const plural = (n: number) => `${n} ${n === 1 ? "page" : "pages"}`;
 
 /** Pages as tiles: pick, drag into order, turn, delete, look closer. */
@@ -55,6 +58,8 @@ export function PageDeck({
   const [lift, setLift] = useState<number | null>(null);
   const [over, setOver] = useState<number | null>(null);
   const [zoom, setZoom] = useState<number | null>(null);
+  const now = useRef(cards);
+  now.current = cards;
 
   const move = (from: number, to: number) => {
     if (from === to || to < 0 || to >= cards.length) return;
@@ -71,7 +76,7 @@ export function PageDeck({
   const remove = (i: number) => {
     if (cards[i].gone) return change(i, { gone: false });
     change(i, { gone: true });
-    toast(`Page ${i + 1} deleted`, { label: "Undo", run: () => onChange(cards) });
+    toast(`Page ${i + 1} deleted`, { label: "Undo", run: () => onChange(bringBack(now.current, [cards[i].id])) });
   };
   // the chosen pages move together, once they are dropped
   const together = (i: number) => selected.size > 1 && selected.has(cards[i].id);
@@ -192,6 +197,8 @@ export function TileButton({ icon, label, onClick, disabled }: { icon: "maximize
 /** Buttons for the chosen pages, shown in the panel. */
 export function ChosenPages({ cards, onChange, selected, onSelect }: Parameters<typeof PageDeck>[0]) {
   const { toast } = useDesk();
+  const now = useRef(cards);
+  now.current = cards;
   const live = cards.filter((c) => selected.has(c.id) && !c.gone);
   if (!live.length) return null;
   const shift = (d: -1 | 1) => {
@@ -219,7 +226,7 @@ export function ChosenPages({ cards, onChange, selected, onSelect }: Parameters<
         onClick={() => {
           onChange(cards.map((c) => (selected.has(c.id) ? { ...c, gone: true } : c)));
           onSelect(new Set());
-          toast(`${plural(live.length)} deleted`, { label: "Undo", run: () => onChange(cards) });
+          toast(`${plural(live.length)} deleted`, { label: "Undo", run: () => onChange(bringBack(now.current, live.map((c) => c.id))) });
         }}
       >
         <Icon name="trash-2" size={17} /> Delete
