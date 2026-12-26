@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type TouchEvent as Touching } from "react";
 
 /**
  * Touch fallback for HTML5 drag-and-drop reordering (which doesn't fire on
@@ -50,9 +50,14 @@ export function useTouchReorder(onMove: (from: number, to: number) => void) {
     };
   }, [lifted]);
 
+  const letGo = () => {
+    if (timer.current) clearTimeout(timer.current);
+  };
   const bind = (i: number) => ({
     "data-reorder-idx": i,
-    onTouchStart: () => {
+    onTouchStart: (e: Touching) => {
+      letGo();
+      if (e.touches.length > 1) return; // two fingers zoom
       timer.current = setTimeout(() => {
         current.current = i;
         setLifted(i);
@@ -61,11 +66,10 @@ export function useTouchReorder(onMove: (from: number, to: number) => void) {
     },
     onTouchMove: () => {
       // finger moved before the long-press completed → it's a scroll
-      if (current.current === null && timer.current) clearTimeout(timer.current);
+      if (current.current === null) letGo();
     },
-    onTouchEnd: () => {
-      if (timer.current) clearTimeout(timer.current);
-    },
+    onTouchEnd: letGo,
+    onTouchCancel: letGo,
   });
 
   return { bind, lifted };
