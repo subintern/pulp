@@ -14,7 +14,7 @@ import { NOT_KEPT, onlyPictures, pack, PHOTO, picturePdf, sharpness, type Saved 
 import { onPages } from "@/lib/raster";
 import { PATTERNS } from "@/lib/scanner";
 import { Say } from "@/lib/say";
-import { exactWords, findAll, pagesOf, wordRule, wordsInside, pageWords, type Box, type Hit, type Rule } from "@/lib/text";
+import { exactWords, findAll, pagesOf, wordRule, wordsInside, type Box, type Hit, type Rule } from "@/lib/text";
 
 const KINDS: { name: string; types: string[] }[] = [
   { name: "Phone numbers", types: ["PHONE"] },
@@ -45,10 +45,13 @@ async function under(file: File, page: number, box: Box): Promise<string> {
   return [words, words.looks!].map((w) => wordsInside(w, box)).filter(Boolean).join(" ") || (words.held.find((h) => h.typed && near(h.box, box))?.text.trim() ?? "");
 }
 
-/** Pages with next to no text: Find sees nothing there, a visitor might. */
+/** Pages without a word: Find sees nothing there, a visitor might. */
 async function wordless(file: File, pages: number): Promise<number[]> {
   const out: number[] = [];
-  for (let n = 1; n <= pages; n++) if ((await pageWords(file, n)).text.replace(/\s/g, "").length < 20) out.push(n);
+  for (let n = 1; n <= pages; n++) {
+    const words = await exactWords(file, n);
+    if (!(words.text + words.looks!.text).trim() && !words.held.some((h) => h.typed) && !words.patterns!.some((p) => p.text)) out.push(n);
+  }
   return out;
 }
 
