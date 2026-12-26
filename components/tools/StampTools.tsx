@@ -3,7 +3,7 @@
 // The tools that put the same thing on every page. Each shows the result on the
 // pages before anything is applied.
 
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useDesk, useKept } from "@/components/Desk";
 import { TurnedSheet } from "@/components/PageDeck";
 import { Pages } from "@/components/Pages";
@@ -14,14 +14,33 @@ import type { DocInfo } from "@/lib/files";
 import { atFoot, numberText, today, type OpParams, type Spot } from "@/lib/ops";
 import { bytesOf, engine } from "@/lib/engine";
 
-function useOp(slug: string, file: File) {
+/**
+ * One change to every page. Once the visitor has set something here, it is also applied when
+ * they leave the tool or press Save; only looking at the tool changes nothing.
+ */
+function useOp(slug: string, file: File, opId: string, params: OpParams, title: string, { ready = true, note }: { ready?: boolean; note?: string } = {}) {
   const desk = useDesk();
   const job = useJob();
-  const run = (opId: string, params: OpParams, title: string, note?: string) =>
-    job.start(async (ctx) => {
+  const run = async (): Promise<File | false> => {
+    let made = false as File | false;
+    await job.start(async (ctx) => {
       const bytes = await engine("op", { bytes: await bytesOf(file), opId, params }, ctx.signal);
-      desk.commit(new File([bytes as BlobPart], file.name, { type: "application/pdf" }), { slug, edit: slug, title, note });
+      const next = new File([bytes as BlobPart], file.name, { type: "application/pdf" });
+      desk.commit(next, { slug, edit: slug, title, note });
+      made = next;
     });
+    return made;
+  };
+  const { pending } = desk;
+  const runRef = useRef(run);
+  runRef.current = run;
+  const now = JSON.stringify(params);
+  const first = useRef(now);
+  const waits = ready && now !== first.current;
+  useEffect(() => {
+    pending.current = waits ? () => runRef.current() : null;
+  }, [waits, pending]);
+  useEffect(() => () => void (pending.current = null), [pending]);
   return { job, run };
 }
 
@@ -56,7 +75,7 @@ export function RotateTool() {
 
 function Rotate({ file, info }: Ready) {
   const [turn, setTurn] = useKept("rotate", 90);
-  const { job, run } = useOp("rotate", file);
+  const { job, run } = useOp("rotate", file, "rotate", { degrees: turn }, "Every page turned");
   return (
     <Layout
       mode="flow"
@@ -74,7 +93,7 @@ function Rotate({ file, info }: Ready) {
           <Pages file={file} />
         )
       }
-      act={<Act job={job} label="Turn every page" onRun={() => run("rotate", { degrees: turn }, "Every page turned")} />}
+      act={<Act job={job} label="Turn every page" onRun={run} />}
     >
       <PanelHead slug="rotate" />
       <Segment
@@ -104,7 +123,8 @@ function PageNumbers({ file }: Ready) {
   const [format, setFormat] = useKept("numbers.format", "n / total");
   const [size, setSize] = useKept("numbers.size", 10);
   const [at, setAt] = useKept<Spot | null>("numbers.at", null);
-  const { job, run } = useOp("page-numbers", file);
+  const ready = numberText(format, 1, 9) !== numberText(format, 2, 9);
+  const { job, run } = useOp("page-numbers", file, "pageNumbers", { format, size, at }, "Pages numbered", { ready });
   return (
     <Layout
       stage={
@@ -119,7 +139,7 @@ function PageNumbers({ file }: Ready) {
           )}
         />
       }
-      act={<Act job={job} label="Add page numbers" disabled={numberText(format, 1, 9) === numberText(format, 2, 9)} why="Keep an “n” in the text: it becomes the page number." onRun={() => run("pageNumbers", { format, size, at }, "Pages numbered")} />}
+      act={<Act job={job} label="Add page numbers" disabled={!ready} why="Keep an “n” in the text: it becomes the page number." onRun={run} />}
     >
       <PanelHead slug="page-numbers" />
       <Placed at={at} what="the number" onReset={() => setAt(null)} />
@@ -143,7 +163,8 @@ function HeaderFooter({ file }: Ready) {
   const [footer, setFooter] = useKept("hf.footer", "{page} / {total}");
   const [size, setSize] = useKept("hf.size", 10);
   const [at, setAt] = useState<"header" | "footer">("footer");
-  const { job, run } = useOp("header-footer", file);
+  const [top, foot] = [header.trim(), footer.trim()];
+  const { job, run } = useOp("header-footer", file, "headerFooter", { header, footer, size }, top && foot ? "Header and footer added" : top ? "Header added" : "Footer added", { ready: !!(top || foot) });
   const date = today();
   const fill = (t: string, page: number, total: number) => t.replace(/\{total\}/g, String(total)).replace(/\{page\}/g, String(page)).replace(/\{date\}/g, date);
   const insert = (token: string) => (at === "header" ? setHeader : setFooter)((t) => (t && !t.endsWith(" ") ? `${t} ${token}` : t + token));
@@ -164,7 +185,7 @@ function HeaderFooter({ file }: Ready) {
           )}
         />
       }
-      act={<Act job={job} label="Add to every page" disabled={!header.trim() && !footer.trim()} why="Type a header or a footer." onRun={() => run("headerFooter", { header, footer, size }, header.trim() && footer.trim() ? "Header and footer added" : header.trim() ? "Header added" : "Footer added")} />}
+      act={<Act job={job} label="Add to every page" disabled={!top && !foot} why="Type a header or a footer." onRun={run} />}
     >
       <PanelHead slug="header-footer" />
       <Field label="Header">{(id) => <input id={id} className="field" value={header} placeholder="Nothing" onFocus={() => setAt("header")} onChange={(e) => setHeader(e.target.value)} />}</Field>
@@ -193,7 +214,7 @@ function Watermark({ file }: Ready) {
   const [opacity, setOpacity] = useKept("wm.opacity", 0.3);
   const [size, setSize] = useKept("wm.size", 60);
   const [at, setAt] = useKept<Spot | null>("wm.at", null);
-  const { job, run } = useOp("watermark", file);
+  const { job, run } = useOp("watermark", file, "watermark", { text, opacity, size, at }, "Watermark stamped", { ready: !!text.trim() });
   return (
     <Layout
       stage={
@@ -208,7 +229,7 @@ function Watermark({ file }: Ready) {
           )}
         />
       }
-      act={<Act job={job} label="Stamp every page" disabled={!text.trim()} why="Type the text to stamp." onRun={() => run("watermark", { text, opacity, size, at }, "Watermark stamped")} />}
+      act={<Act job={job} label="Stamp every page" disabled={!text.trim()} why="Type the text to stamp." onRun={run} />}
     >
       <PanelHead slug="watermark" />
       <Placed at={at} what="the text" onReset={() => setAt(null)} />
@@ -241,11 +262,11 @@ const HIDDEN = "What you trim is hidden, not removed: others can bring it back."
 function Crop({ file, info }: { file: File; info: DocInfo }) {
   const [set, setTrim] = useKept<Record<Edge, number>>("crop.trim", { top: 0, right: 0, bottom: 0, left: 0 });
   const [each, setEach] = useKept("crop.each", false);
-  const { job, run } = useOp("crop", file);
   const max = Math.floor(Math.min(...info.sizes.map(([w, h]) => Math.min(w, h))) * 0.4);
   // settings kept from a larger file stop where the sliders do
   const trim: Record<Edge, number> = { top: Math.min(set.top, max), right: Math.min(set.right, max), bottom: Math.min(set.bottom, max), left: Math.min(set.left, max) };
   const any = EDGES.some((e) => trim[e] > 0);
+  const { job, run } = useOp("crop", file, "crop", trim, "Margins trimmed", { ready: any, note: HIDDEN });
   return (
     <Layout
       stage={
@@ -266,7 +287,7 @@ function Crop({ file, info }: { file: File; info: DocInfo }) {
           )}
         />
       }
-      act={<Act job={job} label="Trim every page" disabled={!any} onRun={() => run("crop", trim, "Margins trimmed", HIDDEN)} />}
+      act={<Act job={job} label="Trim every page" disabled={!any} onRun={run} />}
     >
       <PanelHead slug="crop" />
       {each ? (
