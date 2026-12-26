@@ -43,7 +43,7 @@ export const TOOLS: Tool[] = [
   { slug: "split", name: "Split a PDF", about: "Cut between pages, or pull out the pages you need.", group: "join", icon: "scissors", accepts: PDF, words: "split separate cut divide extract pages pull out range part parts save one page break" },
 
   { slug: "organize", name: "Move, turn or delete pages", about: "Drag pages into order, turn the sideways ones and drop the rest.", group: "pages", icon: "layout-grid", accepts: PDF, words: "organize organise reorder rearrange order sort delete remove page pages move rotate turn sideways" },
-  { slug: "sign", name: "Sign or stamp", about: "Draw, type or add a picture of your signature and drop it on the page.", group: "pages", icon: "signature", accepts: PDF, words: "sign signing signature esign autograph initials stamp seal logo picture image approve contract" },
+  { slug: "sign", name: "Sign or stamp", about: "Draw, type or add a picture of your signature and drop it on the page.", group: "pages", icon: "signature", accepts: PDF, words: "sign signing signature draw esign autograph initials stamp seal logo picture image approve contract" },
   { slug: "rotate", name: "Turn every page", about: "Turn the whole PDF a quarter, half or three-quarter turn.", group: "pages", icon: "rotate-cw", accepts: PDF, words: "rotate rotation sideways upside down landscape portrait flip" },
   { slug: "page-numbers", name: "Add page numbers", about: "Print a number at the foot of every page.", group: "pages", icon: "hash", accepts: PDF, words: "number numbers numbering count bates paginate" },
   { slug: "edit-text", name: "Change the text", about: "Click a line and type over it.", group: "pages", icon: "type", accepts: PDF, words: "edit text typo correct fix change word words write modify type" },
@@ -134,16 +134,21 @@ const INDEX = TOOLS.map((t) => ({
 
 export interface Found {
   tools: Tool[];
-  missing?: { say: string; why: string; tool: Tool };
+  /** `at`: its place in the list; a tool that is clearly meant comes before it */
+  missing?: { say: string; why: string; tool: Tool; at: number };
 }
 
 /** Plain-word search: every meaningful word has to say something about the tool. */
 export function searchTools(query: string): Found {
-  const all = query.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+  const all = query.toLowerCase().split(/[^\p{L}\p{M}\p{N}]+/u).filter(Boolean);
   if (!all.length) return { tools: TOOLS };
   const meant = all.filter((w) => !SKIP.has(w));
   const terms = meant.length ? meant : all;
-  const gap = MISSING.find((m) => terms.some((t) => m.words.includes(t) || (t.length >= 4 && m.words.some((w) => w.startsWith(t)))));
+  const gap = MISSING.find((m) => terms.some((t) => m.words.includes(t) || (t.length >= 6 && m.words.some((w) => w.startsWith(t)))));
+  // “pdf to word” and “word to pdf” name the same things: the order says which one is meant
+  const said = all.join(" ");
+  const from = /\bpdfs? (?:in)?to (?!.*\bpdf\b)/.test(said);
+  const into = /\b(?:in)?to (?:an? )?pdf\b/.test(said);
   const scored = INDEX.map(({ tool: t, name, words }) => {
     let score = 0;
     let hits = 0;
@@ -152,11 +157,13 @@ export function searchTools(query: string): Found {
       if (s) hits++;
       score += s;
     }
-    return { t, score: score * (hits / terms.length), hits };
+    if ((from && t.slug.startsWith("pdf-to-")) || (into && t.slug.endsWith("-to-pdf"))) score *= 2;
+    const named = name.includes(terms[0]) || (terms.length > 1 && terms.every((w) => name.includes(w) || words.includes(w)));
+    return { t, score: score * (hits / terms.length), hits, named };
   }).filter((r) => r.hits > 0);
   scored.sort((a, b) => b.score - a.score);
   const top = scored[0]?.score ?? 0;
   const tools = scored.filter((r) => r.score >= top * 0.45).slice(0, 8).map((r) => r.t);
-  if (gap) return { tools: tools.filter((t) => t.slug !== gap.slug), missing: { say: gap.say, why: gap.why, tool: tool(gap.slug) } };
+  if (gap) return { tools: tools.filter((t) => t.slug !== gap.slug), missing: { say: gap.say, why: gap.why, tool: tool(gap.slug), at: scored[0]?.named && scored[0].t.slug !== gap.slug ? 1 : 0 } };
   return { tools };
 }

@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useDesk } from "./Desk";
 import { Icon } from "./ui";
 import { GROUPS, searchTools, TOOLS, type Group, type Tool } from "@/lib/tools";
@@ -50,7 +50,7 @@ export function Finder({ wide, autoFocus }: { wide?: boolean; autoFocus?: boolea
   const input = useRef<HTMLInputElement>(null);
   const found = useMemo(() => searchTools(query), [query]);
   const searching = query.trim().length > 0;
-  const hits = found.missing ? [found.missing.tool, ...found.tools] : found.tools;
+  const hits = found.missing ? found.tools.toSpliced(found.missing.at, 0, found.missing.tool) : found.tools;
 
   useEffect(() => {
     if (autoFocus && matchMedia("(pointer: fine)").matches) input.current?.focus();
@@ -99,13 +99,15 @@ export function Finder({ wide, autoFocus }: { wide?: boolean; autoFocus?: boolea
 
       {searching ? (
         <div className={`mt-4 ${wide ? "mx-auto max-w-[560px]" : ""}`} aria-live="polite">
-          {found.missing && (
-            <p className="mb-2 px-2 text-[15px]">
-              <span className="font-semibold">{found.missing.say}</span> <span className="text-muted-foreground">{found.missing.why}</span>
-            </p>
-          )}
           {hits.map((t, i) => (
-            <ToolRow key={t.slug} tool={t} at={i === at} />
+            <Fragment key={t.slug}>
+              {i === found.missing?.at && (
+                <p className="my-2 px-2 text-[15px]">
+                  <span className="font-semibold">{found.missing.say}</span> <span className="text-muted-foreground">{found.missing.why}</span>
+                </p>
+              )}
+              <ToolRow tool={t} at={i === at} />
+            </Fragment>
           ))}
           {!hits.length && (
             <p className="px-2 text-[15px] text-muted-foreground">
