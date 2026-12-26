@@ -3,7 +3,13 @@
 
 import init, { add_face, edit_lines, page_lines, remove_areas } from "./pulp_pdf.js";
 
-const ready = init({ module_or_path: new URL("./pulp_pdf_bg.wasm", import.meta.url) });
+/** Fetches the engine; the next job tries again when the connection dropped. */
+const load = () =>
+  init({ module_or_path: new URL("./pulp_pdf_bg.wasm", import.meta.url) }).catch((e) => {
+    // a browser that cannot run it says so with other errors
+    throw e instanceof TypeError || /^failed to fetch/.test(e.message) ? new Error("failed to load the text engine") : e;
+  });
+load().catch(() => {}); // the job that needs it reports it
 const FAMILIES = ["LiberationSans", "LiberationSerif", "LiberationMono", "Carlito", "Caladea"];
 const STYLES = ["Regular", "Bold", "Italic", "BoldItalic"];
 
@@ -16,8 +22,10 @@ function loadFaces() {
       if (!res.ok) throw new Error(`failed to load ${file}`);
       add_face(file, new Uint8Array(await res.arrayBuffer()));
     })
-  );
-  faces.catch(() => (faces = undefined));
+  ).catch(() => {
+    faces = undefined;
+    throw new Error("failed to load the look-alike fonts");
+  });
   return faces;
 }
 
@@ -43,7 +51,7 @@ const jobs = {
 
 onmessage = async ({ data: { id, job, args } }) => {
   try {
-    await ready;
+    await load();
     const result = await jobs[job](args);
     postMessage({ id, result }, result.bytes ? [result.bytes.buffer] : []);
   } catch (e) {

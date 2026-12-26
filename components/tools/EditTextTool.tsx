@@ -10,8 +10,8 @@ import { Note } from "@/components/ui";
 import { fileId, type DocInfo } from "@/lib/files";
 import { loadPdfjs } from "@/lib/pdf";
 import { bytesOf, engine } from "@/lib/engine";
-import { pdfText, warmPdfText } from "@/lib/pdf-text";
-import { Say } from "@/lib/say";
+import { pdfText } from "@/lib/pdf-text";
+import { explain, Say } from "@/lib/say";
 import { openDoc } from "@/lib/doc";
 import { tool } from "@/lib/tools";
 
@@ -72,7 +72,8 @@ async function readLines(file: File, page: number, [w, h]: [number, number]): Pr
   let lines;
   try {
     lines = await pdfText("lines", { bytes: await bytesOf(file), page });
-  } catch {
+  } catch (e) {
+    if (notLoaded(e)) throw e;
     return { runs: seen, fixed: 0 }; // the older way still works on this file
   }
   const runs: Run[] = [];
@@ -90,6 +91,9 @@ async function readLines(file: File, page: number, [w, h]: [number, number]): Pr
   }
   return { runs, fixed };
 }
+
+/** The connection dropped: that says nothing about the PDF, so it is no reason for the older way. */
+const notLoaded = (e: unknown) => /^failed to load/.test((e as Error).message);
 
 /** The engine's reason, out of the JSON it wraps around a failed edit. */
 function refusal(e: unknown): string {
@@ -116,19 +120,25 @@ function EditText({ file, info }: { file: File; info: DocInfo }) {
   const [at, setAt] = useState(picked ? picked.page - 1 : (edits[0]?.run.page ?? 0));
   const [runs, setRuns] = useState<Run[] | null>(null);
   const [fixed, setFixed] = useState(0);
+  const [error, setError] = useState("");
+  const [tries, setTries] = useState(0);
 
   useEffect(() => {
     let live = true;
     setRuns(null);
-    void readLines(file, at, info.sizes[at]).then((r) => {
-      if (!live) return;
-      setRuns(r.runs);
-      setFixed(r.fixed);
-    });
+    setError("");
+    readLines(file, at, info.sizes[at]).then(
+      (r) => {
+        if (!live) return;
+        setRuns(r.runs);
+        setFixed(r.fixed);
+      },
+      (e) => live && setError(explain(e))
+    );
     return () => {
       live = false;
     };
-  }, [file, at, info]);
+  }, [file, at, info, tries]);
 
   useEffect(() => {
     if (!picked || !runs || at !== picked.page - 1) return;
@@ -161,6 +171,7 @@ function EditText({ file, info }: { file: File; info: DocInfo }) {
           }
         } catch (e) {
           ctx.signal.throwIfAborted();
+          if (notLoaded(e)) throw e;
           const missing = /^(.*) isn't in this text's font/.exec(refusal(e))?.[1].replace(/^invalid_argument: /, "");
           if (missing) throw new Say(`No font here has ${missing}. Use other letters.`);
         }
@@ -224,10 +235,17 @@ function EditText({ file, info }: { file: File; info: DocInfo }) {
           }
         </OnePage>
       }
-      act={<Act job={job} label={edits.length ? `Change ${edits.length} ${edits.length === 1 ? "line" : "lines"}` : "Change the text"} disabled={!edits.length} why="Click a line and type." onRun={run} />}
+      act={<Act job={job} label={edits.length ? `Change ${edits.length} ${edits.length === 1 ? "line" : "lines"}` : "Change the text"} disabled={!edits.length} why={error ? undefined : "Click a line and type."} onRun={run} />}
     >
       <PanelHead slug="edit-text" />
-      {runs?.length === 0 ? (
+      {error ? (
+        <>
+          <Note>{error}</Note>
+          <button className="btn w-fit" onClick={() => setTries(tries + 1)}>
+            Try again
+          </button>
+        </>
+      ) : runs?.length === 0 ? (
         <>
           <Note>This page has no text to change: it is a picture.</Note>
           <ToolRow card tool={tool("ocr")} />
