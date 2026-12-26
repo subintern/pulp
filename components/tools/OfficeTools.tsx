@@ -12,6 +12,20 @@ import { engine, type JobContext } from "@/lib/engine";
 import { Say } from "@/lib/say";
 import { loadDocxPreview, loadXLSX, pagesToPdf } from "@/lib/office";
 
+interface Sheet {
+  rows: string[][];
+  /** what the visitor has to know about the rows */
+  notes: string[];
+}
+
+/** Without the rows and columns that hold nothing. */
+function filled(rows: string[][]): string[][] {
+  const used = new Set<number>();
+  for (const r of rows) r?.forEach((c, j) => c.trim() && used.add(j));
+  const cols = [...used].sort((a, b) => a - b);
+  return rows.filter((r) => r.some((c) => c.trim())).map((r) => cols.map((j) => r[j] ?? ""));
+}
+
 /** Quotes, escaped quotes and line breaks inside fields, as spreadsheets write them. */
 function parseCsv(text: string): string[][] {
   const rows: string[][] = [];
@@ -19,6 +33,9 @@ function parseCsv(text: string): string[][] {
   let field = "";
   let quoted = false;
   const s = text.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+  // Excel writes semicolons where the comma is the decimal sign
+  const first = /^.*[,;\t].*$/m.exec(s)?.[0].replace(/"[^"]*"/g, "") ?? "";
+  const [mark] = ["\t", ";", ","].map((m) => [m, first.split(m).length] as const).reduce((a, b) => (b[1] > a[1] ? b : a));
   for (let i = 0; i < s.length; i++) {
     const c = s[i];
     if (quoted) {
@@ -28,8 +45,8 @@ function parseCsv(text: string): string[][] {
           i++;
         } else quoted = false;
       } else field += c;
-    } else if (c === '"') quoted = true;
-    else if (c === ",") {
+    } else if (c === '"' && !field.trim()) quoted = true; // later in a field it is an inch mark
+    else if (c === mark) {
       row.push(field);
       field = "";
     } else if (c === "\n") {
@@ -43,29 +60,70 @@ function parseCsv(text: string): string[][] {
     row.push(field);
     rows.push(row);
   }
-  return rows.filter((r) => r.some((c) => c.trim() !== ""));
+  return filled(rows);
 }
 
-async function excelRows(file: File): Promise<{ sheet: string; rows: string[][] }> {
+async function csvRows(file: File): Promise<Sheet> {
+  const bytes = await file.arrayBuffer();
+  const [a, b] = new Uint8Array(bytes);
+  if (a === 0xff && b === 0xfe) return { rows: parseCsv(new TextDecoder("utf-16le").decode(bytes)), notes: [] };
+  try {
+    return { rows: parseCsv(new TextDecoder("utf-8", { fatal: true }).decode(bytes)), notes: [] };
+  } catch {
+    // what Excel on Windows saves as plain "CSV"
+    return { rows: parseCsv(new TextDecoder("windows-1252").decode(bytes)), notes: ["This file does not say how its letters are stored. Check names with accents."] };
+  }
+}
+
+/** The first sheet as Excel shows it, without what is hidden there. */
+async function excelRows(file: File): Promise<Sheet> {
   const XLSX = await loadXLSX();
-  const book = XLSX.read(await file.arrayBuffer(), { type: "array" });
-  const sheet = book.SheetNames[0];
-  const rows = XLSX.utils.sheet_to_json(book.Sheets[sheet], { header: 1, blankrows: false, defval: "" }) as unknown[][];
-  return { sheet, rows: rows.map((r) => r.map((c) => (c == null ? "" : String(c)))) };
+  const bytes = await file.arrayBuffer();
+  const book = (() => {
+    try {
+      return XLSX.read(bytes, { type: "array", cellStyles: true, dateNF: "dd mmm yyyy" });
+    } catch (e) {
+      throw /password|encrypt/i.test((e as Error).message) ? new Say("This Excel file has a password. Save a copy without one and add that.") : e;
+    }
+  })();
+  const names: string[] = book.SheetNames;
+  const name = names.find((_, i) => !book.Workbook?.Sheets?.[i]?.Hidden) ?? names[0];
+  const sheet = book.Sheets[name];
+  const rows: string[][] = [];
+  let hidden = false;
+  let unsolved = 0;
+  for (const key of Object.keys(sheet)) {
+    if (key.startsWith("!")) continue;
+    const { r, c } = XLSX.utils.decode_cell(key);
+    if (sheet["!rows"]?.[r]?.hidden || sheet["!cols"]?.[c]?.hidden) {
+      hidden = true;
+      continue;
+    }
+    const cell = sheet[key];
+    const open = cell.f !== undefined && cell.v === undefined;
+    if (open) unsolved++;
+    (rows[r] ??= [])[c] = open ? "?" : String(XLSX.utils.format_cell(cell) ?? "").trim();
+  }
+  const notes = [];
+  if (names.length > 1) notes.push(`Only the sheet “${name}” is printed.`);
+  if (hidden) notes.push("Hidden rows and columns are left out.");
+  if (unsolved) notes.push(`A ? stands in ${unsolved === 1 ? "one cell" : `${unsolved} cells`} where the file has a formula without its result. Open the file in Excel, save it and add it again.`);
+  return { rows: filled(rows), notes };
 }
 
 export function CsvToPdfTool() {
-  return <Workspace slug="csv-to-pdf">{({ file }) => <Table key={file.name + file.size} slug="csv-to-pdf" file={file} read={async () => parseCsv(await file.text())} />}</Workspace>;
+  return <Workspace slug="csv-to-pdf">{({ file }) => <Table key={file.name + file.size} slug="csv-to-pdf" file={file} read={() => csvRows(file)} />}</Workspace>;
 }
 
 export function ExcelToPdfTool() {
-  return <Workspace slug="excel-to-pdf">{({ file }) => <Table key={file.name + file.size} slug="excel-to-pdf" file={file} read={async () => (await excelRows(file)).rows} />}</Workspace>;
+  return <Workspace slug="excel-to-pdf">{({ file }) => <Table key={file.name + file.size} slug="excel-to-pdf" file={file} read={() => excelRows(file)} />}</Workspace>;
 }
 
-function Table({ slug, file, read }: { slug: "csv-to-pdf" | "excel-to-pdf"; file: File; read: () => Promise<string[][]> }) {
+function Table({ slug, file, read }: { slug: "csv-to-pdf" | "excel-to-pdf"; file: File; read: () => Promise<Sheet> }) {
   const desk = useDesk();
   const job = useJob();
-  const [rows, setRows] = useState<string[][] | null>(null);
+  const [sheet, setSheet] = useState<Sheet | null>(null);
+  const rows = sheet?.rows;
   const { start } = job;
 
   useEffect(() => {
@@ -73,8 +131,9 @@ function Table({ slug, file, read }: { slug: "csv-to-pdf" | "excel-to-pdf"; file
       ctx.progress("Reading the table");
       const all = await read();
       ctx.signal.throwIfAborted();
-      if (!all.length) throw new Say(slug === "csv-to-pdf" ? "This CSV has no rows." : "The first sheet is empty.");
-      setRows(all);
+      if (!all.rows.length) throw new Say(slug === "csv-to-pdf" ? "This CSV has no rows." : "The first sheet is empty.");
+      if (all.rows.some((r) => r.some((c) => c.includes("₹")))) all.notes.push("₹ is printed as Rs, because the built-in font does not have it.");
+      setSheet(all);
     });
     // read once per file: the parent keys this component on it
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -113,10 +172,9 @@ function Table({ slug, file, read }: { slug: "csv-to-pdf" | "excel-to-pdf"; file
       act={<Act job={job} label="Make the PDF" disabled={!rows} onRun={run} />}
     >
       <PanelHead slug={slug} />
-      {rows && (
+      {sheet && (
         <Note>
-          {rows.length} rows, {Math.max(...rows.map((r) => r.length))} columns, on sideways A4 with the first row repeated on every page.
-          {slug === "excel-to-pdf" && " Only the first sheet is printed."}
+          {[`${sheet.rows.length} rows, ${sheet.rows[0].length} columns, on sideways A4 with the first row repeated on every page.`, ...sheet.notes].join(" ")}
         </Note>
       )}
     </Layout>
