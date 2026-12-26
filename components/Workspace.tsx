@@ -2,7 +2,7 @@
 
 import { Fragment, useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import Bot from "./Bot";
-import { useDesk, useInfo, saveName, type Done } from "./Desk";
+import { isMarked, useDesk, useInfo, saveName, type Done } from "./Desk";
 import { Drop } from "./Drop";
 import { Finder, ToolRow } from "./Finder";
 import { Empty, Pages } from "./Pages";
@@ -206,6 +206,8 @@ export function Workspace({ slug, children }: { slug: string; children: (r: Read
 
   if (!file || arrival) return <ToolFront slug={slug} />;
   if (done && done.slug === slug) return <Result key={done.title + file.size} done={done} />;
+  const marked = slug === "redact" ? undefined : (t.many ? desk.files : [file]).find(isMarked);
+  if (marked) return <Marked slug={slug} file={marked} />;
   const kind = kindOf(file);
   if (!t.accepts.includes(kind)) return <Mismatch slug={slug} kind={kind} />;
   if (kind === "pdf" && info && (info.locked ? !NEEDS_NO_PASSWORD.has(slug) : info.restricted && !t.opensLocked)) return <Locked slug={slug} info={info} />;
@@ -230,7 +232,33 @@ export const OPENS_EMPTY = new Set(["create", "share"]);
 /** The frame for those: a result when there is one, otherwise the tool itself. */
 export function OpenWorkspace({ slug, children }: { slug: string; children: (file: File | null) => ReactNode }) {
   const { file, done } = useDesk();
-  return done?.slug === slug ? <Result done={done} /> : <Fragment key={slug === "share" && file ? fileId(file) : slug}>{children(file)}</Fragment>;
+  if (done?.slug === slug) return <Result done={done} />;
+  if (slug === "share" && file && isMarked(file)) return <Marked slug={slug} file={file} />;
+  return <Fragment key={slug === "share" && file ? fileId(file) : slug}>{children(file)}</Fragment>;
+}
+
+/** Marked places are not black in the file yet, so no other tool works on it. */
+function Marked({ slug, file }: { slug: string; file: File }) {
+  const desk = useDesk();
+  const show = async () => {
+    await desk.setActive(desk.files.indexOf(file));
+    await desk.go("redact");
+  };
+  return (
+    <Layout
+      stage={<Pages file={file} />}
+      act={
+        <div className="act">
+          <button className="btn-primary" onClick={() => void show()}>
+            Show the marks
+          </button>
+        </div>
+      }
+    >
+      <PanelHead slug={slug} />
+      <Note>Places in {file.name} are marked, but not black yet. Black them out or take the marks off, then carry on here.</Note>
+    </Layout>
+  );
 }
 
 const WANTS: Record<string, string> = { pdf: "a PDF", image: "a photo", word: "a Word file", excel: "an Excel file", csv: "a CSV file", other: "any file" };

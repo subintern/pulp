@@ -20,6 +20,7 @@ import { download } from "@/lib/pdf";
 import { keep, moving, restoreKept } from "@/lib/keep";
 import { ACCEPT, baseName, fileId, kindOf, type DocInfo } from "@/lib/files";
 import { explain, notLoaded } from "@/lib/say";
+import { waitsForBlack } from "@/lib/marks";
 import type { Hit } from "@/lib/text";
 import { TOOLS } from "@/lib/tools";
 
@@ -320,7 +321,7 @@ export function Desk({ children }: { children: ReactNode }) {
   }, [pending]);
   const isUnsaved = (i: number) => {
     const d = table.docs[i];
-    return !!d && ((d.edits.length > 0 && d.saved !== d.file) || (i === table.active && pending.current !== null));
+    return !!d && ((d.edits.length > 0 && d.saved !== d.file) || (i === table.active && pending.current !== null) || isMarked(d.file));
   };
   const close = (i: number) => {
     const d = table.docs[i];
@@ -331,8 +332,19 @@ export function Desk({ children }: { children: ReactNode }) {
   };
 
   const save = useCallback(async () => {
+    const marked = live.current.file;
     const kept = await settle();
     if (kept === false) return;
+    if (marked && isMarked(marked)) {
+      // marked, but Black out is not open to burn it in, as after the browser's Back
+      setDone(null);
+      toast("Not saved: the marked places are not black yet. Black them out, or take the marks off.");
+      if (live.current.slug !== "redact") {
+        moving(true);
+        router.push("/redact");
+      }
+      return;
+    }
     const { table: t, file: f, slug } = live.current;
     const out = kept ?? f;
     if (!out) return;
@@ -342,7 +354,7 @@ export function Desk({ children }: { children: ReactNode }) {
     setTable((old) => ({ ...old, docs: old.docs.map((d) => (d.file === out ? { ...d, saved: out } : d)) }));
     toast(`Saved ${name}`);
     return out;
-  }, [toast, settle]);
+  }, [router, toast, settle]);
 
   const go = useCallback(
     async (to: string, then?: string) => {
@@ -638,6 +650,9 @@ export function useInfo(file: File | null): DocInfo | null {
 }
 
 const kept = new Map<string, unknown>();
+
+/** Has places marked to be blacked out that are not black in the file yet. */
+export const isMarked = (file: File) => waitsForBlack(kept, file);
 
 /** Like useState, but a tool finds its settings again after undo or a detour. */
 export function useKept<T>(key: string, initial: T): [T, (v: T | ((old: T) => T)) => void] {
