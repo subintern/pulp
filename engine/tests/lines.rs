@@ -81,6 +81,10 @@ fn a_line_that_would_run_into_the_next_words_is_refused() {
     let row = pdf("BT /F1 9 Tf 1 0 0 1 50 200 Tm (Rent) Tj 1 0 0 1 90 200 Tm (4,500.00) Tj ET", "", &[]);
     assert!(change(&row, &[("Rent", "Rent and water")]).err().unwrap().contains("runs into “4,500.00”"));
     assert_eq!(texts(&change(&row, &[("Rent", "Lease")]).unwrap().bytes), ["Lease", "4,500.00"]);
+    let edge = pdf("BT /F1 12 Tf 320 200 Td (Rent) Tj 0 -25 Td (Other) Tj ET", "/CropBox [0 0 355 300]", &[]);
+    assert!(change(&edge, &[("Rent", "Rent and water"), ("Other", "Paid")]).err().unwrap().contains("off the page"));
+    let next = pdf("BT /F1 9 Tf 1 0 0 1 50 200 Tm (10.00) Tj 1 0 0 1 82 200 Tm (18%) Tj ET", "", &[]);
+    assert!(change(&next, &[("10.00 18%", "1000000.00 18%")]).err().unwrap().contains("runs into"));
 }
 
 #[test]
@@ -92,6 +96,9 @@ fn the_copied_text_goes_with_the_old_words_and_the_rest_is_named() {
     );
     let done = change(&tagged, &[("Offer for Asha Rao", "Offer for Meera Iyer")]).unwrap();
     assert_eq!(done.report["left"], serde_json::json!(["Asha Rao"]));
+    let partial = pdf("BT /F1 9 Tf 50 200 Td (Offer for Asha Rao) Tj ET", "/Annots [7 0 R]", &["<< /Type /Annot /Subtype /Text /Contents (Rao) /Rect [1 2 3 4] >>"]);
+    let done = change(&partial, &[("Offer for Asha Rao", "Offer for Meera Iyer")]).unwrap();
+    assert_eq!(done.report["left"], serde_json::json!(["Rao"]));
     let hidden = pdf("BT /F1 9 Tf 3 Tr 50 200 Td (Behind) Tj 0 Tr 0 -20 Td (In front) Tj ET", "", &[]);
     assert_eq!(lines(&hidden).iter().map(|l| l["hidden"].as_bool().unwrap()).collect::<Vec<_>>(), [true, false]);
 }

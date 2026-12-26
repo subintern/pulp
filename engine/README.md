@@ -9,8 +9,7 @@ real text of a PDF in its own font. Only "Change the text" loads it.
 - `worker.js` runs it in the browser. `lib/pdf-text.ts` calls the worker.
 - `crates.txt` lists every crate in the build with its licence. All are permissive; where a crate
   offers a choice, pulp takes the permissive one (self_cell: Apache-2.0).
-- When it refuses a file, pulp falls back to its older way, covering text with white, and tells the
-  visitor.
+- When the engine refuses an edit, pulp leaves the file unchanged.
 
 Size: 7.5 MB unpacked, 2.7 MB with gzip, 2.0 MB with brotli. The look-alike fonts in `faces/` (1.6 MB)
 are fetched only when an edit needs a letter the file's own font lacks.

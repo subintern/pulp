@@ -69,7 +69,7 @@ Worth knowing before you trust it with something important:
 
 - **`encrypt` is RC4-128** (the PDF spec's standard r3 handler). It deters casual opening; it is not protection against a determined attacker.
 - **Three CLI commands need local executables:** `compress` needs Ghostscript, `ocr` needs Tesseract, and `word-to-pdf` needs LibreOffice. Every other command ships in the Bun package/binary.
-- **`pulp edit-text` (CLI) is an overlay edit**: it covers the old words with white, so they stay in the file. The web tool changes the text itself and only falls back to an overlay, with a note, when it can't.
+- **`edit-text` changes the text on the page.** The old words can still appear in properties, bookmarks and notes. Use `redact` to remove sensitive information.
 - **`redact` removes what is under a box.** The web tool and the CLI turn every page into a picture with the boxes in it, and check that the new file holds nothing else. Its text can't be selected afterwards. Words beside a box keep their places, so the gap still tells roughly how long the covered words are.
 - **`share` stays web-only** because it is an interactive WebRTC session between two people, not a file transformation.
 

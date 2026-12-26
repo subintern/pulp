@@ -522,35 +522,40 @@ export function Desk({ children }: { children: ReactNode }) {
   // The bytes come straight to this browser. After # the address does not reach pulp's own server.
   useEffect(() => {
     let stop: AbortController | undefined;
-    const hashed = () => new URLSearchParams(location.hash.slice(1)).get("src");
-    const take = (src: string | null) => {
+    const take = (initial = false) => {
+      const address = new URL(location.href);
+      const hash = new URLSearchParams(address.hash.slice(1)).get("src");
+      const src = hash ?? (initial ? address.searchParams.get("src") : null);
+      if (src === null) return;
+      // Remove even a failed or rejected handoff before it can remain in history.
+      address.searchParams.delete("src");
+      if (hash !== null) address.hash = "";
+      history.replaceState(history.state, "", address);
+      stop?.abort();
       if (!src || !/^https:\/\//i.test(src)) return;
       const leaf = src.split(/[?#]/)[0].split("/").pop() || "file";
       let name = leaf;
       try { name = decodeURIComponent(leaf); } catch { /* a literal percent in a filename */ }
       name = name.replace(/[\\/]/g, "_");
-      stop?.abort();
       const { signal } = (stop = new AbortController());
       fetch(src, { signal, referrerPolicy: "no-referrer", cache: "no-store" })
         .then(async (res) => {
           if (!res.ok) throw new Error(String(res.status));
           const blob = await res.blob();
           signal.throwIfAborted();
-          const address = new URL(location.href);
-          address.searchParams.delete("src");
-          if (hashed() !== null) address.hash = "";
-          history.replaceState(history.state, "", address);
           await open([new File([blob], name, { type: blob.type })]);
         })
         .catch((e) => {
           if (e.name !== "AbortError") toast(`Couldn’t fetch ${name}. Download it and drop it here.`);
         });
     };
-    take(hashed() ?? new URLSearchParams(location.search).get("src"));
+    let live = true;
+    queueMicrotask(() => { if (live) take(true); }); // skip React’s discarded first mount
     // where pulp is open already, an address that differs only after # loads no page
-    const again = () => take(hashed());
+    const again = () => take();
     addEventListener("hashchange", again);
     return () => {
+      live = false;
       removeEventListener("hashchange", again);
       stop?.abort();
     };

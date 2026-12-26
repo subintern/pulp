@@ -9,9 +9,9 @@ import { Act, Layout, PanelHead, useJob, Workspace } from "@/components/Workspac
 import { Note } from "@/components/ui";
 import { fileId, type DocInfo } from "@/lib/files";
 import { loadPdfjs } from "@/lib/pdf";
-import { bytesOf, engine } from "@/lib/engine";
-import { pdfText, type TextLine } from "@/lib/pdf-text";
-import { explain, Say } from "@/lib/say";
+import { bytesOf } from "@/lib/engine";
+import { pdfText } from "@/lib/pdf-text";
+import { explain, notLoaded, Say } from "@/lib/say";
 import { openDoc } from "@/lib/doc";
 import { tool } from "@/lib/tools";
 
@@ -24,10 +24,7 @@ interface Run {
   size: number;
   /** the page's own font as pdf.js loaded it, for typing */
   family: string;
-  /** the line for the text engine; without it only the older way can change this text */
-  line?: number;
-  /** start of the line in PDF points and the degrees it runs at, for the older way */
-  old: { x: number; y: number; angle: number; size: number; width: number; font: "sans" | "serif" | "mono" };
+  line: number;
 }
 
 export function EditTextTool() {
@@ -35,32 +32,30 @@ export function EditTextTool() {
 }
 
 /** The lines pdf.js sees. PDFs often store one line in pieces; they are joined here. */
-async function readRuns(file: File, page: number): Promise<Run[]> {
+async function readRuns(file: File, page: number) {
   const pdfjs = await loadPdfjs();
   const pg = await (await openDoc(file)).getPage(page + 1);
   const vp = pg.getViewport({ scale: 1 });
   const { items, styles } = await pg.getTextContent();
-  const runs: Run[] = [];
-  for (const [i, it] of items.entries()) {
+  const runs: (Pick<Run, "box" | "family" | "size"> & { x: number; y: number; width: number })[] = [];
+  for (const it of items) {
     if (!("str" in it) || !it.str.trim()) continue;
     const t = it.transform as number[];
     const size = Math.hypot(t[0], t[1]);
     const generic = styles[it.fontName]?.fontFamily ?? "sans-serif";
     const last = runs.at(-1);
-    const gap = last ? t[4] - (last.old.x + last.old.width) : 0;
-    if (last && t[1] === 0 && Math.abs(last.old.y - t[5]) < 0.5 && Math.abs(last.size - size) < 0.1 && gap > -size * 0.3 && gap < size * 1.2) {
-      last.text += (gap > size * 0.15 && !last.text.endsWith(" ") && !it.str.startsWith(" ") ? " " : "") + it.str;
-      last.old.width = t[4] + it.width - last.old.x;
-      last.box.width = last.old.width / vp.width;
+    const gap = last ? t[4] - (last.x + last.width) : 0;
+    if (last && t[1] === 0 && Math.abs(last.y - t[5]) < 0.5 && Math.abs(last.size - size) < 0.1 && gap > -size * 0.3 && gap < size * 1.2) {
+      last.width = t[4] + it.width - last.x;
+      last.box.width = last.width * pg.userUnit / vp.width;
       continue;
     }
     const d = pdfjs.Util.transform(vp.transform, t) as number[];
     const height = Math.hypot(d[2], d[3]);
     runs.push({
-      id: `${page}:${i}`, page, text: it.str, size,
-      box: { left: d[4] / vp.width, top: (d[5] - height) / vp.height, width: it.width / vp.width, height: (height * 1.22) / vp.height },
+      x: t[4], y: t[5], width: it.width, size,
+      box: { left: d[4] / vp.width, top: (d[5] - height) / vp.height, width: it.width * pg.userUnit / vp.width, height: (height * 1.22) / vp.height },
       family: `"${it.fontName}", ${generic}`,
-      old: { x: t[4], y: t[5], angle: (Math.atan2(t[1], t[0]) * 180) / Math.PI, size, width: it.width, font: generic === "monospace" ? "mono" : generic === "serif" ? "serif" : "sans" },
     });
   }
   return runs;
@@ -77,13 +72,7 @@ interface PageLines {
 /** The same lines, tied to the text engine's where it knows them. */
 async function readLines(file: File, page: number, [w, h]: [number, number]): Promise<PageLines> {
   const seen = await readRuns(file, page);
-  let lines: TextLine[];
-  try {
-    lines = await pdfText("lines", { bytes: await bytesOf(file), page });
-  } catch (e) {
-    if (notLoaded(e)) throw e;
-    return { runs: seen, all: true, behind: false }; // the older way still works on this file
-  }
+  const lines = await pdfText("lines", { bytes: await bytesOf(file), page });
   // the first visit after an update can still get the engine from the old cache (public/sw.js); that one loses words
   if (lines.some((l) => l.hidden === undefined)) throw new Say("pulp was just updated. Reload this page once.");
   const runs: Run[] = [];
@@ -93,7 +82,7 @@ async function readLines(file: File, page: number, [w, h]: [number, number]): Pr
     const box = { left: x0 / w, top: y0 / h, width: (x1 - x0) / w, height: (y1 - y0) / h };
     const middle = box.top + box.height / 2;
     const twin = seen.find((r) => middle > r.box.top && middle < r.box.top + r.box.height && Math.abs(r.box.left - box.left) < 0.02);
-    if (twin) runs.push({ ...twin, id: `${page}:line${l.id}`, text: l.text.trimEnd(), box, size: l.size, line: l.id });
+    if (twin) runs.push({ family: twin.family, page, id: `${page}:line${l.id}`, text: l.text.trimEnd(), box, size: l.size, line: l.id });
   }
   // the engine does not list text in nested drawings
   const listed = seen.every(({ box: b }) => {
@@ -102,9 +91,6 @@ async function readLines(file: File, page: number, [w, h]: [number, number]): Pr
   });
   return { runs, all: listed && runs.length === lines.length, behind: listed && lines.length > 0 && lines.every((l) => l.hidden) };
 }
-
-/** The connection dropped: that says nothing about the PDF, so it is no reason for the older way. */
-const notLoaded = (e: unknown) => /^failed to load/.test((e as Error).message);
 
 /** The engine's reason, out of the JSON it wraps around a failed edit. */
 function refusal(e: unknown): string {
@@ -164,42 +150,35 @@ function EditText({ file, info }: { file: File; info: DocInfo }) {
     await job.start(async (ctx) => {
       const bytes = await bytesOf(file);
       ctx.progress("Changing the text");
-      let next: Uint8Array | null = null;
-      let covered = false;
+      let done;
+      try {
+        done = await pdfText("edit", { bytes, edits: edits.map((e) => ({ page: e.run.page, index: e.run.line, text: e.text })) }, ctx.signal);
+      } catch (e) {
+        ctx.signal.throwIfAborted();
+        if (notLoaded(e)) throw e;
+        const why = refusal(e);
+        const missing = /^(.*) isn't in this text's font/.exec(why)?.[1].replace(/^invalid_argument: /, "");
+        if (missing) throw new Say(`No font here has ${missing}. Use other letters.`);
+        const misspelt = /^(.*) would be misspelt$/.exec(why)?.[1];
+        if (misspelt) throw new Say(`pulp can’t join ${misspelt} with the letters beside it yet. Use other letters.`);
+        const beside = /^runs into (.*)$/.exec(why)?.[1];
+        if (beside) throw new Say(`The new text is too long: it would cover ${beside}. Make it shorter.`);
+        if (why.includes("off the page")) throw new Say("The new text would go off the page. Make it shorter.");
+        throw new Say("pulp couldn’t change those lines safely. Your PDF is unchanged.");
+      }
+      const other = done.report.edits.flatMap((e) => e.otherFonts);
       let note = "";
-      if (edits.every((e) => e.run.line !== undefined)) {
-        try {
-          const done = await pdfText("edit", { bytes, edits: edits.map((e) => ({ page: e.run.page, index: e.run.line!, text: e.text })) }, ctx.signal);
-          next = done.bytes;
-          const other = done.report.edits.flatMap((e) => e.otherFonts);
-          if (other.length) {
-            const letters = [...new Set(other.flatMap((o) => [...o.chars]))].filter((c) => c.trim());
-            note = `The PDF’s own font has no ${letters.slice(0, 8).map((c) => `“${c}”`).join(", ")}${letters.length > 8 ? " and others" : ""}, so a look-alike, ${[...new Set(other.map((o) => o.font))].join(" and ")}, was used for ${letters.length === 1 ? "it" : "those"}.`;
-          }
-          const { left } = done.report;
-          if (left.length) {
-            note += `${note && " "}${left.map((w) => `“${w}”`).join(", ")} ${left.length === 1 ? "is" : "are"} still in the file, outside the words on its pages: in its title, a bookmark, a note or a similar place.`;
-          }
-        } catch (e) {
-          ctx.signal.throwIfAborted();
-          if (notLoaded(e)) throw e;
-          const why = refusal(e);
-          const missing = /^(.*) isn't in this text's font/.exec(why)?.[1].replace(/^invalid_argument: /, "");
-          if (missing) throw new Say(`No font here has ${missing}. Use other letters.`);
-          const misspelt = /^(.*) would be misspelt$/.exec(why)?.[1];
-          if (misspelt) throw new Say(`pulp can’t join ${misspelt} with the letters beside it yet. Use other letters.`);
-          const beside = /^runs into (.*)$/.exec(why)?.[1];
-          if (beside) throw new Say(`The new text is too long: it would cover ${beside}. Make it shorter.`);
-        }
+      if (other.length) {
+        const letters = [...new Set(other.flatMap((o) => [...o.chars]))].filter((c) => c.trim());
+        note = `The PDF’s own font has no ${letters.slice(0, 8).map((c) => `“${c}”`).join(", ")}${letters.length > 8 ? " and others" : ""}, so a look-alike, ${[...new Set(other.map((o) => o.font))].join(" and ")}, was used for ${letters.length === 1 ? "it" : "those"}.`;
       }
-      if (!next) {
-        next = await engine("retype", { bytes, edits: edits.map(({ run: r, text }) => ({ page: r.page, ...r.old, text })) }, ctx.signal);
-        covered = true;
-        note = "pulp could not change the text itself in this PDF, so it covered the old words with white and printed the new ones on top. The old words are still inside the file. To take them out, black them out.";
+      const { left } = done.report;
+      if (left.length) {
+        note += `${note && " "}pulp also found ${left.map((w) => `“${w}”`).join(", ")} elsewhere in the PDF. Check its properties, bookmarks and notes before sharing.`;
       }
-      const result = new File([next as BlobPart], file.name, { type: "application/pdf" });
+      const result = new File([done.bytes as BlobPart], file.name, { type: "application/pdf" });
       desk.commit(result, { slug: "edit-text", edit: "edit-text", title: `${edits.length} ${edits.length === 1 ? "line" : "lines"} changed`, note: note || undefined });
-      if (!covered) made = result; // that the old words are still inside has to be read before the file goes anywhere
+      if (!left.length) made = result; // show the warning before saving or switching tools
     });
     return made;
   };
@@ -232,6 +211,7 @@ function EditText({ file, info }: { file: File; info: DocInfo }) {
                   aria-label={`Text: ${r.text}`}
                   value={now}
                   spellCheck={false}
+                  readOnly={job.running}
                   onChange={(e) => edit(r, e.target.value)}
                   onKeyDown={(e) => {
                     if (e.key === "Enter") e.currentTarget.blur();
@@ -277,7 +257,7 @@ function EditText({ file, info }: { file: File; info: DocInfo }) {
         </Note>
       )}
       {edits.length > 0 && (
-        <button className="btn w-fit" onClick={() => setEdits([])}>
+        <button className="btn w-fit" disabled={job.running} onClick={() => setEdits([])}>
           Put the old text back
         </button>
       )}

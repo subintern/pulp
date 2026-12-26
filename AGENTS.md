@@ -63,8 +63,7 @@ tools keeps the document.
   ends the worker. Throw `Say` for a message already written for the visitor; `explain()`
   translates everything else (both in `lib/say.ts`).
 - `lib/pdf-text.ts` calls the text engine (`public/pdf-text/`, built by `engine/build.sh`, see
-  `engine/README.md`). Only "Change the text" loads it. When it refuses a file the tool falls back to
-  covering the words, and says so.
+  `engine/README.md`). Only "Change the text" loads it in the browser. Refused edits leave the PDF unchanged.
   `/licences` credits everything; add new dependencies there.
 - `lib/doc.ts`: one open pdf.js document per file and a cache of drawn pages, shared by all tools.
 - `lib/files.ts` `suggest()`: which next steps a file gets.
