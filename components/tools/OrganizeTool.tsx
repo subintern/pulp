@@ -8,6 +8,7 @@ import { Pages } from "@/components/Pages";
 import { Note } from "@/components/ui";
 import type { DocInfo } from "@/lib/files";
 import { bytesOf, engine } from "@/lib/engine";
+import { Say } from "@/lib/say";
 
 export function OrganizeTool() {
   return <Workspace slug="organize">{({ file, info }) => (info ? <Organize key={file.name + file.lastModified + file.size} file={file} info={info} /> : <Layout stage={<Pages file={file} />}><PanelHead slug="organize" /></Layout>)}</Workspace>;
@@ -25,23 +26,24 @@ function Organize({ file, info }: { file: File; info: DocInfo }) {
   const moved = kept.some((c, i) => i > 0 && c.page < kept[i - 1].page);
   const changed = gone > 0 || turned > 0 || moved;
 
-  const live = useRef(kept);
-  live.current = kept;
-  const apply = async (signal?: AbortSignal): Promise<File | null> => {
-    const pages = live.current;
-    if (!pages.length) return null;
-    const bytes = await engine("rebuild", { sources: [await bytesOf(file)], pages: pages.map((c) => ({ src: 0, page: c.page - 1, turn: c.turn % 360 })) }, signal);
-    const next = new File([bytes as BlobPart], file.name, { type: "application/pdf" });
-    const what = [gone && `${gone} deleted`, turned && `${turned} turned`, moved && "new order"].filter(Boolean).join(", ");
-    commit(next, { slug: "organize", edit: "organize", title: `${pages.length} ${pages.length === 1 ? "page" : "pages"}: ${what}` });
-    return next;
+  const run = async (): Promise<File | false> => {
+    let made = false as File | false;
+    await job.start(async (ctx) => {
+      if (!kept.length) throw new Say("Keep at least one page.");
+      const bytes = await engine("rebuild", { sources: [await bytesOf(file)], pages: kept.map((c) => ({ src: 0, page: c.page - 1, turn: c.turn % 360 })) }, ctx.signal);
+      const next = new File([bytes as BlobPart], file.name, { type: "application/pdf" });
+      const what = [gone && `${gone} deleted`, turned && `${turned} turned`, moved && "new order"].filter(Boolean).join(", ");
+      commit(next, { slug: "organize", edit: "organize", title: `${kept.length} ${kept.length === 1 ? "page" : "pages"}: ${what}` });
+      made = next;
+    });
+    return made;
   };
 
   // leaving for another tool, or pressing Save, keeps these changes
-  const applyRef = useRef(apply);
-  applyRef.current = apply;
+  const runRef = useRef(run);
+  runRef.current = run;
   useEffect(() => {
-    pending.current = changed ? () => applyRef.current() : null;
+    pending.current = changed ? () => runRef.current() : null;
   }, [changed, pending]);
   useEffect(() => () => void (pending.current = null), [pending]);
 
@@ -57,7 +59,7 @@ function Organize({ file, info }: { file: File; info: DocInfo }) {
           label="Apply changes"
           disabled={!changed || !kept.length}
           why={kept.length ? undefined : "Keep at least one page."}
-          onRun={() => job.start(async (ctx) => void (await apply(ctx.signal)))}
+          onRun={run}
         />
       }
     >

@@ -19,6 +19,7 @@ import Bot from "./Bot";
 import { download } from "@/lib/pdf";
 import { keep, restoreKept } from "@/lib/keep";
 import { ACCEPT, baseName, kindOf, type DocInfo } from "@/lib/files";
+import { explain } from "@/lib/say";
 import type { Hit } from "@/lib/text";
 import { TOOLS } from "@/lib/tools";
 
@@ -187,15 +188,20 @@ export function Desk({ children }: { children: ReactNode }) {
   const toast = useCallback((text: string, action?: ToastState["action"]) => setToast({ id: Date.now(), text, action }), []);
   useEffect(() => {
     if (!toastState) return;
-    const t = setTimeout(() => setToast(null), toastState.action ? 8000 : 2600);
+    const t = setTimeout(() => setToast(null), toastState.action || toastState.text.length > 60 ? 8000 : 2600);
     return () => clearTimeout(t);
   }, [toastState]);
 
   const settle = useCallback(async () => {
-    const kept = await pending.current?.();
-    if (kept !== false) pending.current = null;
-    return kept;
-  }, []);
+    try {
+      const kept = await pending.current?.();
+      if (kept !== false) pending.current = null;
+      return kept;
+    } catch (e) {
+      toast(explain(e));
+      return false;
+    }
+  }, [toast]);
 
   const open = useCallback(
     async (list: File[], from?: { x: number; y: number }) => {
@@ -217,8 +223,10 @@ export function Desk({ children }: { children: ReactNode }) {
       }
       const first = live.current.table.docs.length === 0;
       const stay = (await settle()) === false;
-      setToast(null);
-      if (!stay) setDone(null);
+      if (!stay) {
+        setToast(null);
+        setDone(null);
+      }
       setTable((t) => ({ docs: [...t.docs, ...files.map((f) => ({ file: f, edits: [], past: [] }))], active: stay ? t.active : t.docs.length }));
       if (!first) return;
       // sumi eats the first file while it is really being read
