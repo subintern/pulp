@@ -19,7 +19,7 @@ can never drift on what an op does or what counts as PII.
 ```sh
 pulp --help                       # the whole contract
 pulp inspect report.pdf           # pages, sizes, metadata, encryption, forms
-pulp scan report.pdf              # privacy scan: PII, metadata leaks, hidden text
+pulp scan report.pdf              # privacy scan: PII, metadata leaks, tiny text
 pulp compress big.pdf --level heavy
 pulp ocr scan.pdf --max-parallel 4 # override the default two workers
 ```
@@ -32,7 +32,7 @@ pulp ocr scan.pdf --max-parallel 4 # override the default two workers
 |---|---|
 | `pulp inspect <in.pdf>` | Page count, page sizes, rotation, metadata, encrypted?, has-form?, has-text? |
 | `pulp text <in.pdf> [--page N]` | Extract the text layer. **This is how you read a PDF's contents.** |
-| `pulp scan <in.pdf>` | Privacy scan — PII (Aadhaar, PAN, GST, IFSC, Luhn-checked cards, context-gated bank accounts), metadata leaks, invisible text layers. Findings are severity-ranked `CRITICAL`/`HIGH`/`MEDIUM`. |
+| `pulp scan <in.pdf>` | Privacy scan — PII (Aadhaar, PAN, GST, IFSC, Luhn-checked cards, context-gated bank accounts), metadata leaks, text too small to see. Findings are severity-ranked `CRITICAL`/`HIGH`/`MEDIUM`. **Pages listed as `unread` have next to no text and were not checked**: never call them clean. |
 | `pulp compare <a.pdf> <b.pdf>` | Sentence-level text diff. |
 | `pulp fingerprint <file>` | SHA-256 and SHA-1 for any local file. |
 | `pulp ocr <in.pdf> [--lang eng]` | OCR scanned pages; print text or write with `-o`. Needs local Tesseract. |

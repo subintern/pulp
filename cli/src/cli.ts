@@ -36,7 +36,7 @@ const HELP = `${A.b("pulp")} — local PDF toolkit. Nothing is uploaded.
 ${A.b("read")}   ${A.d("(add --json for machine-readable output)")}
   inspect <in.pdf>                    page count, sizes, metadata, encryption, form fields
   text <in.pdf> [--page N]            extract the text layer
-  scan <in.pdf>                       privacy scan: PII, metadata leaks, hidden text layers
+  scan <in.pdf>                       privacy scan: PII, metadata leaks, text too small to see
   compare <a.pdf> <b.pdf>             sentence-level text diff
   fingerprint <file>                  SHA-256 and SHA-1
   ocr <in.pdf> [--lang eng]           OCR a scanned PDF ${A.d("(needs tesseract)")}
@@ -283,7 +283,7 @@ async function main() {
       const sizes = new Set(info.pageSizes.map((p) => `${p.width}×${p.height}`));
       console.log(`${A.b(basename(input))}  ${info.pages} pages · ${fmt(info.bytes)}`);
       console.log(`  size      ${[...sizes].join(", ")} pt`);
-      console.log(`  text      ${info.hasText ? "yes" : A.y("none — likely a scan (try `pulp scan`)")}`);
+      console.log(`  text      ${info.hasText ? "yes" : A.y("none on page 1 — if it is a scan, try `pulp ocr`")}`);
       console.log(`  encrypted ${info.encrypted ? A.y("yes") : "no"}`);
       console.log(`  form      ${info.hasForm ? "yes" : "no"}`);
       const meta = Object.entries(info.metadata);
