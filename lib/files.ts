@@ -60,6 +60,7 @@ export interface Suggestion {
 export function suggest(files: File[], active: number, info: DocInfo | null): Suggestion[] {
   const kinds = files.map(kindOf);
   const pdfs = kinds.filter((k) => k === "pdf").length;
+  const photos = kinds.filter((k) => k === "image").length;
   const file = files[active];
   const kind = kinds[active];
   if (!file) return [];
@@ -68,7 +69,7 @@ export function suggest(files: File[], active: number, info: DocInfo | null): Su
     if (pdfs === 2 && files.length === 2) next.push({ slug: "compare" });
     return kind === "pdf" ? [...next, { slug: "compress" }, { slug: "organize" }] : next;
   }
-  if (kind === "image") return [{ slug: "images-to-pdf", why: files.length > 1 ? `${files.length} photos` : undefined }, { slug: "scan", why: "for photos of paper" }];
+  if (kind === "image") return [{ slug: "images-to-pdf", why: photos > 1 ? `${photos} photos` : undefined }, { slug: "scan", why: "for photos of paper" }];
   if (kind === "word") return [{ slug: "word-to-pdf" }];
   if (kind === "excel") return [{ slug: "excel-to-pdf" }];
   if (kind === "csv") return [{ slug: "csv-to-pdf" }];
