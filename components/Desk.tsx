@@ -188,8 +188,8 @@ export function Desk({ children }: { children: ReactNode }) {
   const doc = table.docs[table.active] ?? null;
   const file = doc?.file ?? null;
   const files = useMemo(() => table.docs.map((d) => d.file), [table.docs]);
-  const live = useRef({ table, file, slug });
-  live.current = { table, file, slug };
+  const live = useRef({ table, file, slug, busy });
+  live.current = { table, file, slug, busy };
 
   useEffect(() => {
     try { setNightState(localStorage.getItem(NIGHT) === "1"); } catch { /* storage is optional */ }
@@ -239,7 +239,7 @@ export function Desk({ children }: { children: ReactNode }) {
         return;
       }
       const first = live.current.table.docs.length === 0;
-      const stay = (await settle()) === false;
+      const stay = (await settle()) === false || live.current.busy; // moving on would end the running job
       if (!stay) {
         setToast(null);
         setDone(null);
