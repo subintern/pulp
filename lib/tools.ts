@@ -49,7 +49,7 @@ export const TOOLS: Tool[] = [
   { slug: "edit-text", name: "Change the text", about: "Click a line and type over it.", group: "pages", icon: "type", accepts: PDF, words: "edit text typo correct fix change word words write modify type" },
   { slug: "header-footer", name: "Add a header or footer", about: "Print a line of text, the page number or the date on every page.", group: "pages", icon: "panel-top", accepts: PDF, words: "header footer top bottom date title name" },
   { slug: "watermark", name: "Stamp a watermark", about: "Print faint text across every page.", group: "pages", icon: "stamp", accepts: PDF, words: "watermark stamp confidential draft copy overlay logo" },
-  { slug: "crop", name: "Trim the margins", about: "Cut the same strip off every page.", group: "pages", icon: "crop", accepts: PDF, words: "crop trim margin margins border white space edges cut" },
+  { slug: "crop", name: "Trim the margins", about: "Hide the same strip along the edges of every page.", group: "pages", icon: "crop", accepts: PDF, words: "crop trim margin margins border white space edges cut" },
   { slug: "invert", name: "Swap light and dark", about: "Turn black on white into white on black.", group: "pages", icon: "contrast", accepts: PDF, words: "invert dark mode night negative colours colors grayscale greyscale black white" },
 
   { slug: "images-to-pdf", name: "Photos to PDF", about: "Put photos into one PDF, one per page.", group: "convert", icon: "image", accepts: ["image"], many: true, words: "image images photo photos picture pictures jpg jpeg png webp heic iphone screenshot convert to pdf make" },

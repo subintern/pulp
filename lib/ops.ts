@@ -416,7 +416,7 @@ export const OPS: Record<string, Op> = {
   crop: {
     id: "crop",
     label: "crop margins",
-    desc: "trim points off each edge of every page",
+    desc: "hide a strip along each edge of every page, in points",
     defaults: { top: 0, right: 0, bottom: 0, left: 0 },
     run: async (bytes, params) => {
       const { PDFDocument } = await loadPdfLib();
@@ -426,10 +426,12 @@ export const OPS: Record<string, Op> = {
       const bottom = Math.max(0, Number(params.bottom ?? 0));
       const left = Math.max(0, Number(params.left ?? 0));
       for (const page of doc.getPages()) {
-        const { x, y, width, height } = page.getCropBox();
-        const w = Math.max(1, width - left - right);
-        const h = Math.max(1, height - top - bottom);
-        page.setCropBox(x + left, y + bottom, w, h);
+        // the edges are the ones the visitor sees, also on a turned page
+        const { turn, box, w, h } = asShown(page);
+        const [l, t] = [Math.min(left, w - 1), Math.min(top, h - 1)];
+        const a = shownToPage(turn, box, l, t);
+        const b = shownToPage(turn, box, Math.max(l + 1, w - right), Math.max(t + 1, h - bottom));
+        page.setCropBox(Math.min(a.x, b.x), Math.min(a.y, b.y), Math.abs(a.x - b.x), Math.abs(a.y - b.y));
       }
       return doc.save();
     },

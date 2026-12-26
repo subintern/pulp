@@ -10,16 +10,17 @@ import { Pages } from "@/components/Pages";
 import { Act, Layout, PanelHead, useJob, Workspace, type Ready } from "@/components/Workspace";
 import { Movable } from "@/components/Movable";
 import { Field, Note, Segment, Slider, Switch } from "@/components/ui";
+import type { DocInfo } from "@/lib/files";
 import { atFoot, type OpParams, type Spot } from "@/lib/ops";
 import { bytesOf, engine } from "@/lib/engine";
 
 function useOp(slug: string, file: File) {
   const desk = useDesk();
   const job = useJob();
-  const run = (opId: string, params: OpParams, title: string) =>
+  const run = (opId: string, params: OpParams, title: string, note?: string) =>
     job.start(async (ctx) => {
       const bytes = await engine("op", { bytes: await bytesOf(file), opId, params }, ctx.signal);
-      desk.commit(new File([bytes as BlobPart], file.name, { type: "application/pdf" }), { slug, edit: slug, title });
+      desk.commit(new File([bytes as BlobPart], file.name, { type: "application/pdf" }), { slug, edit: slug, title, note });
     });
   return { job, run };
 }
@@ -233,15 +234,18 @@ const EDGES: Edge[] = ["top", "right", "bottom", "left"];
 const mm = (pt: number) => `${Math.round(pt * 0.3528)} mm`;
 
 export function CropTool() {
-  return <Workspace slug="crop">{(r) => <Crop {...r} />}</Workspace>;
+  return <Workspace slug="crop">{({ file, info }) => (info ? <Crop file={file} info={info} /> : <Layout stage={<Pages file={file} />}><PanelHead slug="crop" /></Layout>)}</Workspace>;
 }
 
-function Crop({ file, info }: Ready) {
-  const [trim, setTrim] = useKept<Record<Edge, number>>("crop.trim", { top: 0, right: 0, bottom: 0, left: 0 });
+const HIDDEN = "What you trim is hidden, not removed: others can bring it back.";
+
+function Crop({ file, info }: { file: File; info: DocInfo }) {
+  const [set, setTrim] = useKept<Record<Edge, number>>("crop.trim", { top: 0, right: 0, bottom: 0, left: 0 });
   const [each, setEach] = useKept("crop.each", false);
   const { job, run } = useOp("crop", file);
-  const smallest = info ? Math.min(...info.sizes.map(([w, h]) => Math.min(w, h))) : 600;
-  const max = Math.floor(smallest * 0.4);
+  const max = Math.floor(Math.min(...info.sizes.map(([w, h]) => Math.min(w, h))) * 0.4);
+  // settings kept from a larger file stop where the sliders do
+  const trim: Record<Edge, number> = { top: Math.min(set.top, max), right: Math.min(set.right, max), bottom: Math.min(set.bottom, max), left: Math.min(set.left, max) };
   const any = EDGES.some((e) => trim[e] > 0);
   return (
     <Layout
@@ -263,7 +267,7 @@ function Crop({ file, info }: Ready) {
           )}
         />
       }
-      act={<Act job={job} label="Trim every page" disabled={!any} onRun={() => run("crop", trim, "Margins trimmed")} />}
+      act={<Act job={job} label="Trim every page" disabled={!any} onRun={() => run("crop", trim, "Margins trimmed", HIDDEN)} />}
     >
       <PanelHead slug="crop" />
       {each ? (
@@ -272,6 +276,7 @@ function Crop({ file, info }: Ready) {
         <Slider label="All sides" min={0} max={max} value={trim.top} show={mm} onChange={(v) => setTrim({ top: v, right: v, bottom: v, left: v })} />
       )}
       <Switch label="Set each side" checked={each} onChange={setEach} />
+      <Note>{HIDDEN}</Note>
     </Layout>
   );
 }

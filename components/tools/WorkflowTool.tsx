@@ -32,7 +32,7 @@ function detail(s: WorkflowStep): string {
   if (s.opId === "watermark") return String(p.text);
   if (s.opId === "rotate") return "to the right";
   if (s.opId === "headerFooter") return "page number";
-  if (s.opId === "crop") return "1 cm on every side";
+  if (s.opId === "crop") return "1 cm hidden on every side";
   return "";
 }
 
