@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import Bot from "./Bot";
 import { useDesk, useInfo, saveName, type Done } from "./Desk";
 import { Drop } from "./Drop";
@@ -79,8 +79,17 @@ export function useJob(): Job {
 
 /** The one main button. While it works it turns into progress with a way out. */
 export function Act({ job, label, onRun, disabled, why, extra }: { job: Job; label: string; onRun: () => void; disabled?: boolean; why?: string; extra?: ReactNode }) {
+  const box = useRef<HTMLDivElement>(null);
+  const was = useRef(job.running);
+  useEffect(() => {
+    if (was.current === job.running) return;
+    was.current = job.running;
+    // The pressed button is gone: what stands in its place takes the focus. While it works that is
+    // not Cancel itself, where a second Enter would stop the work.
+    if (document.activeElement === document.body) box.current!.querySelector<HTMLElement>(job.running ? ".job" : "[data-main]")?.focus({ preventScroll: true });
+  }, [job.running]);
   return (
-    <div className="act">
+    <div ref={box} className="act">
       {job.error && (
         <p role="alert" className="mb-3 flex gap-2.5 rounded-2xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-[14.5px] leading-snug">
           <Icon name="triangle-alert" size={19} className="mt-px shrink-0 text-destructive" />
@@ -88,8 +97,15 @@ export function Act({ job, label, onRun, disabled, why, extra }: { job: Job; lab
         </p>
       )}
       {job.running ? (
-        <div className="job" role="progressbar" aria-label={job.label} aria-valuenow={job.done === undefined ? undefined : Math.round(job.done * 100)}>
-          <div className="job-fill" data-unknown={job.done === undefined ? "" : undefined} style={job.done === undefined ? undefined : { transform: `scaleX(${job.done})` }} />
+        <div className="job" role="group" aria-label="Working" tabIndex={-1}>
+          <div
+            className="job-fill"
+            role="progressbar"
+            aria-label={job.label}
+            aria-valuenow={job.done === undefined ? undefined : Math.round(job.done * 100)}
+            data-unknown={job.done === undefined ? "" : undefined}
+            style={job.done === undefined ? undefined : { transform: `scaleX(${job.done})` }}
+          />
           <span>
             {job.label}
             {job.done !== undefined && !/ of \d/.test(job.label) && `, ${Math.round(job.done * 100)}%`}
@@ -134,6 +150,23 @@ export function Layout({ stage, mode = "strip", reading = mode === "strip", chil
   );
 }
 
+/**
+ * The heading of the panel. When a step took away what had the focus, the heading takes it: the
+ * keyboard goes on from here, and a screen reader says where things stand.
+ */
+function Title({ children, result, about }: { children?: string; result?: boolean; about?: string }) {
+  const { file } = useDesk();
+  const ref = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (result || (file && document.activeElement === document.body)) ref.current!.focus({ preventScroll: true });
+  }, [children, file, result]);
+  return (
+    <h1 ref={ref} tabIndex={-1} aria-live="polite" aria-describedby={about} className="font-display text-[23px] font-bold leading-tight tracking-[-0.015em] outline-none">
+      {children}
+    </h1>
+  );
+}
+
 export function PanelHead({ slug, title }: { slug?: string; title?: string }) {
   const { go } = useDesk();
   return (
@@ -143,7 +176,7 @@ export function PanelHead({ slug, title }: { slug?: string; title?: string }) {
           <Icon name="arrow-left" />
         </button>
       )}
-      <h1 className="font-display text-[23px] font-bold leading-tight tracking-[-0.015em]">{title ?? (slug && tool(slug).name)}</h1>
+      <Title>{title ?? (slug && tool(slug).name)}</Title>
     </div>
   );
 }
@@ -309,6 +342,7 @@ function Result({ done }: { done: Done }) {
   const file = desk.file!;
   const info = useInfo(file);
   const [side, setSide] = useState<"before" | "after">("after");
+  const note = useId();
   const out = done.output;
   const name = out?.name ?? saveName(file, desk.edits);
   // a file from another device is neither the open one nor made from it
@@ -366,12 +400,16 @@ function Result({ done }: { done: Done }) {
     >
       <div className="flex items-end gap-4">
         <Bot tint="yellow" size={52} mood="done" />
-        <h1 className="font-display text-[23px] font-bold leading-tight tracking-[-0.015em]" role="status">
+        <Title result about={done.note ? note : undefined}>
           {done.title}
-        </h1>
+        </Title>
       </div>
       {done.sizes && <Sizes before={done.sizes[0]} after={done.sizes[1]} />}
-      {done.note && <Note>{done.note}</Note>}
+      {done.note && (
+        <div id={note}>
+          <Note>{done.note}</Note>
+        </div>
+      )}
       <div className="flex flex-wrap gap-2.5">
         {done.text ? (
           <button className="btn" onClick={async () => {
