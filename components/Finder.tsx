@@ -97,7 +97,8 @@ export function Finder({ wide }: { wide?: boolean }) {
       </p>
 
       {searching ? (
-        <div className={`mt-4 ${wide ? "mx-auto max-w-[560px]" : ""}`}>
+        // the room below lets the last ones scroll out from behind the keyboard of a phone
+        <div className={`mt-4 ${wide ? "mx-auto max-w-[560px]" : "pointer-coarse:pb-[50dvh]"}`}>
           {hits.map((t, i) => (
             <Fragment key={t.slug}>
               {i === found.missing?.at && (
