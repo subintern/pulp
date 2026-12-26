@@ -1,7 +1,8 @@
 // Silent headless equivalents for Pulp tools that do not need page rasterization.
 
 import { basename, extname, join } from "node:path";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { rmSync } from "node:fs";
+import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
 import { rowsToPdf } from "@/lib/table-pdf";
@@ -441,24 +442,34 @@ function libreOfficeBinary(): string {
   throw new MissingLibreOffice();
 }
 
+/**
+ * A folder for programs that only work on files, readable by this user alone. It is gone
+ * afterwards with all that is in it, also when pulp is stopped halfway.
+ */
+export async function inPrivateFolder<T>(work: (dir: string) => Promise<T>): Promise<T> {
+  const dir = await mkdtemp(join(tmpdir(), "pulp-"));
+  const clear = () => rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+  process.on("exit", clear);
+  try {
+    return await work(dir);
+  } finally {
+    process.off("exit", clear);
+    clear();
+  }
+}
+
 export async function wordToPdf(bytes: Uint8Array, filename = "document.docx"): Promise<Uint8Array> {
   const soffice = libreOfficeBinary();
-  const dir = await mkdtemp(join(tmpdir(), "pulp-word-"));
-  const safeName = basename(filename, extname(filename)) + ".docx";
-  const source = join(dir, safeName);
-  const output = join(dir, basename(safeName, ".docx") + ".pdf");
-  try {
+  return await inPrivateFolder(async (dir) => {
+    const safeName = basename(filename, extname(filename)) + ".docx";
+    const source = join(dir, safeName);
     await writeFile(source, bytes);
-    const processResult = Bun.spawnSync(
+    const child = Bun.spawn(
       [soffice, "--headless", "--convert-to", "pdf", "--outdir", dir, source],
-      { stdout: "pipe", stderr: "pipe" }
+      { stdout: "ignore", stderr: "pipe" }
     );
-    if (!processResult.success) {
-      const stderr = new TextDecoder().decode(processResult.stderr).trim();
-      throw new Error(`libreoffice conversion failed${stderr ? `: ${stderr}` : ""}`);
-    }
-    return new Uint8Array(await readFile(output));
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
+    const [exitCode, stderr] = await Promise.all([child.exited, new Response(child.stderr).text()]);
+    if (exitCode !== 0) throw new Error(`libreoffice conversion failed${stderr.trim() ? `: ${stderr.trim()}` : ""}`);
+    return new Uint8Array(await readFile(join(dir, basename(safeName, ".docx") + ".pdf")));
+  });
 }

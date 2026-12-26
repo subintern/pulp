@@ -83,7 +83,8 @@ pulp ocr scan.pdf --max-parallel 4 # override the default two workers
 
 ## Workflows (chaining)
 
-`pulp workflow` feeds each op's output into the next, in one process, no temp files:
+`pulp workflow` feeds each op's output into the next, in one process. Only `compress` puts the
+document in a private temp folder while Ghostscript runs; it is cleared afterwards, also on Ctrl-C:
 
 ```sh
 pulp workflow in.pdf --steps "compress:level=heavy,watermark:text=DRAFT;size=40,strip-metadata"

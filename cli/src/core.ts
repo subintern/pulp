@@ -11,6 +11,7 @@
 // system `gs` binary, and text extraction uses pdfjs's legacy build, which runs
 // without a canvas.
 
+import { join } from "node:path";
 import { COMPRESS_PRESETS, OPS, TARGET_LADDER, type CompressRung, type OpParams } from "@/lib/ops";
 import { loadPdfLib, parseRanges } from "@/lib/pdf";
 import { encryptPdf } from "@/lib/encrypt";
@@ -19,6 +20,7 @@ import { pagesFrom } from "@/lib/take-pages";
 import { check, heldTexts, hiddenInfo, TINY, type Finding, type ScanPage } from "@/lib/scanner";
 import { openPdf } from "./pdf-runtime.ts";
 import { DEFAULT_MAX_PARALLEL, mapPool } from "./concurrency.ts";
+import { inPrivateFolder } from "./document-ops.ts";
 
 export {
   comparePdfs,
@@ -118,12 +120,11 @@ async function gsBinary(): Promise<string> {
 /** Run one ladder rung through the gs binary. Raw — no size guard. */
 async function runRung(bytes: Uint8Array, rung: CompressRung): Promise<Uint8Array> {
   const gs = await gsBinary();
-  const dir = `${process.env.TMPDIR ?? "/tmp"}/pulp-${crypto.randomUUID()}`;
-  const src = `${dir}.pdf`;
-  const dst = `${dir}-out.pdf`;
-  await Bun.write(src, bytes);
-  try {
-    const proc = Bun.spawnSync(
+  return await inPrivateFolder(async (dir) => {
+    const src = join(dir, "in.pdf");
+    const dst = join(dir, "out.pdf");
+    await Bun.write(src, bytes);
+    const child = Bun.spawn(
       [
         gs, "-sDEVICE=pdfwrite", "-dCompatibilityLevel=1.4",
         `-dPDFSETTINGS=${rung.quality}`,
@@ -136,13 +137,13 @@ async function runRung(bytes: Uint8Array, rung: CompressRung): Promise<Uint8Arra
         "-dCompressFonts=true", "-dSubsetFonts=true",
         `-sOutputFile=${dst}`, src,
       ],
-      { stdout: "pipe", stderr: "pipe" }
+      // its own scratch files hold parts of the document too
+      { stdout: "ignore", stderr: "pipe", env: { ...process.env, TMPDIR: dir } }
     );
-    if (!proc.success) throw new Error(`ghostscript failed: ${new TextDecoder().decode(proc.stderr).trim()}`);
+    const [exitCode, stderr] = await Promise.all([child.exited, new Response(child.stderr).text()]);
+    if (exitCode !== 0) throw new Error(`ghostscript failed: ${stderr.trim()}`);
     return new Uint8Array(await Bun.file(dst).arrayBuffer());
-  } finally {
-    await Promise.all([rm(src), rm(dst)]);
-  }
+  });
 }
 
 /**
@@ -207,13 +208,6 @@ export function parseSize(input: string): number {
     case "kb": return Math.round(n * 1024);
     default: return Math.round(n * 1024 * 1024);
   }
-}
-
-async function rm(path: string) {
-  try {
-    const { unlink } = await import("node:fs/promises");
-    await unlink(path);
-  } catch {}
 }
 
 // --- multi-file / page-level operations -------------------------------------

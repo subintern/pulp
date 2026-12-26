@@ -11,6 +11,7 @@
  */
 import { basename, extname, join, resolve } from "node:path";
 import { mkdir } from "node:fs/promises";
+import { constants } from "node:os";
 import {
   comparePdfs, compress, compressToTarget, createPdf, csvToPdf, editPdfText, encrypt,
   excelToPdf, extractText, fingerprint, imagesToPdf, inspect, invertPdf, merge, ocrPdf,
@@ -657,6 +658,11 @@ function parseSteps(spec: string): WorkflowStep[] {
     }
     return { op: opId, params };
   });
+}
+
+// an ordinary end, so that the private folder of a running program is cleared first
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
+  process.on(signal, () => process.exit(128 + constants.signals[signal]));
 }
 
 main().catch((e) => {
