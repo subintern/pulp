@@ -2,10 +2,10 @@
 // cancelled by ending this worker. Runs in the visitor's browser like the rest.
 
 import { zipSync } from "fflate";
-import { degrees, PDFDocument, PDFName, PDFRawStream, rgb, StandardFonts, type PDFFont, type PDFPage } from "pdf-lib";
+import { decodePDFRawStream, degrees, PDFDict, PDFDocument, PDFHexString, PDFName, PDFRawStream, PDFString, rgb, StandardFonts, type PDFFont, type PDFPage } from "pdf-lib";
 import { encryptPdf } from "@/lib/encrypt";
 import type { Jobs } from "@/lib/engine";
-import { hasEmbeddedFiles, OPS, shownToPage } from "@/lib/ops";
+import { bareJpeg, hasEmbeddedFiles, OPS, photosWithData, shownToPage } from "@/lib/ops";
 import { rowsToPdf } from "@/lib/table-pdf";
 import { writePdf } from "@/lib/write-pdf";
 
@@ -47,6 +47,8 @@ async function toCanvas(file: Blob) {
 
 const bytesOf = async (canvas: OffscreenCanvas, type: string, quality?: number) =>
   new Uint8Array(await (await canvas.convertToBlob({ type, quality })).arrayBuffer());
+
+const INFO_NAMES: Record<string, string> = { Creator: "Made with", Producer: "Saved by", CreationDate: "Created", ModDate: "Changed" };
 
 const handlers: Handlers = {
   op: async ({ bytes, opId, params }) => OPS[opId].run(bytes, { ...OPS[opId].defaults, ...params }),
@@ -103,26 +105,36 @@ const handlers: Handlers = {
 
   metadata: async ({ bytes }) => {
     const doc = await PDFDocument.load(bytes, { ignoreEncryption: true, updateMetadata: false });
+    const { context } = doc;
     const out: [string, string][] = [];
-    const read = (label: string, fn: () => string | Date | undefined) => {
+    const info = context.lookup(context.trailerInfo.Info);
+    for (const [key, entry] of info instanceof PDFDict ? info.entries() : []) {
+      const value = context.lookup(entry);
+      if (!(value instanceof PDFString || value instanceof PDFHexString)) continue;
+      const name = key.decodeText();
+      let text = value.decodeText();
       try {
-        const v = fn();
-        if (v) out.push([label, v instanceof Date ? v.toISOString() : v]);
+        if (name === "CreationDate" || name === "ModDate") text = value.decodeDate().toISOString();
       } catch {
-        // a malformed entry is the same as no entry
+        // a malformed date is shown as it stands
       }
-    };
-    read("Title", () => doc.getTitle());
-    read("Author", () => doc.getAuthor());
-    read("Subject", () => doc.getSubject());
-    read("Keywords", () => doc.getKeywords());
-    read("Made with", () => doc.getCreator());
-    read("Saved by", () => doc.getProducer());
-    read("Created", () => doc.getCreationDate());
-    read("Changed", () => doc.getModificationDate());
-    if (doc.catalog.has(PDFName.of("Metadata")) || doc.context.enumerateIndirectObjects().some(([, obj]) => obj instanceof PDFRawStream && obj.dict.get(PDFName.of("Type")) === PDFName.of("Metadata"))) {
-      out.push(["XMP", "Embedded metadata"]);
+      if (text) out.push([INFO_NAMES[name] ?? name, text]);
     }
+    let xmp = doc.catalog.has(PDFName.of("Metadata"));
+    const authors = new Set<string>();
+    for (const [, obj] of context.enumerateIndirectObjects()) {
+      if (!(obj instanceof PDFRawStream) || obj.dict.get(PDFName.of("Type")) !== PDFName.of("Metadata")) continue;
+      xmp = true;
+      try {
+        const by = /<dc:creator>([^]*?)<\/dc:creator>/.exec(new TextDecoder().decode(decodePDFRawStream(obj).decode()))?.[1];
+        if (by) authors.add(by.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim());
+      } catch {
+        // unreadable: still listed below
+      }
+    }
+    if (xmp) out.push(["XMP", ["Embedded metadata", ...authors].filter(Boolean).join(", by ")]);
+    const photos = (await photosWithData(doc)).length;
+    if (photos) out.push(["Photos", `${photos} with data from the camera or app, which can hold place and time`]);
     return out;
   },
 
@@ -155,7 +167,7 @@ const handlers: Handlers = {
       } else {
         const pic =
           jpeg && !jpegTurned(raw)
-            ? await doc.embedJpg(raw)
+            ? await doc.embedJpg(bareJpeg(raw))
             : jpeg
               ? await doc.embedJpg(await bytesOf((await toCanvas(file)).canvas, "image/jpeg", 0.94))
               : await doc.embedPng(png ? raw : await bytesOf((await toCanvas(file)).canvas, "image/png"));

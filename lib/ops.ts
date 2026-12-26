@@ -7,7 +7,7 @@
 //
 // Everything runs in the browser. No file bytes leave the device.
 
-import type { PDFPage } from "pdf-lib";
+import type { PDFDocument, PDFPage, PDFRawStream, PDFRef } from "pdf-lib";
 import { loadPdfLib } from "@/lib/pdf";
 
 export interface OpContext {
@@ -151,6 +151,83 @@ export async function hasEmbeddedFiles(bytes: Uint8Array): Promise<boolean> {
   return false;
 }
 
+/**
+ * A JPEG without what stands beside the picture: place, time, camera and owner, captions,
+ * and the previews or clips some phones add behind its end. The pixels stay as they are.
+ * Gives back the same bytes when there is nothing to take out.
+ */
+export function bareJpeg(b: Uint8Array): Uint8Array {
+  const kept: Uint8Array[] = [];
+  let from = 0;
+  let o = 2;
+  while (o + 4 <= b.length && b[o] === 0xff) {
+    const marker = b[o + 1];
+    if (marker === 0xff) {
+      o++; // padding
+      continue;
+    }
+    if (marker === 0xd9) break;
+    const end = Math.min(b.length, o + 2 + ((b[o + 2] << 8) | b[o + 3]));
+    const name = String.fromCharCode(...b.subarray(o + 4, o + 15));
+    // only the size, the colour profile and Adobe's colour order matter for how it looks
+    const looks = (marker === 0xe0 && name.startsWith("JFIF")) || (marker === 0xe2 && name === "ICC_PROFILE") || (marker === 0xee && name.startsWith("Adobe"));
+    if (((marker >= 0xe0 && marker <= 0xef) || marker === 0xfe) && !looks) {
+      kept.push(b.subarray(from, o));
+      from = end;
+    }
+    o = end;
+    if (marker !== 0xda) continue;
+    // the pixels run up to the next real marker
+    for (o = b.indexOf(0xff, o); o >= 0; o = b.indexOf(0xff, o + 1)) if (b[o + 1] && b[o + 1] !== 0xff && (b[o + 1] < 0xd0 || b[o + 1] > 0xd7)) break;
+    if (o < 0) o = b.length;
+  }
+  if (b[o] === 0xff && b[o + 1] === 0xd9 && b.subarray(o + 2).some((v) => v && v !== 0x0a && v !== 0x0d && v !== 0x20)) {
+    kept.push(b.subarray(from, o + 2));
+    from = b.length;
+  }
+  if (!kept.length) return b;
+  kept.push(b.subarray(from));
+  const out = new Uint8Array(kept.reduce((n, k) => n + k.length, 0));
+  let at = 0;
+  for (const k of kept) {
+    out.set(k, at);
+    at += k.length;
+  }
+  return out;
+}
+
+/** The photos in a PDF that still carry such data, each with the clean picture to put in its place. */
+export async function photosWithData(doc: PDFDocument): Promise<[PDFRef, PDFRawStream][]> {
+  const { decodePDFRawStream, PDFArray, PDFName, PDFRawStream } = await loadPdfLib();
+  const [subtype, image, filter, parms, dct] = ["Subtype", "Image", "Filter", "DecodeParms", "DCTDecode"].map((n) => PDFName.of(n));
+  const out: [PDFRef, PDFRawStream][] = [];
+  for (const [ref, obj] of doc.context.enumerateIndirectObjects()) {
+    if (!(obj instanceof PDFRawStream) || obj.dict.lookup(subtype) !== image) continue;
+    const packed = obj.dict.lookup(filter);
+    const filters = packed instanceof PDFArray ? packed.asArray() : [packed];
+    if (filters.at(-1) !== dct) continue;
+    let { dict, contents } = obj;
+    if (filters.length > 1) {
+      // some apps pack the JPEG once more
+      try {
+        const outer = doc.context.obj({});
+        outer.set(filter, doc.context.obj(filters.slice(0, -1) as (typeof dct)[]));
+        contents = decodePDFRawStream(PDFRawStream.of(outer, contents)).decode();
+      } catch {
+        continue;
+      }
+      dict = dict.clone();
+      dict.set(filter, dct);
+      const last = dict.lookup(parms);
+      if (last instanceof PDFArray) dict.set(parms, last.get(last.size() - 1));
+    }
+    if (contents[0] !== 0xff || contents[1] !== 0xd8) continue;
+    const bare = bareJpeg(contents);
+    if (bare !== contents) out.push([ref, PDFRawStream.of(dict, bare)]);
+  }
+  return out;
+}
+
 // --- the op registry --------------------------------------------------------
 
 export const OPS: Record<string, Op> = {
@@ -170,7 +247,7 @@ export const OPS: Record<string, Op> = {
   stripMetadata: {
     id: "stripMetadata",
     label: "strip metadata",
-    desc: "clear title/author/producer and other document info",
+    desc: "clear title/author/producer, other document info and photo data",
     defaults: {},
     run: async (bytes) => {
       const { PDFDocument, PDFDict, PDFName, PDFRawStream, PDFRef } = await loadPdfLib();
@@ -179,6 +256,8 @@ export const OPS: Record<string, Op> = {
       const info = context.trailerInfo.Info;
       if (info instanceof PDFRef) context.delete(info);
       delete context.trailerInfo.Info;
+      delete context.trailerInfo.ID; // the same in every copy, so it would lead back to the original
+      for (const [ref, photo] of await photosWithData(doc)) context.assign(ref, photo);
       // pdf-lib saves even unreferenced objects. Remove both XMP references and
       // streams, including those attached to individual pages and images.
       const metadata = PDFName.of("Metadata");
