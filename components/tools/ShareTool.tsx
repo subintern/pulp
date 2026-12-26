@@ -5,7 +5,7 @@
 
 import { deflateSync, inflateSync, strFromU8, strToU8 } from "fflate";
 import { useEffect, useRef, useState } from "react";
-import { useDesk } from "@/components/Desk";
+import { saveName, useDesk } from "@/components/Desk";
 import { Drop } from "@/components/Drop";
 import { Empty, Pages } from "@/components/Pages";
 import { copyText, FileCard, Layout, OpenWorkspace, PanelHead } from "@/components/Workspace";
@@ -48,6 +48,8 @@ export function ShareTool() {
 
 function Share({ file }: { file: File | null }) {
   const desk = useDesk();
+  // under the name Save would give it, so a blacked-out copy is not taken for the original
+  const name = file ? saveName(file, desk.edits) : "";
   const [role, setRole] = useState<Role>("send");
   const [myCode, setMyCode] = useState(""); // offer (send) or answer (receive)
   const [theirCode, setTheirCode] = useState("");
@@ -99,8 +101,8 @@ function Share({ file }: { file: File | null }) {
   };
 
   const sendFile = async (dc: RTCDataChannel, f: File) => {
-    setStatus(`Sending ${f.name}`);
-    dc.send(JSON.stringify({ meta: { name: f.name, size: f.size, type: f.type || "application/octet-stream" } }));
+    setStatus(`Sending ${name}`);
+    dc.send(JSON.stringify({ meta: { name, size: f.size, type: f.type || "application/octet-stream" } }));
     const buf = new Uint8Array(await f.arrayBuffer());
     dc.bufferedAmountLowThreshold = 1 << 20;
     for (let off = 0; off < buf.length; off += CHUNK) {
@@ -117,7 +119,7 @@ function Share({ file }: { file: File | null }) {
       setProgress(Math.min(1, (off + CHUNK) / buf.length));
     }
     dc.send(JSON.stringify({ done: true }));
-    setStatus(`Sent ${f.name}`);
+    setStatus(`Sent ${name}`);
   };
 
   // ── RECEIVER ──────────────────────────────────────────────────────────────
@@ -241,6 +243,7 @@ function Share({ file }: { file: File | null }) {
           )}
         </div>
       )}
+      {role === "send" && file && <Note>{desk.files.length > 1 ? `This sends only ${name}. Each other file needs its own two codes.` : `This sends ${name}.`}</Note>}
       {role === "send" ? (
         myCode ? (
           <>
