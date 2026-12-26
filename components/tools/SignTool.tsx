@@ -40,9 +40,13 @@ function Sign({ file, info }: { file: File; info: DocInfo }) {
   const url = useObjectUrl(ink?.png ?? null);
   const picture = useRef<HTMLInputElement>(null);
 
-  // the first mark lands low on the page, where signatures go
+  // The first mark lands low on the page, where signatures go. One kept from before waits for a
+  // click: what stands on the page is applied when the visitor leaves or saves.
   const has = ink !== null;
+  const old = useRef(has);
   useEffect(() => {
+    if (has && old.current) return;
+    old.current = false;
     if (has) setSpots((s) => (s.length ? s : [{ id: nextSpot++, page: at, x: 0.7, y: 0.86, w: 0.28 }]));
     else setSpots([]);
     // only when there is something to place, not on every page turn
@@ -60,15 +64,16 @@ function Sign({ file, info }: { file: File; info: DocInfo }) {
   }, [how, name, setInk]);
 
   const place = (e: PointerEvent<HTMLElement>) => {
-    if (!has || every) return;
+    if (!has || (every && spots.length)) return;
     const r = e.currentTarget.getBoundingClientRect();
     const w = spots.at(-1)?.w ?? 0.28;
     setSpots((s) => [...s, { id: nextSpot++, page: at, x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height, w }]);
   };
   const shown = every ? spots.slice(0, 1) : spots.filter((s) => s.page === at);
 
-  const run = () =>
-    job.start(async (ctx) => {
+  const run = async (): Promise<File | false> => {
+    let made = false as File | false;
+    await job.start(async (ctx) => {
       const all = every ? info.sizes.map((_, page) => ({ ...spots[0], page })) : spots;
       const bytes = await engine(
         "place",
@@ -76,21 +81,35 @@ function Sign({ file, info }: { file: File; info: DocInfo }) {
         ctx.signal
       );
       const pages = new Set(all.map((s) => s.page)).size;
-      desk.commit(new File([bytes as BlobPart], file.name, { type: "application/pdf" }), {
+      const next = new File([bytes as BlobPart], file.name, { type: "application/pdf" });
+      desk.commit(next, {
         slug: "sign",
         edit: "sign",
         title: pages === 1 ? `Placed on page ${all[0].page + 1}` : `Placed on ${pages} pages`,
       });
+      made = next;
     });
+    return made;
+  };
+
+  // leaving for another tool, or pressing Save, puts it on the page
+  const { pending } = desk;
+  const runRef = useRef(run);
+  runRef.current = run;
+  const placed = has && spots.length > 0;
+  useEffect(() => {
+    pending.current = placed ? () => runRef.current() : null;
+  }, [placed, pending]);
+  useEffect(() => () => void (pending.current = null), [pending]);
 
   return (
     <Layout
       mode="flow"
       reading
       stage={
-        <OnePage file={file} info={info} at={at} onAt={setAt} marks={(p) => every ? has : spots.some((s) => s.page === p)}>
+        <OnePage file={file} info={info} at={at} onAt={setAt} marks={(p) => every ? placed : spots.some((s) => s.page === p)}>
           {() => (
-            <div className="absolute inset-0" style={{ cursor: has && !every ? "copy" : undefined }} data-place onClick={place as unknown as React.MouseEventHandler}>
+            <div className="absolute inset-0" style={{ cursor: has && !(every && spots.length) ? "copy" : undefined }} data-place onClick={place as unknown as React.MouseEventHandler}>
               {url &&
                 shown.map((s) => (
                   <Movable
@@ -109,7 +128,7 @@ function Sign({ file, info }: { file: File; info: DocInfo }) {
           )}
         </OnePage>
       }
-      act={<Act job={job} label="Put it on the page" disabled={!has || !spots.length} why={has ? "Click the page where it should go." : how === "draw" ? "Draw it first." : how === "type" ? "Type your name first." : "Choose a picture first."} onRun={run} />}
+      act={<Act job={job} label="Put it on the page" disabled={!placed} why={has ? "Click the page where it should go." : how === "draw" ? "Draw it first." : how === "type" ? "Type your name first." : "Choose a picture first."} onRun={run} />}
     >
       <PanelHead slug="sign" />
       <Segment

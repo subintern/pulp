@@ -43,7 +43,9 @@ tools keeps the document.
   undone), `desk.finish({ output })` when the result is something else (text, Word, ZIP).
   Tools never download by themselves; the visitor presses Save.
 - `desk.pending`: a tool with unapplied page changes registers how to keep them, so switching
-  tools or pressing Save applies them.
+  tools or pressing Save applies them. It returns `false` when it stopped or when its result says
+  something the visitor has to read first (a word is still there, pages became pictures): then
+  nothing is saved and nobody moves on.
 - The page is where people work: `components/Reader.tsx` has find, the selectable text layer with
   its Copy, Change and Black out bar, the dark view and the touch magnifier; `Movable.tsx` is
   anything you drag on a page. `desk.intent` hands a picked place to the next tool.

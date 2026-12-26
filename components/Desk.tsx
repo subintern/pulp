@@ -102,8 +102,8 @@ interface DeskValue {
   go: (slug: string, then?: string) => Promise<void>;
   /** the tool the visitor was on before a detour through a converter */
   wanted: string | null;
-  /** page tools register how to keep their unsaved changes */
-  pending: RefObject<(() => Promise<File | null>) | null>;
+  /** page tools register how to keep their unsaved changes; false: it stopped, or the result has to be read first, so stay */
+  pending: RefObject<(() => Promise<File | null | false>) | null>;
   pick: () => void;
   toast: (text: string, action?: ToastState["action"]) => void;
   finder: boolean;
@@ -163,7 +163,7 @@ export function Desk({ children }: { children: ReactNode }) {
   const [closing, setClosing] = useState<File | null>(null);
   const [find, setFind] = useState<Find | null>(null);
   const [night, setNightState] = useState(false);
-  const pending = useRef<(() => Promise<File | null>) | null>(null);
+  const pending = useRef<(() => Promise<File | null | false>) | null>(null);
   const intent = useRef<Intent | null>(null);
   const input = useRef<HTMLInputElement>(null);
 
@@ -189,6 +189,12 @@ export function Desk({ children }: { children: ReactNode }) {
     return () => clearTimeout(t);
   }, [toastState]);
 
+  const settle = useCallback(async () => {
+    const kept = await pending.current?.();
+    if (kept !== false) pending.current = null;
+    return kept;
+  }, []);
+
   const open = useCallback(
     async (list: File[], from?: { x: number; y: number }) => {
       let files = list.filter((f) => f.size > 0);
@@ -208,13 +214,10 @@ export function Desk({ children }: { children: ReactNode }) {
         return;
       }
       const first = live.current.table.docs.length === 0;
-      if (pending.current) {
-        await pending.current();
-        pending.current = null;
-      }
+      const stay = (await settle()) === false;
       setToast(null);
-      setDone(null);
-      setTable((t) => ({ docs: [...t.docs, ...files.map((f) => ({ file: f, edits: [], past: [] }))], active: t.docs.length }));
+      if (!stay) setDone(null);
+      setTable((t) => ({ docs: [...t.docs, ...files.map((f) => ({ file: f, edits: [], past: [] }))], active: stay ? t.active : t.docs.length }));
       if (!first) return;
       // sumi eats the first file while it is really being read
       const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -224,7 +227,7 @@ export function Desk({ children }: { children: ReactNode }) {
       setTimeout(resolve, calm ? 0 : 620);
       Promise.allSettled([reading, chewed]).then(() => setArrival(null));
     },
-    [toast]
+    [toast, settle]
   );
 
   const commit = useCallback<DeskValue["commit"]>((next, { edit, from, ...rest }) => {
@@ -291,18 +294,18 @@ export function Desk({ children }: { children: ReactNode }) {
   };
 
   const save = useCallback(async () => {
-    const kept = await pending.current?.();
-    pending.current = null;
-    const { table: t, file: f } = live.current;
+    const kept = await settle();
+    if (kept === false) return;
+    const { table: t, file: f, slug } = live.current;
     const out = kept ?? f;
     if (!out) return;
     const edits = t.docs[t.active].edits;
-    const name = saveName(out, kept ? [...edits, "organize"] : edits);
+    const name = saveName(out, kept ? [...edits, slug] : edits);
     download(out, name, "application/pdf");
     setTable((old) => ({ ...old, docs: old.docs.map((d) => (d.file === out ? { ...d, saved: out } : d)) }));
     toast(`Saved ${name}`);
     return out;
-  }, [toast]);
+  }, [toast, settle]);
 
   const go = useCallback(
     async (to: string, then?: string) => {
@@ -312,15 +315,12 @@ export function Desk({ children }: { children: ReactNode }) {
         setDone(null);
         return;
       }
-      if (pending.current) {
-        await pending.current();
-        pending.current = null;
-      }
+      if ((await settle()) === false) return;
       setDone(null);
       setToast(null);
       router.push(`/${to}`);
     },
-    [router]
+    [router, settle]
   );
 
   const setFiles = useCallback((next: File[], active?: number) => {
@@ -331,13 +331,10 @@ export function Desk({ children }: { children: ReactNode }) {
     setDone(null);
   }, []);
   const setActive = useCallback(async (active: number) => {
-    if (pending.current) {
-      await pending.current();
-      pending.current = null;
-    }
+    if ((await settle()) === false) return;
     setTable((t) => ({ ...t, active }));
     setDone(null);
-  }, []);
+  }, [settle]);
   const pick = useCallback(() => input.current?.click(), []);
   const dismiss = useCallback(() => setDone(null), []);
 
@@ -486,6 +483,7 @@ export function Desk({ children }: { children: ReactNode }) {
         <AskSave
           name={closing.name}
           onSave={async () => {
+            setClosing(null); // progress and warnings are on the page behind the question
             const saved = await save();
             if (saved) shut(saved);
           }}

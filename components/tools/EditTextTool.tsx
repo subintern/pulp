@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useDesk } from "@/components/Desk";
 import { ToolRow } from "@/components/Finder";
 import { OnePage } from "@/components/OnePage";
@@ -143,12 +143,14 @@ function EditText({ file, info }: { file: File; info: DocInfo }) {
       return next;
     });
 
-  const run = () =>
-    job.start(async (ctx) => {
+  const run = async (): Promise<File | false> => {
+    let made = false as File | false;
+    await job.start(async (ctx) => {
       const list = [...edits.values()];
       const bytes = await bytesOf(file);
       ctx.progress("Changing the text");
       let next: Uint8Array | null = null;
+      let covered = false;
       let note = "";
       if (list.every((e) => e.run.line !== undefined)) {
         try {
@@ -167,10 +169,25 @@ function EditText({ file, info }: { file: File; info: DocInfo }) {
       }
       if (!next) {
         next = await engine("retype", { bytes, edits: list.map(({ run: r, text }) => ({ page: r.page, ...r.old, text })) }, ctx.signal);
+        covered = true;
         note = "pulp could not change the text itself in this PDF, so it covered the old words with white and printed the new ones on top. The old words are still inside the file. To take them out, black them out.";
       }
-      desk.commit(new File([next as BlobPart], file.name, { type: "application/pdf" }), { slug: "edit-text", edit: "edit-text", title: `${list.length} ${list.length === 1 ? "line" : "lines"} changed`, note: note || undefined });
+      const result = new File([next as BlobPart], file.name, { type: "application/pdf" });
+      desk.commit(result, { slug: "edit-text", edit: "edit-text", title: `${list.length} ${list.length === 1 ? "line" : "lines"} changed`, note: note || undefined });
+      if (!covered) made = result; // that the old words are still inside has to be read before the file goes anywhere
     });
+    return made;
+  };
+
+  // leaving for another tool, or pressing Save, keeps the new text
+  const { pending } = desk;
+  const runRef = useRef(run);
+  runRef.current = run;
+  const changed = edits.size > 0;
+  useEffect(() => {
+    pending.current = changed ? () => runRef.current() : null;
+  }, [changed, pending]);
+  useEffect(() => () => void (pending.current = null), [pending]);
 
   return (
     <Layout
