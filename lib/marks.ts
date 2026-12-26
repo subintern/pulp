@@ -2,6 +2,7 @@
 // shows and burns the same boxes.
 
 import { fileId } from "@/lib/files";
+import type { Saved } from "@/lib/picture-pdf";
 import type { Box } from "@/lib/text";
 
 export interface Mark {
@@ -114,13 +115,23 @@ export function pixelsOf(b: Box, width: number, height: number): [x: number, y: 
 }
 
 /** Are these pixels black, but for the faint shimmer a JPEG leaves along an edge? */
-export function isBlack(rgba: Uint8ClampedArray): boolean {
-  for (let i = 0; i < rgba.length; i += 4) if (rgba[i] * 0.299 + rgba[i + 1] * 0.587 + rgba[i + 2] * 0.114 > 80) return false;
+function isBlack(rgba: Uint8ClampedArray): boolean {
+  // a picture that was never drawn is clear, not black
+  for (let i = 0; i < rgba.length; i += 4) if (rgba[i + 3] < 255 || rgba[i] * 0.299 + rgba[i + 1] * 0.587 + rgba[i + 2] * 0.114 > 80) return false;
   return rgba.length > 0;
 }
 
 /** The same for a lossless picture, `depth` bytes to a pixel. A browser may shift single pixels by one against tracking. */
-export function isBlackIn(rows: Uint8Array, width: number, depth: number, [x, y, w, h]: ReturnType<typeof pixelsOf>): boolean {
+function isBlackIn(rows: Uint8Array, width: number, depth: number, [x, y, w, h]: ReturnType<typeof pixelsOf>): boolean {
   for (let row = y; row < y + h; row++) for (let i = (row * width + x) * depth; i < (row * width + x + w) * depth; i++) if (rows[i] > 8) return false;
   return w > 0 && h > 0;
+}
+
+/** Is every box black in the picture of a page as it stands in the saved file? `drawn` opens a JPEG. */
+export async function allBlack(saved: Saved, boxes: Box[], drawn: (jpeg: Uint8Array) => Promise<{ getImageData(x: number, y: number, w: number, h: number): { data: Uint8ClampedArray } }>): Promise<boolean> {
+  if (!boxes.length) return true;
+  const spots = boxes.map((b) => pixelsOf(b, saved.width, saved.height));
+  if ("rows" in saved) return spots.every((spot) => isBlackIn(saved.rows, saved.width, saved.depth, spot));
+  const g = await drawn(saved.jpeg);
+  return spots.every((spot) => isBlack(g.getImageData(...spot).data));
 }

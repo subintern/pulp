@@ -3,7 +3,7 @@
 
 import { createCanvas, loadImage } from "@napi-rs/canvas";
 import { expect, test } from "bun:test";
-import { blackBoxes, marksKey, pixelsOf, waitsForBlack, isBlack, isBlackIn, type Mark } from "@/lib/marks";
+import { allBlack, blackBoxes, marksKey, pixelsOf, waitsForBlack, type Mark } from "@/lib/marks";
 import { setPdfjs } from "@/lib/pdf";
 import { onlyPictures, pack, PHOTO, picturePdf, sharpness, type Saved } from "@/lib/picture-pdf";
 import { findAll, wordRule } from "@/lib/text";
@@ -184,12 +184,15 @@ const packed = async (canvas: ReturnType<typeof drawing>, jpeg = new Uint8Array(
 };
 
 test("a box is read back as black from the saved picture, and one that is not there is noticed", async () => {
-  const black = async (saved: Saved) => {
-    if ("rows" in saved) return isBlackIn(saved.rows, saved.width, saved.depth, pixelsOf(BOX, 800, 400));
-    const g = createCanvas(800, 400).getContext("2d");
-    g.drawImage(await loadImage(Buffer.from(saved.jpeg)), 0, 0);
-    return isBlack(g.getImageData(...pixelsOf(BOX, 800, 400)).data as Uint8ClampedArray);
-  };
+  const clear = createCanvas(800, 400).getContext("2d");
+  const black = (saved: Saved) =>
+    allBlack(saved, [BOX], async (jpeg) => {
+      const g = createCanvas(800, 400).getContext("2d");
+      g.drawImage(await loadImage(Buffer.from(jpeg)), 0, 0);
+      return g;
+    });
+  // a phone without memory left draws nothing
+  await expect(onlyPictures(picturePdf([await packed(drawing({ photo: true }))]), (saved) => allBlack(saved, [BOX], async () => clear))).rejects.toThrow();
   for (const photo of [false, true]) {
     const picture = await packed(drawing({ photo }));
     expect(picture.kind).toBe(photo ? "photo" : "colour");
@@ -306,7 +309,10 @@ test("a word in a pattern is found, with all that is painted with it", async () 
   const [box] = blackBoxes([{ id: 1, from: "x", boxes: hit!.boxes }], SIZE);
   expect([box!.x * 600, box!.y * 800, box!.w * 600, box!.h * 800].map(Math.round)).toEqual([60, 200, 300, 200]);
   // letters filled with it have no area pulp can tell: only the word is named
-  expect((await hits("BT /F1 90 Tf 60 400 Td (Sale) Tj ET")).map((h) => h.boxes)).toEqual([[]]);
+  const sale = "BT /F1 90 Tf 60 400 Td (Sale) Tj ET";
+  expect((await hits(sale)).map((h) => h.boxes)).toEqual([[]]);
+  // and pulp redact does not say it is done
+  await expect(redactPdf(pattern(sale), { matches: ["Kranzelmann"] })).rejects.toThrow('"Kranzelmann" stands on page 1');
 });
 
 test("a page is drawn with 200 dpi, a card finer, a wall plan no larger than a phone can draw", () => {

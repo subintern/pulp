@@ -5,10 +5,10 @@
 
 import { createCanvas, loadImage, type Canvas } from "@napi-rs/canvas";
 import { PDFDocument } from "pdf-lib";
-import { blackBoxes, pixelsOf, type Mark } from "@/lib/marks";
+import { allBlack, blackBoxes, pixelsOf, type Black, type Mark } from "@/lib/marks";
 import { bareJpeg, jpegTurned } from "@/lib/ops";
 import { setPdfjs } from "@/lib/pdf";
-import { onlyPictures, pack, PHOTO, picturePdf, sharpness } from "@/lib/picture-pdf";
+import { NOT_KEPT, onlyPictures, pack, PHOTO, picturePdf, sharpness } from "@/lib/picture-pdf";
 import { findAll, wordRule, type Rule } from "@/lib/text";
 import { loadHeadlessPdfjs, offStdout, openPdf, warmNativeRuntime } from "./pdf-runtime.ts";
 import { DEFAULT_MAX_PARALLEL, mapPool } from "./concurrency.ts";
@@ -371,21 +371,35 @@ export async function redactPdf(
   }
   if (!marks.length) throw new Error("at least one redaction box or match is required");
 
+  const black: Black[][] = [];
   const renderedPages = await mapPool(pageNumbers, maxParallel, async (pageNumber) => {
     onPage?.(pageNumber, source.numPages);
     const page = await source.getPage(pageNumber);
     const { width, height } = page.getViewport({ scale: 1 });
+    const marked = marks.filter((m) => m.page === pageNumber);
+    const boxes = (black[pageNumber - 1] = blackBoxes(marked, [width, height]));
+    const open = marked.find((m) => !boxes.some((b) => b.of.includes(m.id)));
+    if (open) throw new Error(`can't tell where "${open.text}" stands on page ${pageNumber}, so nothing was redacted: use --box for it instead of --match`);
     const { canvas } = await renderPage(page, sharpness([width, height]));
     const context = canvas.getContext("2d");
     context.fillStyle = "#000000";
-    for (const box of blackBoxes(marks.filter((m) => m.page === pageNumber), [width, height])) {
+    for (const box of boxes) {
       context.fillRect(...pixelsOf(box, canvas.width, canvas.height));
     }
     return { width, height, ...(await pack(context, canvas.width, canvas.height, async () => jpegOf(canvas, PHOTO))) };
   });
 
   const output = picturePdf(renderedPages);
-  await onlyPictures(output, () => true); // the whitelist check of the web tool
+  // the check of the web tool: pictures and nothing else, and black where it was marked
+  const checked = await onlyPictures(output, (picture, page) =>
+    allBlack(picture, black[page - 1]!, async (jpeg) => {
+      const image = await loadImage(Buffer.from(jpeg));
+      const context = createCanvas(image.width, image.height).getContext("2d");
+      context.drawImage(image, 0, 0);
+      return context;
+    })
+  );
+  if (checked !== source.numPages) throw new Error(NOT_KEPT);
   return { bytes: new Uint8Array(await output.arrayBuffer()), redactions: marks.length, pages: renderedPages.length };
 }
 

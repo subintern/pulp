@@ -9,7 +9,7 @@ import { Act, Layout, PanelHead, useJob, Workspace } from "@/components/Workspac
 import { Icon, Note } from "@/components/ui";
 import type { DocInfo } from "@/lib/files";
 import { encodeCanvas } from "@/lib/doc";
-import { blackBoxes, marksKey, notesKey, pixelsOf, isBlack, isBlackIn, type Mark } from "@/lib/marks";
+import { allBlack, blackBoxes, marksKey, notesKey, pixelsOf, type Mark } from "@/lib/marks";
 import { NOT_KEPT, onlyPictures, pack, PHOTO, picturePdf, sharpness, type Saved } from "@/lib/picture-pdf";
 import { onPages } from "@/lib/raster";
 import { PATTERNS } from "@/lib/scanner";
@@ -174,7 +174,7 @@ function Redact({ file, info }: { file: File; info: DocInfo }) {
       const checked = await onlyPictures(next, (picture, page) => {
         ctx.signal.throwIfAborted();
         ctx.progress("Checking the new file", page / info.pages);
-        return allBlack(picture, blackOn(page));
+        return blackIn(picture, blackOn(page));
       });
       ctx.signal.throwIfAborted();
       if (checked !== info.pages) throw new Say(NOT_KEPT);
@@ -322,16 +322,16 @@ function Redact({ file, info }: { file: File; info: DocInfo }) {
 }
 
 /** Is every box black in the saved picture? */
-async function allBlack(saved: Saved, boxes: Box[]): Promise<boolean> {
-  if (!boxes.length) return true;
-  if ("rows" in saved) return boxes.every((b) => isBlackIn(saved.rows, saved.width, saved.depth, pixelsOf(b, saved.width, saved.height)));
-  const picture = await createImageBitmap(new Blob([saved.jpeg as BlobPart], { type: "image/jpeg" }));
+async function blackIn(saved: Saved, boxes: Box[]): Promise<boolean> {
   const canvas = document.createElement("canvas");
-  [canvas.width, canvas.height] = [picture.width, picture.height];
-  const g = canvas.getContext("2d", { willReadFrequently: true })!;
-  g.drawImage(picture, 0, 0);
-  const good = boxes.every((b) => isBlack(g.getImageData(...pixelsOf(b, picture.width, picture.height)).data));
-  picture.close();
+  const good = await allBlack(saved, boxes, async (jpeg) => {
+    const picture = await createImageBitmap(new Blob([jpeg as BlobPart], { type: "image/jpeg" }));
+    [canvas.width, canvas.height] = [picture.width, picture.height];
+    const g = canvas.getContext("2d", { willReadFrequently: true })!;
+    g.drawImage(picture, 0, 0);
+    picture.close();
+    return g;
+  });
   canvas.width = canvas.height = 0;
   return good;
 }
