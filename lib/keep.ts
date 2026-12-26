@@ -1,6 +1,8 @@
 // Encrypted reload snapshots. Browsers can copy sessionStorage into a duplicate
 // tab or restore it with a closed tab, so only a reload may use an existing key.
 
+import { originals } from "@/lib/files";
+
 export interface Kept {
   docs: { file: File; edits: string[] }[];
   active: number;
@@ -66,7 +68,7 @@ export async function keep({ docs, active }: Kept): Promise<void> {
   }
   const own = await tab(true);
   if (!own || current !== revision) return;
-  const head = new TextEncoder().encode(JSON.stringify({ active, docs: docs.map(({ file: f, edits }) => ({ name: f.name, type: f.type, size: f.size, edits })) }));
+  const head = new TextEncoder().encode(JSON.stringify({ active, docs: docs.map(({ file: f, edits }) => ({ name: f.name, type: f.type, size: f.size, edits, copy: originals.has(f) })) }));
   const plain = await new Blob([new Uint32Array([head.length]), head, ...files]).arrayBuffer();
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const row: Row = { id: own.id, at: Date.now(), iv, data: await crypto.subtle.encrypt({ name: "AES-GCM", iv }, own.key, plain) };
@@ -85,11 +87,12 @@ export async function restoreKept(): Promise<Kept | null> {
   if (!row) return null;
   const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: row.iv }, own.key, row.data);
   const headLength = new Uint32Array(plain, 0, 1)[0];
-  const head = JSON.parse(new TextDecoder().decode(new Uint8Array(plain, 4, headLength))) as { active: number; docs: { name: string; type: string; size: number; edits: string[] }[] };
+  const head = JSON.parse(new TextDecoder().decode(new Uint8Array(plain, 4, headLength))) as { active: number; docs: { name: string; type: string; size: number; edits: string[]; copy?: boolean }[] };
   let at = 4 + headLength;
-  const docs = head.docs.map(({ name, type, size, edits }) => {
+  const docs = head.docs.map(({ name, type, size, edits, copy }) => {
     const file = new File([new Uint8Array(plain, at, size)], name, { type });
     at += size;
+    if (copy) originals.set(file, null);
     return { file, edits };
   });
   return { docs, active: head.active };

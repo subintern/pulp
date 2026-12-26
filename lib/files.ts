@@ -15,6 +15,10 @@ export function fileId(file: File) {
   return id;
 }
 
+/** The file as it was opened, for each copy made of it because the browser can't show it.
+ * null: a reload kept only the copy. */
+export const originals = new WeakMap<File, File | null>();
+
 export function kindOf(f: File): Kind {
   if (f.type === "application/pdf" || /\.pdf$/i.test(f.name)) return "pdf";
   if (f.type.startsWith("image/") || /\.(jpe?g|png|webp|gif|bmp|avif|heic|heif|tiff?)$/i.test(f.name)) return "image";
