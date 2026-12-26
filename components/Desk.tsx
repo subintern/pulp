@@ -404,6 +404,8 @@ export function Desk({ children }: { children: ReactNode }) {
     };
     const paste = (e: ClipboardEvent) => {
       if (!e.clipboardData?.files.length) return;
+      // a copied table cell brings a picture of itself along: in a text field the words are meant
+      if (e.target instanceof HTMLElement && /^(INPUT|TEXTAREA)$/.test(e.target.tagName) && e.clipboardData.types.includes("text/plain")) return;
       e.preventDefault();
       void open([...e.clipboardData.files]);
     };
