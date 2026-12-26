@@ -26,6 +26,8 @@ interface Piece {
   o: [number, number];
   along: [number, number];
   up: [number, number];
+  /** the same letters were already printed here: how some PDFs fake bold */
+  again: boolean;
 }
 
 /** Text a page carries in a comment, form field or link. */
@@ -35,6 +37,8 @@ export interface Held {
   text: string;
   /** a visitor sees it on the page or in the comment */
   shown: boolean;
+  /** stands on the page itself: what was typed into a field or a text box */
+  typed: boolean;
   /** null: nothing on the page to mark */
   box: Box | null;
 }
@@ -43,6 +47,9 @@ export interface PageWords {
   text: string;
   pieces: Piece[];
   held: Held[];
+  /** the page as shown, in points */
+  width: number;
+  height: number;
   exact?: Promise<void>;
 }
 
@@ -71,15 +78,23 @@ async function readPage(file: File, page: number): Promise<PageWords> {
   const [{ items, styles }, notes] = await Promise.all([pg.getTextContent(), pg.getAnnotations()]);
   const pieces: Piece[] = [];
   let text = "";
-  let end: { x: number; y: number } | null = null;
+  let end: { x: number; y: number; wide: number } | null = null;
+  const printed = new Map<string, [number, number][]>(); // where each piece stands
   for (const it of items) {
     if (!("str" in it)) continue;
     const t = it.transform as number[];
     const size = Math.hypot(t[0], t[1]) || 1;
     if (it.str) {
       // PDFs often leave the space between two pieces out: put it back
-      const gap = end && Math.abs(end.y - t[5]) < size * 0.5 ? t[4] - end.x : 0;
-      if (gap > size * 0.15 && !/\s$/.test(text) && !/^\s/.test(it.str)) text += " ";
+      const [dx, dy, ux, uy] = end ? [t[4] - end.x, t[5] - end.y, t[0] / size, t[1] / size] : [0, 0, 1, 0];
+      const gap = Math.abs(dy * ux - dx * uy) < size * 0.5 ? dx * ux + dy * uy : 0;
+      // the same when the piece stands to the left of the last one
+      const before = end && gap < 0 ? -gap - end.wide - it.width : 0;
+      const places = printed.get(it.str) ?? [];
+      if (!places.length) printed.set(it.str, places);
+      const again = !!it.str.trim() && places.some(([x, y]) => Math.hypot(x - t[4], y - t[5]) < size * 0.15);
+      places.push([t[4], t[5]]);
+      if ((gap > size * 0.15 || before > size * 0.15 || again) && !/\s$/.test(text) && !/^\s/.test(it.str)) text += " ";
       const d = pdfjs.Util.transform(vp.transform, t) as number[];
       const run = Math.hypot(d[0], d[1]) || 1;
       pieces.push({
@@ -91,13 +106,14 @@ async function readPage(file: File, page: number): Promise<PageWords> {
         o: [d[4] / vp.width, d[5] / vp.height],
         along: [((d[0] / run) * it.width) / vp.width, ((d[1] / run) * it.width) / vp.height],
         up: [d[2] / vp.width, d[3] / vp.height],
+        again,
       });
       text += it.str;
-      end = { x: t[4] + it.width, y: t[5] };
+      end = { x: t[4] + (t[0] / size) * it.width, y: t[5] + (t[1] / size) * it.width, wide: it.width };
     }
     if (it.hasEOL) text += "\n";
   }
-  return { text, pieces, held: notes.flatMap((a) => heldBy(a, vp)) };
+  return { text, pieces, held: notes.flatMap((a) => heldBy(a, vp)), width: vp.width, height: vp.height };
 }
 
 function heldBy(a: Record<string, any>, vp: PageViewport): Held[] { // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -109,18 +125,19 @@ function heldBy(a: Record<string, any>, vp: PageViewport): Held[] { // eslint-di
   const popup = a.subtype === "Popup"; // stands beside the comment it repeats
   const box = popup ? null : { x: (l + edge) / vp.width, y: (t + edge) / vp.height, w: Math.max(0.005, (r - l - 2 * edge) / vp.width), h: Math.max(0.005, (b - t - 2 * edge) / vp.height) };
   const out: Held[] = [];
-  const add = (kind: Held["kind"], value: unknown, shown: boolean, at = box) => {
+  const seen = !((a.annotationFlags ?? 0) & 0x22) && !a.password; // not hidden, not shown as dots
+  const add = (kind: Held["kind"], value: unknown, shown: boolean, at = box, typed = false) => {
     const text = Array.isArray(value) ? value.join(", ") : String(value ?? "");
-    if (text.trim()) out.push({ kind, text, shown: shown && !popup, box: at });
+    if (text.trim()) out.push({ kind, text, shown: shown && !popup, typed: typed && seen, box: at });
   };
-  add("a form field", a.fieldValue, a.fieldType !== "Btn");
+  add("a form field", a.fieldValue, a.fieldType !== "Btn", box, a.fieldType === "Tx" || a.fieldType === "Ch");
   add("a form field", a.defaultFieldValue, false);
   add("the hint of a form field", a.alternativeText, false);
   add("the name of a form field", a.fieldName, false, null);
-  add("a comment", a.contentsObj?.str, true);
+  add("a comment", a.contentsObj?.str, true, box, a.subtype === "FreeText");
   add("a comment", a.titleObj?.str, false);
   add("a link", unescaped(a.url ?? a.unsafeUrl), false);
-  if (a.file) out.push({ kind: "an attached file", text: a.file.filename ?? "", shown: false, box: null });
+  if (a.file) out.push({ kind: "an attached file", text: a.file.filename ?? "", shown: false, typed: false, box: null });
   return out;
 }
 
@@ -287,3 +304,111 @@ export async function findAll(file: File, pages: number, rules: Rule[], signal?:
   }
   return hits;
 }
+
+// --- taking the text out ------------------------------------------------------
+
+// letters a font never named come back as control characters, which Word files cannot hold
+const printable = (s: string) => s.replace(/[\0-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\ufffe\uffff]/g, ""); // eslint-disable-line no-control-regex
+
+/** A page as plain text, in the order the file has it, with what was typed into its fields and text boxes. */
+export async function plainText(file: File, page: number): Promise<string> {
+  const { text, pieces, held, width, height } = await pageWords(file, page);
+  const changes = pieces.filter((p) => p.again).map((p) => ({ at: text[p.start - 1] === " " ? p.start - 1 : p.start, to: p.start + p.str.length, put: "" }));
+  for (const { typed, box, text: value } of held) {
+    if (!typed || !box) continue;
+    // after the words to its left, else at the end of the page
+    let label: Piece | undefined;
+    for (const p of pieces) {
+      const right = p.o[0] + p.along[0];
+      if (p.again || !p.str.trim() || p.o[1] < box.y || p.o[1] > box.y + box.h * 1.2 || right > box.x + box.w / 2) continue;
+      if (Math.abs(p.along[1] * height) > p.along[0] * width) continue; // runs up or down the page
+      if (!label || right > label.o[0] + label.along[0]) label = p;
+    }
+    const at = label ? label.start + label.str.length : text.length;
+    changes.push({ at, to: at, put: `${label ? " " : "\n"}${value.trim().replace(/\r\n?/g, "\n")}` });
+  }
+  let out = "";
+  let from = 0;
+  for (const { at, to, put } of changes.sort((a, b) => a.at - b.at)) {
+    out += text.slice(from, Math.max(from, at)) + put;
+    if (put && /^\S/.test(text.slice(to))) out += " ";
+    from = Math.max(from, to);
+  }
+  return printable(out + text.slice(from)).trim();
+}
+
+/** A word and where it stands on its line, in points along the line. */
+export interface Word {
+  text: string;
+  x0: number;
+  x1: number;
+  /** its baseline, counted down the page */
+  y: number;
+  /** letter size */
+  h: number;
+  /** the file has a space before it */
+  space: boolean;
+}
+
+/** Words on a page, grouped into lines by height, each line left to right. A page lying on its side
+ * is read the way its text runs. `exact`: the places of words inside a piece matter too. */
+export async function pageLines(file: File, page: number, exact = false): Promise<Word[][]> {
+  const { pieces, held, width, height } = await (exact ? exactWords : pageWords)(file, page);
+  const quarter = Math.PI / 2;
+  const upright = pieces.filter((p) => !p.again).map((p) => {
+    const [ax, ay, ux, uy] = [p.along[0] * width, p.along[1] * height, p.up[0] * width, p.up[1] * height];
+    const angle = ax || ay ? Math.atan2(ay, ax) : Math.atan2(ux, -uy);
+    const turn = Math.round(angle / quarter);
+    return { p, long: Math.hypot(ax, ay), h: Math.hypot(ux, uy), turn: turn & 3, slanted: Math.abs(angle - turn * quarter) > 0.2 };
+  });
+  const votes = [0, 0, 0, 0];
+  for (const { p, turn, slanted } of upright) if (!slanted) votes[turn] += p.str.trim().length;
+  const main = votes.indexOf(Math.max(...votes));
+  const [cos, sin] = [[1, 0], [0, 1], [-1, 0], [0, -1]][main];
+  const place = (x: number, y: number) => [x * width * cos + y * height * sin, y * height * cos - x * width * sin];
+
+  const words: Word[] = [];
+  const aside: Word[][] = []; // a stamp across the page or a note up its margin belongs to no line
+  for (const { p, long, h, turn, slanted } of upright) {
+    const [x, y] = place(...p.o);
+    if (slanted || turn !== main) {
+      const text = printable(p.str).trim();
+      if (text) aside.push([{ text, x0: x, x1: x + h, y, h, space: false }]);
+      continue;
+    }
+    // letters that run right to left are not where counting from the left puts them
+    for (const m of p.str.matchAll(/[\u0590-\u08ff]/.test(p.str) ? /\S.*/g : /\S+/g)) {
+      const text = printable(m[0]);
+      if (text) words.push({ text, x0: x + reach(p, m.index) * long, x1: x + reach(p, m.index + m[0].length) * long, y, h, space: m.index > 0 });
+    }
+  }
+  for (const { typed, box, text } of held) {
+    if (!typed || !box) continue;
+    const [a, b] = [place(box.x, box.y), place(box.x + box.w, box.y + box.h)];
+    const [x0, x1, top, tall] = [Math.min(a[0], b[0]), Math.max(a[0], b[0]), Math.min(a[1], b[1]), Math.abs(a[1] - b[1])];
+    const lines = text.trim().split(/\r\n?|\n/);
+    const h = Math.min(10, (tall / lines.length) * 0.8);
+    const first = tall > h * 2.5 ? top + h : top + tall / 2 + h * 0.35;
+    for (const [i, line] of lines.entries()) if (printable(line).trim()) words.push({ text: printable(line).trim(), x0, x1, y: first + i * h * 1.2, h, space: true });
+  }
+
+  words.sort((a, b) => a.y - b.y || a.x0 - b.x0);
+  const lines: Word[][] = [];
+  let y = 0;
+  for (const w of words) {
+    const line = lines.at(-1);
+    if (line && Math.abs(w.y - y) <= Math.max(3, w.h * 0.6)) {
+      line.push(w);
+      y = (y + w.y) / 2;
+    } else {
+      lines.push([w]);
+      y = w.y;
+    }
+  }
+  return [...lines.map((l) => l.sort((a, b) => a.x0 - b.x0)), ...aside];
+}
+
+/** Is there a space between two neighbours on a line, in the file or on the page? */
+export const apart = (a: Word, b: Word) => b.space || b.x0 - a.x1 > b.h * 0.15;
+
+export const lineText = (line: Word[]) => line.map((w, i) => (i && apart(line[i - 1], w) ? " " : "") + w.text).join("");

@@ -13,6 +13,7 @@ import { engine, type JobContext } from "@/lib/engine";
 import { encodeCanvas, openDoc, rasterPage } from "@/lib/doc";
 import { loadDocx, loadXLSX } from "@/lib/office";
 import { loadScript } from "@/lib/cdn";
+import { lineText, pageLines as linesOf, plainText } from "@/lib/text";
 import { tool } from "@/lib/tools";
 
 /** Words on a page, grouped into lines by height, each line left to right. */
@@ -105,10 +106,7 @@ async function toWord(file: File, ctx: JobContext): Promise<{ output: File; titl
   for (let n = 1; n <= doc.numPages; n++) {
     ctx.signal.throwIfAborted();
     ctx.progress(`Page ${n} of ${doc.numPages}`, (n - 1) / doc.numPages);
-    for (const line of await pageLines(await doc.getPage(n))) {
-      const text = line.map((w) => w.text).join("").replace(/\s+/g, " ").trim();
-      paras.push(new docx.Paragraph({ children: [new docx.TextRun(text)] }));
-    }
+    for (const line of await linesOf(file, n)) paras.push(new docx.Paragraph({ children: [new docx.TextRun(lineText(line))] }));
     if (n < doc.numPages) paras.push(new docx.Paragraph({ children: [new docx.PageBreak()] }));
   }
   const blob: Blob = await docx.Packer.toBlob(new docx.Document({ sections: [{ children: paras }] }));
@@ -156,8 +154,7 @@ async function toText(file: File, ctx: JobContext) {
   for (let n = 1; n <= doc.numPages; n++) {
     ctx.signal.throwIfAborted();
     ctx.progress(`Page ${n} of ${doc.numPages}`, (n - 1) / doc.numPages);
-    const { items } = await (await doc.getPage(n)).getTextContent();
-    pages.push(items.map((it) => ("str" in it ? it.str + (it.hasEOL ? "\n" : "") : "")).join("").trim());
+    pages.push(await plainText(file, n));
   }
   const words = pages.join(" ").split(/\s+/).filter(Boolean).length;
   return { ...textFile(file, pages), title: `${words.toLocaleString("en")} words` };
