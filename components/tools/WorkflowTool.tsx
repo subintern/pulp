@@ -9,6 +9,7 @@ import { Icon } from "@/components/ui";
 import { OPS, type WorkflowStep } from "@/lib/ops";
 import { PRESETS } from "@/lib/workflows";
 import { bytesOf, runSteps } from "@/lib/engine";
+import { explain, Say } from "@/lib/say";
 
 const SAVED = "pulp_workflow_steps";
 
@@ -73,7 +74,10 @@ function Workflow({ file }: { file: File }) {
   const run = () =>
     job
       .start(async (ctx) => {
-        const bytes = await runSteps(await bytesOf(file), steps, ctx, setAt);
+        let now = 0;
+        const bytes = await runSteps(await bytesOf(file), steps, ctx, (i) => setAt((now = i))).catch((e) => {
+          throw steps.length > 1 ? new Say(`Step ${now + 1}, “${NAMES[steps[now].opId]}”, did not work, so the PDF stays as it was. ${explain(e)}`) : e;
+        });
         desk.commit(new File([bytes as BlobPart], file.name, { type: "application/pdf" }), { slug: "workflow", edit: "workflow", title: `${steps.length} ${steps.length === 1 ? "step" : "steps"} done`, sizes: [file.size, bytes.length] });
       })
       .finally(() => setAt(-1));
