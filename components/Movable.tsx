@@ -39,7 +39,7 @@ export function Movable({ at, onMove, onRemove, resize, label, children, style }
       data-movable
       className="movable"
       role="group"
-      aria-label={`${label}, move with the arrow keys`}
+      aria-label={`${label}, move with the arrow keys${resize ? ", resize with + and −" : ""}`}
       tabIndex={0}
       style={{ left: `${at.x * 100}%`, top: `${at.y * 100}%`, width: at.w ? `${at.w * 100}%` : undefined, ...style }}
       onClick={(e) => e.stopPropagation()} // the end of a drag is not a click on the page
@@ -55,6 +55,8 @@ export function Movable({ at, onMove, onRemove, resize, label, children, style }
           const by = e.shiftKey ? 0.03 : 0.005;
           onMove({ ...at, x: Math.min(0.99, Math.max(0.01, at.x + d[0] * by)), y: Math.min(0.99, Math.max(0.01, at.y + d[1] * by)) });
         }
+        const grow = { "+": 0.01, "=": 0.01, "-": -0.01 }[e.key];
+        if (grow && resize && !e.metaKey && !e.ctrlKey) onMove({ ...at, w: Math.min(0.9, Math.max(0.05, (at.w ?? 0.2) + grow)) });
         if ((e.key === "Delete" || e.key === "Backspace") && onRemove) onRemove();
       }}
     >

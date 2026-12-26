@@ -74,11 +74,12 @@ function Sign({ file, info }: { file: File; info: DocInfo }) {
     };
   }, [how, name, ink, setInk]);
 
+  const room = has && !(every && spots.length);
+  const add = (x: number, y: number) => setSpots((s) => [...s, { id: nextSpot++, page: at, x, y, w: s.at(-1)?.w ?? 0.28 }]);
   const place = (e: PointerEvent<HTMLElement>) => {
-    if (!has || (every && spots.length)) return;
+    if (!room) return;
     const r = e.currentTarget.getBoundingClientRect();
-    const w = spots.at(-1)?.w ?? 0.28;
-    setSpots((s) => [...s, { id: nextSpot++, page: at, x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height, w }]);
+    add((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height);
   };
   /** The same mark on another page: as large on paper, and whole where the page is smaller. */
   const onPage = (s: Spot, page: number): Spot => {
@@ -136,7 +137,7 @@ function Sign({ file, info }: { file: File; info: DocInfo }) {
       stage={
         <OnePage file={file} info={info} at={at} onAt={setAt} marks={(p) => every ? placed : spots.some((s) => s.page === p)}>
           {() => (
-            <div className="absolute inset-0" style={{ cursor: has && !(every && spots.length) ? "copy" : undefined }} data-place onClick={place as unknown as React.MouseEventHandler}>
+            <div className="absolute inset-0" style={{ cursor: room ? "copy" : undefined }} data-place onClick={place as unknown as React.MouseEventHandler}>
               {url &&
                 shown.map((s) => (
                   <Movable
@@ -196,6 +197,13 @@ function Sign({ file, info }: { file: File; info: DocInfo }) {
           {ink?.photo && <Switch label="Take out the paper" checked={!!ink.bare} onChange={(v) => takePicture(ink.photo!, v)} />}
         </>
       )}
+      {room && (
+        // each further one stands a little higher, so that it does not hide the last
+        <button className="btn w-full" onClick={() => add(0.7, Math.max(0.1, 0.86 - spots.filter((s) => s.page === at).length * 0.12))}>
+          <Icon name="plus" size={18} />
+          Add to this page
+        </button>
+      )}
       {has && info.pages > 1 && (
         <Switch
           label="On every page"
@@ -206,7 +214,14 @@ function Sign({ file, info }: { file: File; info: DocInfo }) {
           }}
         />
       )}
-      <Note>{has && !every ? "Drag it into place, pull the corner to resize, or click the page to add another. " : ""}This puts a picture of your signature on the page. It is not a certified digital signature.</Note>
+      <Note>
+        {has && !every && (
+          <>
+            Drag it into place, pull the corner <span className="pointer-coarse:hidden">or press + and − </span>to resize, or click the page to add another.{" "}
+          </>
+        )}
+        This puts a picture of your signature on the page. It is not a certified digital signature.
+      </Note>
     </Layout>
   );
 }
