@@ -10,7 +10,7 @@ export function explain(e: unknown): string {
   if (/encrypted|password/i.test(m)) return "This PDF is locked. Remove its password first, then try again.";
   if (/WinAnsi|cannot encode/i.test(m)) return "Some letters here are not in pulp’s built-in font, which covers Western European text. Remove them (for example ₹, emoji or Hindi) and try again.";
   if (/memory|allocation|array length|too large/i.test(m)) return "The file is too big for this browser tab. Close other tabs, or split the PDF and do it in parts.";
-  if (/failed to (load|fetch)|network|dynamically imported/i.test(m)) return "A part of pulp could not be loaded. Check your connection and try again.";
+  if (/failed to (load|fetch)|load failed|network|dynamically imported/i.test(m)) return "A part of pulp could not be loaded. Check your connection and try again.";
   if (/could not be decoded|decode/i.test(m)) return "This browser can’t open that picture. Save it as JPG or PNG and add it again.";
   if (/no PDF header|failed to parse|invalid (pdf|object)|expected instance|trailer|xref/i.test(m)) return "This PDF is damaged. Run “Fix a broken PDF” on it first.";
   return `That did not work: ${m}. Try again, or run “Fix a broken PDF” on the file first.`;

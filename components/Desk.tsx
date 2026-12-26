@@ -62,6 +62,8 @@ interface Arrival {
 interface ToastState {
   id: number;
   text: string;
+  /** until something else takes its place */
+  stay?: boolean;
   action?: { label: string; run: () => void };
 }
 
@@ -204,7 +206,7 @@ export function Desk({ children }: { children: ReactNode }) {
 
   const toast = useCallback((text: string, action?: ToastState["action"]) => setToast({ id: Date.now(), text, action }), []);
   useEffect(() => {
-    if (!toastState) return;
+    if (!toastState || toastState.stay) return;
     const t = setTimeout(() => setToast(null), toastState.action || toastState.text.length > 60 ? 8000 : 2600);
     return () => clearTimeout(t);
   }, [toastState]);
@@ -223,19 +225,24 @@ export function Desk({ children }: { children: ReactNode }) {
   const open = useCallback(
     async (list: File[], from?: { x: number; y: number }) => {
       let files = list.filter((f) => f.size > 0);
-      if (files.some((f) => /\.hei[cf]$/i.test(f.name) || /hei[cf]$/.test(f.type))) {
-        toast("Reading the iPhone photo");
+      const heic = files.filter((f) => /\.hei[cf]$/i.test(f.name) || /hei[cf]$/.test(f.type));
+      const failed: string[] = [];
+      for (const [i, f] of heic.entries()) {
+        setToast({ id: Date.now(), text: heic.length > 1 ? `Reading iPhone photo ${i + 1} of ${heic.length}` : "Reading the iPhone photo", stay: true });
         try {
           const { readable } = await import("@/lib/heic");
-          files = await Promise.all(files.map(readable));
-          setToast(null);
-        } catch {
-          toast("Couldn’t open the iPhone photo. Save it as JPG and add that.");
-          return;
+          const photo = await readable(f);
+          files = files.map((x) => (x === f ? photo : x));
+        } catch (e) {
+          files = files.filter((x) => x !== f);
+          const offline = /failed to (load|fetch)|load failed|dynamically imported/i.test((e as Error)?.message ?? "");
+          failed.push(offline ? `Couldn’t open ${f.name}. ${explain(e)}` : `Couldn’t open ${f.name}. Save it as JPG and add that.`);
         }
       }
+      if (heic.length) setToast(null);
       if (!files.length) {
-        if (list.length) toast(`${list[0].name} is empty`);
+        if (failed.length) toast(failed[0]);
+        else if (list.length) toast(`${list[0].name} is empty`);
         return;
       }
       const first = live.current.table.docs.length === 0;
@@ -245,6 +252,7 @@ export function Desk({ children }: { children: ReactNode }) {
         setDone(null);
       }
       setTable((t) => ({ docs: [...t.docs, ...files.map((f) => ({ file: f, edits: [], past: [] }))], active: stay ? t.active : t.docs.length }));
+      if (failed.length) toast(failed.length > 1 ? `${failed[0]} ${failed.length - 1} more did not open.` : failed[0]);
       if (!first) return;
       // sumi eats the first file while it is really being read
       const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
