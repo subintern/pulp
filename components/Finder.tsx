@@ -90,9 +90,14 @@ export function Finder({ wide }: { wide?: boolean }) {
           </button>
         )}
       </div>
+      {/* the coloured row is what Enter opens: a screen reader hears its name */}
+      <p role="status" className="sr-only">
+        {searching && found.missing?.at === at && `${found.missing.say} ${found.missing.why} `}
+        {searching && (hits[at] ? `${hits[at].name}, ${at + 1} of ${hits.length}` : "Nothing found")}
+      </p>
 
       {searching ? (
-        <div className={`mt-4 ${wide ? "mx-auto max-w-[560px]" : ""}`} aria-live="polite">
+        <div className={`mt-4 ${wide ? "mx-auto max-w-[560px]" : ""}`}>
           {hits.map((t, i) => (
             <Fragment key={t.slug}>
               {i === found.missing?.at && (
