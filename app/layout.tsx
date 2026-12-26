@@ -30,7 +30,7 @@ export const metadata: Metadata = {
   description,
   applicationName: "pulp",
   openGraph: { title, description, siteName: "pulp", type: "website" },
-  appleWebApp: { capable: true, title: "pulp", statusBarStyle: "black-translucent" },
+  appleWebApp: { capable: true, title: "pulp", statusBarStyle: "default" },
 };
 
 export const viewport: Viewport = {
