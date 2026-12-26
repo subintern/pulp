@@ -60,6 +60,11 @@ function Workflow({ file }: { file: File }) {
     setSteps(next);
     try { localStorage.setItem(SAVED, JSON.stringify(next)); } catch { /* keep the steps in memory */ }
   };
+  const startFrom = (next: WorkflowStep[]) => {
+    const same = (a: WorkflowStep[]) => JSON.stringify(a) === JSON.stringify(steps);
+    change(next);
+    if (steps.length && !PRESETS.some((p) => same(p.steps))) desk.toast("Your own steps were replaced", { label: "Undo", run: () => change(steps) });
+  };
   const move = (i: number, d: number) => {
     const next = [...steps];
     next.splice(i + d, 0, ...next.splice(i, 1));
@@ -80,7 +85,7 @@ function Workflow({ file }: { file: File }) {
         <div className="label">Start from</div>
         <div className="flex flex-wrap gap-2">
           {PRESETS.map((p) => (
-            <button key={p.id} className="btn" onClick={() => change(p.steps)} disabled={job.running}>
+            <button key={p.id} className="btn" onClick={() => startFrom(p.steps)} disabled={job.running}>
               {PRESET_NAMES[p.id]}
             </button>
           ))}
