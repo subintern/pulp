@@ -66,6 +66,12 @@ describe("shared privacy scanner", () => {
     expect(detects(type, text)).toBe(false);
   });
 
+  test("takes a bank account number with all its groups, and not the amount after it", () => {
+    const numbers = (text: string) => [...text.matchAll(PATTERNS.BANK_ACCOUNT!.regex)].map((m) => m[0]);
+    expect(numbers("Account 123456789-0123")).toEqual(["123456789-0123"]);
+    expect(numbers("Account 123456789012 500.00")).toEqual(["123456789012"]);
+  });
+
   test("names every page of a value, reads form fields, and says which pages have no text", () => {
     const field = heldTexts([{ fieldType: "Tx", fieldName: "form[0].DateOfBirth[0]", fieldValue: "12/05/1990" }, { subtype: "Text", contentsObj: { str: "ABCDE1234F" } }]);
     const { findings, unread } = check(
