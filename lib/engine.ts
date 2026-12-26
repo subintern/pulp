@@ -69,21 +69,28 @@ async function shrinkOnce(bytes: Uint8Array, rung: CompressRung, ctx: JobContext
   });
 }
 
-async function pageCount(bytes: Uint8Array): Promise<number> {
+/** How many pages a PDF has, and whether it is free of properties such as author, app and dates. */
+async function look(bytes: Uint8Array): Promise<{ pages: number; bare: boolean }> {
   const pdfjs = await loadPdfjs();
   const doc = await pdfjs.getDocument({ data: bytes.slice() }).promise; // a copy: pdf.js empties what it is given
-  void doc.destroy();
-  return doc.numPages;
+  try {
+    const { info, metadata } = await doc.getMetadata();
+    const said = info as Record<string, unknown>;
+    return { pages: doc.numPages, bare: !metadata && !["Title", "Author", "Subject", "Keywords", "Creator", "Producer", "CreationDate", "ModDate", "Custom"].some((key) => said[key]) };
+  } finally {
+    void doc.destroy();
+  }
 }
 
 /** Ghostscript can lose pages without an error, so the smaller copy is opened again before anyone gets it. */
 async function checked(bytes: Uint8Array, out: Uint8Array, ctx: JobContext): Promise<Uint8Array> {
   if (out.length >= bytes.length) return bytes;
-  const pages = await pageCount(bytes);
+  const before = await look(bytes);
   ctx.signal.throwIfAborted();
-  if ((await pageCount(out)) !== pages) throw new Error("invalid PDF");
+  if ((await look(out)).pages !== before.pages) throw new Error("invalid PDF");
   ctx.signal.throwIfAborted();
-  return out;
+  // it writes its name and the time into every file: take that out where there was nothing before
+  return before.bare ? engine("op", { bytes: out, opId: "stripMetadata", params: {} }, ctx.signal) : out;
 }
 
 export async function shrink(bytes: Uint8Array, rung: CompressRung, ctx: JobContext): Promise<Uint8Array> {
