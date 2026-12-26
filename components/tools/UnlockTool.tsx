@@ -20,6 +20,7 @@ function Unlock({ file, info }: Ready) {
   const desk = useDesk();
   const job = useJob();
   const [password, setInput] = useState("");
+  const ours = desk.canUndo && desk.edits.at(-1) === "encrypt";
   const needs = info?.locked ?? false;
   // a tool that only reads sent the visitor here: with the password it reads the file itself, no copy needed
   const reader = needs && desk.wanted && tool(desk.wanted).opensLocked ? desk.wanted : null;
@@ -45,12 +46,13 @@ function Unlock({ file, info }: Ready) {
   return (
     <Layout
       stage={<Pages file={file} />}
-      act={<Act job={job} label={needs ? "Unlock" : "Make an open copy"} disabled={!info || free || (needs && !password)} why={free ? "This PDF has no password." : undefined} onRun={run} />}
+      act={ours ? <Act job={job} label="Take the password off" onRun={desk.undo} /> : <Act job={job} label={needs ? "Unlock" : "Make an open copy"} disabled={!info || free || (needs && !password)} why={free ? "This PDF has no password." : undefined} onRun={run} />}
     >
       <PanelHead slug="unlock" />
       {needs && <Field label="Password">{(id) => <PasswordInput id={id} value={password} onChange={setInput} onEnter={run} autoFocus />}</Field>}
-      {info?.restricted && <Note>You can read this PDF, but it is protected against changes. The copy is not.</Note>}
-      {!free && !reader && <Note>The copy is made of pictures of the pages, so its text can’t be selected.</Note>}
+      {ours && <Note>You added this password here, so pulp still has the PDF without it.</Note>}
+      {!ours && info?.restricted && <Note>You can read this PDF, but it is protected against changes. The copy is not.</Note>}
+      {!ours && !free && !reader && <Note>The copy is made of pictures of the pages, so its text can’t be selected.</Note>}
     </Layout>
   );
 }
