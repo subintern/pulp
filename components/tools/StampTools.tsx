@@ -11,7 +11,7 @@ import { Act, Layout, PanelHead, useJob, Workspace, type Ready } from "@/compone
 import { Movable } from "@/components/Movable";
 import { Field, Note, Segment, Slider, Switch } from "@/components/ui";
 import type { DocInfo } from "@/lib/files";
-import { atFoot, type OpParams, type Spot } from "@/lib/ops";
+import { atFoot, today, type OpParams, type Spot } from "@/lib/ops";
 import { bytesOf, engine } from "@/lib/engine";
 
 function useOp(slug: string, file: File) {
@@ -145,8 +145,8 @@ function HeaderFooter({ file }: Ready) {
   const [size, setSize] = useKept("hf.size", 10);
   const [at, setAt] = useState<"header" | "footer">("footer");
   const { job, run } = useOp("header-footer", file);
-  const today = new Date().toISOString().slice(0, 10);
-  const fill = (t: string, page: number, total: number) => t.replace(/\{total\}/g, String(total)).replace(/\{page\}/g, String(page)).replace(/\{date\}/g, today);
+  const date = today();
+  const fill = (t: string, page: number, total: number) => t.replace(/\{total\}/g, String(total)).replace(/\{page\}/g, String(page)).replace(/\{date\}/g, date);
   const insert = (token: string) => (at === "header" ? setHeader : setFooter)((t) => (t && !t.endsWith(" ") ? `${t} ${token}` : t + token));
   return (
     <Layout

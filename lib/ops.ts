@@ -131,6 +131,12 @@ export function asShown(page: PDFPage) {
 /** The usual place for a page number or footer on a page `height` points high: the line stands 24 points above the edge. */
 export const atFoot = (size: number, height: number): Spot => ({ x: 0.5, y: 1 - (24 + size * 0.35) / height });
 
+/** Today where the visitor is, as 2026-01-31. */
+export function today(): string {
+  const d = new Date();
+  return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, "0")).join("-");
+}
+
 /**
  * Where to start drawing a line of text so that its middle lands on `spot` and it
  * reads upright (or tilted by `tilt` degrees) on the page as shown, whatever the
@@ -391,13 +397,13 @@ export const OPS: Record<string, Op> = {
       const doc = await PDFDocument.load(bytes, { ignoreEncryption: true, updateMetadata: false });
       const font = await doc.embedFont(StandardFonts.Helvetica);
       const size = clamp(Number(params.size ?? 10), 6, 24);
-      const today = new Date().toISOString().slice(0, 10);
+      const date = today();
       const pages = doc.getPages();
       const fill = (tpl: string, i: number) =>
         tpl
           .replace(/\{total\}/g, String(pages.length))
           .replace(/\{page\}/g, String(i + 1))
-          .replace(/\{date\}/g, today);
+          .replace(/\{date\}/g, date);
       pages.forEach((page, i) => {
         const { h } = asShown(page);
         const draw = (raw: string, spot: Spot) => {
