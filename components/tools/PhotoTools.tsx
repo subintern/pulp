@@ -6,7 +6,7 @@ import { TileButton } from "@/components/PageDeck";
 import { useObjectUrl } from "@/components/Pages";
 import { Act, Layout, PanelHead, useJob, Workspace } from "@/components/Workspace";
 import { Icon, Note, Picks } from "@/components/ui";
-import { baseName, kindOf } from "@/lib/files";
+import { baseName, fileId, kindOf } from "@/lib/files";
 import { engine } from "@/lib/engine";
 import { useTouchReorder } from "@/lib/use-touch-reorder";
 
@@ -66,10 +66,10 @@ function Photos({ slug }: { slug: "images-to-pdf" | "scan" }) {
     <Layout
       mode="flow"
       stage={
-        <div className="grid-pages">
+        <div className="grid-pages" inert={job.running}>
           {files.map((f, i) => (
             <div
-              key={`${f.name}-${f.size}-${f.lastModified}-${desk.files.indexOf(f)}`}
+              key={fileId(f)}
               className="tile"
               data-lift={lifted === i}
               draggable
@@ -106,7 +106,10 @@ function Photos({ slug }: { slug: "images-to-pdf" | "scan" }) {
     >
       <PanelHead slug={slug} />
       {scan ? (
-        <Picks label="Look" value={look} options={(Object.keys(LOOKS) as LookName[]).map((k) => ({ value: k, title: LOOKS[k].title, hint: LOOKS[k].hint }))} onChange={setLook} />
+        <>
+          <Picks label="Look" value={look} options={(Object.keys(LOOKS) as LookName[]).map((k) => ({ value: k, title: LOOKS[k].title, hint: LOOKS[k].hint }))} onChange={setLook} />
+          {look !== "original" && <Note>Pencil, pale stamps and light print can vanish. Look at each page before you send it.</Note>}
+        </>
       ) : (
         <Note>Each photo gets its own page. Drag them into order.</Note>
       )}

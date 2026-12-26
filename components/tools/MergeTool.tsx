@@ -115,7 +115,7 @@ function Join() {
               const pages = kept.filter((c) => c.file === f).length;
               return (
                 <li
-                  key={`${f.name}-${f.size}-${f.lastModified}-${files.indexOf(f)}`}
+                  key={fileId(f)}
                   className="tile !flex-row items-center gap-4 !bg-[var(--raised)] !p-2.5"
                   style={{ borderColor: "hsl(var(--border))", gap: 14 }}
                   data-lift={touch.lifted === i}
