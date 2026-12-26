@@ -362,14 +362,19 @@ export interface TextReplacement {
 export interface EditResult {
   bytes: Uint8Array;
   edits: number;
+  /** pages that show more matches than the text engine can reach, as in a letterhead drawn as one object */
+  left: number[];
+}
+
+function pattern(replacement: TextReplacement): RegExp {
+  const flags = replacement.ignoreCase ? "gi" : "g";
+  if (replacement.regex) return new RegExp(replacement.find, flags);
+  if (!replacement.find) throw new Error("replacement search text cannot be empty");
+  return new RegExp(replacement.find.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), flags);
 }
 
 function replaceText(text: string, replacement: TextReplacement): string {
-  const flags = replacement.ignoreCase ? "gi" : "g";
-  if (replacement.regex) return text.replace(new RegExp(replacement.find, flags), replacement.replace);
-  if (!replacement.find) throw new Error("replacement search text cannot be empty");
-  const escaped = replacement.find.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return text.replace(new RegExp(escaped, flags), replacement.replace);
+  return text.replace(pattern(replacement), replacement.replace);
 }
 
 /** A file of the web tool's text engine: packed into a compiled pulp, else from the repo. */
@@ -391,7 +396,24 @@ async function loadFaces() {
   faces = true;
 }
 
-/** Changes the words themselves, so the old ones are gone from the page. All edits or none. */
+/** The pages where pdf.js reads more matches than the text engine, which skips words drawn as one object. */
+async function pagesLeft(bytes: Uint8Array, replacements: TextReplacement[], maxParallel: number): Promise<number[]> {
+  const pdf = await openPdf(bytes);
+  const pageNumbers = Array.from({ length: pdf.numPages }, (_, index) => index + 1);
+  const left = await mapPool(pageNumbers, maxParallel, async (pageNumber) => {
+    const active = replacements.filter((replacement) => !replacement.page || replacement.page === pageNumber).map(pattern);
+    if (!active.length) return false;
+    const count = (texts: string[]) =>
+      active.flatMap((find) => texts.flatMap((text) => [...text.matchAll(find)].filter(([hit]) => hit))).length;
+    const shown = count(rowsFromPositionedText(await positionedPageText(pdf, pageNumber)).map(lineText));
+    if (!shown) return false;
+    const lines = JSON.parse(page_lines(bytes, pageNumber - 1)) as { text: string }[];
+    return shown > count(lines.map(({ text }) => text));
+  });
+  return pageNumbers.filter((_, index) => left[index]);
+}
+
+/** Changes the words themselves, so the old ones are gone from those lines. All edits or none. */
 export async function editPdfText(
   bytes: Uint8Array,
   replacements: TextReplacement[],
@@ -421,21 +443,25 @@ export async function editPdfText(
     return changed;
   });
   const edits = found.flat();
-  if (!edits.length) return { bytes, edits: 0 };
+  if (!edits.length) return { bytes, edits: 0, left: await pagesLeft(bytes, replacements, maxParallel) };
 
   const list = JSON.stringify(edits);
-  const make = () => ({ bytes: edit_lines(bytes, list).take(), edits: edits.length });
+  const make = () => edit_lines(bytes, list).take();
+  let made: Uint8Array | undefined;
   try {
-    return make();
+    made = make();
   } catch (error) {
     if (faces || !/font/.test((error as Error).message)) throw refusal(error);
   }
-  await loadFaces();
-  try {
-    return make();
-  } catch (error) {
-    throw refusal(error);
+  if (!made) {
+    await loadFaces();
+    try {
+      made = make();
+    } catch (error) {
+      throw refusal(error);
+    }
   }
+  return { bytes: made, edits: edits.length, left: await pagesLeft(made, replacements, maxParallel) };
 }
 
 /** The engine wraps its reason and the page in JSON. */

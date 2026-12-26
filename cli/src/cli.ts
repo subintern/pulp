@@ -688,9 +688,11 @@ async function main() {
       const to = outPath(defaultOut(input, "edited"));
       const bytes = await readUnlocked(input);
       const result = await editPdfText(bytes, replacements, maxParallel);
-      if (!result.edits) fail("no matching text runs found");
+      const left = `page${result.left.length > 1 ? "s" : ""} ${result.left.join(", ")}`;
+      if (!result.edits) fail(result.left.length ? `can't change the matching words on ${left}` : "no matching text runs found");
       await writeOut(result.bytes, to, bytes.byteLength);
       note(`${result.edits} text runs edited`);
+      if (result.left.length) console.error(`matching words that pulp can't change are still on ${left}`);
       return;
     }
 

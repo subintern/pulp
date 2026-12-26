@@ -117,7 +117,7 @@ Step syntax: `op:key=value;key=value`, comma-separated; write a comma or semicol
   sounds serious.
 - **A password in the command stays in the shell history and shows in `ps`.** `unlock` and `encrypt`
   also read it from stdin with `--password-stdin` (line 2: the owner password).
-- **Use `redact` for secrets.** `edit-text` changes the words on the page, but copies in links, form fields or properties stay.
+- **Use `redact` for secrets.** `edit-text` changes the words on the page, but copies in stamps, links, form fields or properties stay. It names the pages only for words drawn as one object, such as a letterhead.
 - Pulp parallelizes independent page and file work only. It keeps shared PDF mutations and workflow steps serial.
 
 ## Parity

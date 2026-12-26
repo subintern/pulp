@@ -90,6 +90,17 @@ describe("portable document operations", () => {
     expect(items.map((item) => ("str" in item ? item.str : "")).join("").trim()).toBe("Hello CLI");
   });
 
+  test("names the page where words drawn as one object stay", async () => {
+    const doc = await PDFDocument.load(await textPdf("Hello Pulp"));
+    const [stamp] = await doc.embedPdf(await textPdf("Stamp Pulp"));
+    doc.getPage(0).drawPage(stamp!, { x: 0, y: -60 });
+    const both = await editPdfText(await doc.save(), [{ find: "Pulp", replace: "CLI" }]);
+    expect(both.edits).toBe(1);
+    expect(both.left).toEqual([1]);
+    const plain = await editPdfText(await textPdf("Hello Pulp"), [{ find: "Pulp", replace: "Pulp 2" }]);
+    expect(plain.left).toEqual([]);
+  });
+
   test("converts Excel to PDF and PDF to Excel", async () => {
     const workbook = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(
