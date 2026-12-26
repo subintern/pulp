@@ -205,7 +205,7 @@ function Redact({ file, info }: { file: File; info: DocInfo }) {
   const { pending } = desk;
   const leave = async (): Promise<false> => {
     if (finder.running) toast("Still looking for places to black out. Try again in a moment.");
-    else await run();
+    else if (!job.running) await run(); // else it is at it, and would start over
     return false; // the pages are looked over before the file goes anywhere
   };
   const leaveRef = useRef(leave);
