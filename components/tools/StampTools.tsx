@@ -10,7 +10,7 @@ import { Pages } from "@/components/Pages";
 import { Act, Layout, PanelHead, useJob, Workspace, type Ready } from "@/components/Workspace";
 import { Movable } from "@/components/Movable";
 import { Field, Note, Segment, Slider, Switch } from "@/components/ui";
-import type { OpParams, Spot } from "@/lib/ops";
+import { atFoot, type OpParams, type Spot } from "@/lib/ops";
 import { bytesOf, engine } from "@/lib/engine";
 
 function useOp(slug: string, file: File) {
@@ -111,7 +111,7 @@ function PageNumbers({ file }: Ready) {
         <Pages
           file={file}
           over={(page, [w, h], total) => (
-            <Movable at={at ?? { x: 0.5, y: 1 - (24 + size * 0.35) / h }} onMove={({ x, y }) => setAt({ x, y })} label="Page number">
+            <Movable at={at ?? atFoot(size, h)} onMove={({ x, y }) => setAt({ x, y })} label="Page number">
               <Print size={size} width={w} className="!static block">
                 {fill(page, total)}
               </Print>

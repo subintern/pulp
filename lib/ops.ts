@@ -115,14 +115,29 @@ export interface Spot {
 }
 
 /**
+ * The page as the visitor sees it: its turn, the part of the sheet that shows (a crop box
+ * counts only as far as the sheet goes), and the width and height after the turn.
+ */
+export function asShown(page: PDFPage) {
+  const turn = ((page.getRotation().angle % 360) + 360) % 360;
+  const [sheet, crop] = [page.getMediaBox(), page.getCropBox()].map((r) => [Math.min(r.x, r.x + r.width), Math.min(r.y, r.y + r.height), Math.max(r.x, r.x + r.width), Math.max(r.y, r.y + r.height)]);
+  const both = [Math.max(sheet[0], crop[0]), Math.max(sheet[1], crop[1]), Math.min(sheet[2], crop[2]), Math.min(sheet[3], crop[3])];
+  const [x, y, right, top] = both[2] > both[0] && both[3] > both[1] ? both : sheet;
+  const box = { x, y, width: right - x, height: top - y };
+  const [w, h] = turn % 180 ? [box.height, box.width] : [box.width, box.height];
+  return { turn, box, w, h };
+}
+
+/** The usual place for a page number or footer on a page `height` points high: the line stands 24 points above the edge. */
+export const atFoot = (size: number, height: number): Spot => ({ x: 0.5, y: 1 - (24 + size * 0.35) / height });
+
+/**
  * Where to start drawing a line of text so that its middle lands on `spot` and it
  * reads upright (or tilted by `tilt` degrees) on the page as shown, whatever the
  * page's own rotation and crop box are.
  */
 export function textAt(page: PDFPage, spot: Spot, width: number, size: number, tilt = 0): { x: number; y: number; angle: number } {
-  const turn = ((page.getRotation().angle % 360) + 360) % 360;
-  const box = page.getCropBox();
-  const [w, h] = turn % 180 ? [box.height, box.width] : [box.width, box.height];
+  const { turn, box, w, h } = asShown(page);
   const a = (tilt * Math.PI) / 180;
   // from the middle back along the line, then down to the baseline (y grows downwards here)
   const vx = spot.x * w - (Math.cos(a) * width) / 2 + Math.sin(a) * size * 0.35;
@@ -287,17 +302,15 @@ export const OPS: Record<string, Op> = {
       const opacity = clamp(Number(params.opacity ?? 0.15), 0.02, 1);
       const size = clamp(Number(params.size ?? 60), 8, 200);
       for (const page of doc.getPages()) {
-        const { width, height } = page.getSize();
-        const textW = font.widthOfTextAtSize(text, size);
-        const at = params.at ? textAt(page, params.at as Spot, textW, size, 45) : null;
+        const { x, y, angle } = textAt(page, (params.at as Spot | null) ?? { x: 0.5, y: 0.5 }, font.widthOfTextAtSize(text, size), size, 45);
         page.drawText(text, {
-          x: at?.x ?? width / 2 - (textW / 2) * Math.SQRT1_2,
-          y: at?.y ?? height / 2 - (size / 2) * Math.SQRT1_2,
+          x,
+          y,
           size,
           font,
           color: rgb(0.5, 0.5, 0.5),
           opacity,
-          rotate: degrees(at?.angle ?? 45),
+          rotate: degrees(angle),
         });
       }
       return doc.save();
@@ -320,16 +333,14 @@ export const OPS: Record<string, Op> = {
         const label = fmt
           .replace(/\btotal\b/g, String(pages.length))
           .replace(/\bn\b/g, String(i + 1));
-        const { width } = page.getSize();
-        const textW = font.widthOfTextAtSize(label, size);
-        const at = params.at ? textAt(page, params.at as Spot, textW, size) : null;
+        const { x, y, angle } = textAt(page, (params.at as Spot | null) ?? atFoot(size, asShown(page).h), font.widthOfTextAtSize(label, size), size);
         page.drawText(label, {
-          x: at?.x ?? width / 2 - textW / 2,
-          y: at?.y ?? 24,
+          x,
+          y,
           size,
           font,
           color: rgb(0.35, 0.35, 0.35),
-          rotate: degrees(at?.angle ?? 0),
+          rotate: degrees(angle),
         });
       });
       return doc.save();
@@ -376,7 +387,7 @@ export const OPS: Record<string, Op> = {
     desc: "add a header and/or footer — tokens: {page} {total} {date}",
     defaults: { header: "", footer: "{page} / {total}", size: 10 },
     run: async (bytes, params) => {
-      const { PDFDocument, StandardFonts, rgb } = await loadPdfLib();
+      const { PDFDocument, StandardFonts, degrees, rgb } = await loadPdfLib();
       const doc = await PDFDocument.load(bytes, { ignoreEncryption: true, updateMetadata: false });
       const font = await doc.embedFont(StandardFonts.Helvetica);
       const size = clamp(Number(params.size ?? 10), 6, 24);
@@ -388,15 +399,15 @@ export const OPS: Record<string, Op> = {
           .replace(/\{page\}/g, String(i + 1))
           .replace(/\{date\}/g, today);
       pages.forEach((page, i) => {
-        const { width, height } = page.getSize();
-        const draw = (raw: string, y: number) => {
+        const { h } = asShown(page);
+        const draw = (raw: string, spot: Spot) => {
           const text = fill(raw, i);
           if (!text) return;
-          const w = font.widthOfTextAtSize(text, size);
-          page.drawText(text, { x: width / 2 - w / 2, y, size, font, color: rgb(0.35, 0.35, 0.35) });
+          const { x, y, angle } = textAt(page, spot, font.widthOfTextAtSize(text, size), size);
+          page.drawText(text, { x, y, size, font, color: rgb(0.35, 0.35, 0.35), rotate: degrees(angle) });
         };
-        draw((params.header as string) || "", height - 24 - size);
-        draw((params.footer as string) || "", 24);
+        draw((params.header as string) || "", { x: 0.5, y: (24 + size * 0.65) / h });
+        draw((params.footer as string) || "", atFoot(size, h));
       });
       return doc.save();
     },
