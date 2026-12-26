@@ -119,6 +119,10 @@ async function gsBinary(): Promise<string> {
 
 /** Run one ladder rung through the gs binary. Raw — no size guard. */
 async function runRung(bytes: Uint8Array, rung: CompressRung): Promise<Uint8Array> {
+  // as in public/background-worker.js: pdfwrite ignores -dJPEGQ, and copies a scan's JPEGs through
+  // unless it is told to make them new
+  const scale = rung.jpeg < 50 ? 5000 / rung.jpeg : 200 - 2 * rung.jpeg;
+  const jpeg = `<< /QFactor ${(scale / 100).toFixed(2)} /Blend 1 /HSamples [2 1 1 2] /VSamples [2 1 1 2] >>`;
   const gs = await gsBinary();
   return await inPrivateFolder(async (dir) => {
     const src = join(dir, "in.pdf");
@@ -132,10 +136,14 @@ async function runRung(bytes: Uint8Array, rung: CompressRung): Promise<Uint8Arra
         "-dDownsampleColorImages=true", `-dColorImageResolution=${rung.dpi}`,
         "-dDownsampleGrayImages=true", `-dGrayImageResolution=${rung.dpi}`,
         "-dDownsampleMonoImages=true", "-dMonoImageResolution=300",
-        "-dAutoFilterColorImages=false", "-sColorImageFilter=DCTEncode",
-        `-dJPEGQ=${rung.jpeg}`,
+        "-dColorImageDownsampleThreshold=1.0", "-dGrayImageDownsampleThreshold=1.0",
+        "-dAutoFilterColorImages=false", "-dColorImageFilter=/DCTEncode",
+        "-dAutoFilterGrayImages=false", "-dGrayImageFilter=/DCTEncode",
+        "-dPassThroughJPEGImages=false",
         "-dCompressFonts=true", "-dSubsetFonts=true",
-        `-sOutputFile=${dst}`, src,
+        `-sOutputFile=${dst}`,
+        "-c", `<< /ColorImageDict ${jpeg} /GrayImageDict ${jpeg} >> setdistillerparams`,
+        "-f", src,
       ],
       // its own scratch files hold parts of the document too
       { stdout: "ignore", stderr: "pipe", env: { ...process.env, TMPDIR: dir } }
