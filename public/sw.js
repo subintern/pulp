@@ -110,7 +110,7 @@ self.addEventListener("fetch", (event) => {
   if (request.method !== "GET") return;
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return; // never touch cross-origin
-  if (url.searchParams.has("src") || request.cache === "no-store") return;
+  if ([url.search, url.hash.slice(1)].some((s) => new URLSearchParams(s).has("src")) || request.cache === "no-store") return;
 
   // page navigations: a page that is not stored leads to the front page, which says why
   if (request.mode === "navigate") {

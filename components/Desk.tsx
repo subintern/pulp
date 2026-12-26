@@ -499,30 +499,42 @@ export function Desk({ children }: { children: ReactNode }) {
     toast(`No connection, so “${TOOLS.find((t) => t.slug === missed)?.name ?? "that page"}” could not be loaded. Try again when you are online.`);
   }, [toast]);
 
-  // ?src=https://… lets another subintern product (docshare) hand over a file.
-  // The bytes come straight to this browser.
+  // ?src=https://… or #src=https://… lets another subintern product (docshare) hand over a file.
+  // The bytes come straight to this browser. After # the address does not reach pulp's own server.
   useEffect(() => {
-    const src = new URLSearchParams(location.search).get("src");
-    if (!src || !/^https:\/\//i.test(src)) return;
-    const leaf = src.split(/[?#]/)[0].split("/").pop() || "file";
-    let name = leaf;
-    try { name = decodeURIComponent(leaf); } catch { /* a literal percent in a filename */ }
-    name = name.replace(/[\\/]/g, "_");
-    const stop = new AbortController();
-    fetch(src, { signal: stop.signal, referrerPolicy: "no-referrer", cache: "no-store" })
-      .then(async (res) => {
-        if (!res.ok) throw new Error(String(res.status));
-        const blob = await res.blob();
-        stop.signal.throwIfAborted();
-        const address = new URL(location.href);
-        address.searchParams.delete("src");
-        history.replaceState(history.state, "", address);
-        await open([new File([blob], name, { type: blob.type })]);
-      })
-      .catch((e) => {
-        if (e.name !== "AbortError") toast(`Couldn’t fetch ${name}. Download it and drop it here.`);
-      });
-    return () => stop.abort();
+    let stop: AbortController | undefined;
+    const hashed = () => new URLSearchParams(location.hash.slice(1)).get("src");
+    const take = (src: string | null) => {
+      if (!src || !/^https:\/\//i.test(src)) return;
+      const leaf = src.split(/[?#]/)[0].split("/").pop() || "file";
+      let name = leaf;
+      try { name = decodeURIComponent(leaf); } catch { /* a literal percent in a filename */ }
+      name = name.replace(/[\\/]/g, "_");
+      stop?.abort();
+      const { signal } = (stop = new AbortController());
+      fetch(src, { signal, referrerPolicy: "no-referrer", cache: "no-store" })
+        .then(async (res) => {
+          if (!res.ok) throw new Error(String(res.status));
+          const blob = await res.blob();
+          signal.throwIfAborted();
+          const address = new URL(location.href);
+          address.searchParams.delete("src");
+          if (hashed() !== null) address.hash = "";
+          history.replaceState(history.state, "", address);
+          await open([new File([blob], name, { type: blob.type })]);
+        })
+        .catch((e) => {
+          if (e.name !== "AbortError") toast(`Couldn’t fetch ${name}. Download it and drop it here.`);
+        });
+    };
+    take(hashed() ?? new URLSearchParams(location.search).get("src"));
+    // where pulp is open already, an address that differs only after # loads no page
+    const again = () => take(hashed());
+    addEventListener("hashchange", again);
+    return () => {
+      removeEventListener("hashchange", again);
+      stop?.abort();
+    };
   }, [open, toast]);
 
   // once the pages are on screen: the worker that edits PDFs, and every tool's page for when the connection drops
