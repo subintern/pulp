@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 
 import { useInfo } from "./Desk";
 import { Hits, SelectionBar, Words } from "./Reader";
 import { Icon } from "./ui";
-import { kindOf } from "@/lib/files";
+import { fileId, kindOf } from "@/lib/files";
 
 /** One page, drawn only while it is near the screen. */
 export function Sheet({
@@ -70,7 +70,7 @@ export function Sheet({
 /** The whole document, to read or to preview a change on. */
 export function Pages({ file, over, select }: { file: File; select?: boolean; over?: (page: number, size: [number, number], total: number) => ReactNode }) {
   const info = useInfo(file);
-  if (kindOf(file) === "image") return <Picture file={file} />;
+  if (kindOf(file) === "image") return <Picture key={fileId(file)} file={file} />;
   if (!info) return <Waiting />;
   if (info.locked) return <Empty icon="lock" text="This PDF needs its password." />;
   if (info.broken) return <Empty text="This PDF does not open. It may be damaged." />;
