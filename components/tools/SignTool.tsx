@@ -256,8 +256,25 @@ async function fromPicture(file: File): Promise<Ink> {
 /** A place to sign with a finger, pen or mouse. Fast strokes come out thinner. */
 function Pad({ ink, onInk }: { ink: Ink | null; onInk: (i: Ink | null) => void }) {
   const ref = useRef<HTMLCanvasElement>(null);
-  const last = useRef<{ x: number; y: number; w: number; t: number } | null>(null);
+  // the one finger or pen that draws; `len`: how far it has moved
+  const last = useRef<{ id: number; x: number; y: number; w: number; t: number; len: number } | null>(null);
   const [drawn, setDrawn] = useState(false);
+
+  // a signature kept from before stands on the pad again, so more strokes add to it
+  useEffect(() => {
+    if (!ink) return;
+    let live = true;
+    void createImageBitmap(ink.png).then((bmp) => {
+      if (!live) return;
+      const k = Math.min(1, 1040 / bmp.width, 460 / bmp.height);
+      ref.current!.getContext("2d")!.drawImage(bmp, Math.round((1040 - bmp.width * k) / 2), Math.round((460 - bmp.height * k) / 2), bmp.width * k, bmp.height * k);
+    });
+    return () => {
+      live = false;
+    };
+    // only when the pad appears: later ink was drawn on it
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const at = (e: { clientX: number; clientY: number }) => {
     const r = ref.current!.getBoundingClientRect();
@@ -265,14 +282,10 @@ function Pad({ ink, onInk }: { ink: Ink | null; onInk: (i: Ink | null) => void }
     return { x: (e.clientX - r.left) * k, y: (e.clientY - r.top) * k };
   };
   const down = (e: PointerEvent<HTMLCanvasElement>) => {
+    // a palm or second finger does not cut into a stroke; a hand that only rests gives way, and always to a pen
+    if (last.current && last.current.len > 30 && e.pointerType !== "pen") return;
     e.currentTarget.setPointerCapture(e.pointerId);
-    const p = at(e);
-    last.current = { ...p, w: 7, t: e.timeStamp };
-    const g = ref.current!.getContext("2d")!;
-    g.fillStyle = PEN;
-    g.beginPath();
-    g.arc(p.x, p.y, 3.4, 0, 7);
-    g.fill();
+    last.current = { ...at(e), id: e.pointerId, w: 7, t: e.timeStamp, len: 0 };
     setDrawn(true);
   };
   const move = (e: PointerEvent<HTMLCanvasElement>) => {
@@ -281,7 +294,7 @@ function Pad({ ink, onInk }: { ink: Ink | null; onInk: (i: Ink | null) => void }
     g.lineCap = g.lineJoin = "round";
     for (const step of e.nativeEvent.getCoalescedEvents?.() ?? [e.nativeEvent]) {
       const from = last.current;
-      if (!from) return;
+      if (from?.id !== e.pointerId) return;
       const p = at(step);
       const far = Math.hypot(p.x - from.x, p.y - from.y);
       if (far < 2) continue;
@@ -292,12 +305,21 @@ function Pad({ ink, onInk }: { ink: Ink | null; onInk: (i: Ink | null) => void }
       g.moveTo(from.x, from.y);
       g.lineTo(p.x, p.y);
       g.stroke();
-      last.current = { ...p, w, t: step.timeStamp };
+      last.current = { ...p, id: from.id, w, t: step.timeStamp, len: from.len + far };
     }
   };
-  const up = () => {
-    if (!last.current) return;
+  const up = (e: PointerEvent<HTMLCanvasElement>) => {
+    const p = last.current;
+    if (p?.id !== e.pointerId) return;
     last.current = null;
+    if (!p.len) {
+      // a tap is a dot
+      const g = ref.current!.getContext("2d")!;
+      g.fillStyle = PEN;
+      g.beginPath();
+      g.arc(p.x, p.y, 3.4, 0, 7);
+      g.fill();
+    }
     void trimmed(ref.current!).then(onInk);
   };
   return (
