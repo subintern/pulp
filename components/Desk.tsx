@@ -428,7 +428,8 @@ export function Desk({ children }: { children: ReactNode }) {
     held.current = now;
     if (!gone.length) return;
     for (const [key, v] of kept) {
-      if (gone.some((f) => key.endsWith(`.${fileId(f)}`))) kept.delete(key);
+      // with the last file closed, the signature goes too: the next one here may be someone else
+      if (gone.some((f) => key.endsWith(`.${fileId(f)}`)) || (!now.length && key.startsWith("sign."))) kept.delete(key);
       else if (Array.isArray(v)) kept.set(key, v.filter((x) => !gone.includes(x.file)));
     }
     void import("@/lib/doc").then((m) => gone.forEach(m.closeDoc)).catch(() => {}); // not loaded: nothing to close
