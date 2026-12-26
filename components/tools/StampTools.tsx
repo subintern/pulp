@@ -9,6 +9,7 @@ import { TurnedSheet } from "@/components/PageDeck";
 import { Pages } from "@/components/Pages";
 import { Act, Layout, PanelHead, useJob, Workspace, type Ready } from "@/components/Workspace";
 import { Movable } from "@/components/Movable";
+import { SignedNote } from "@/components/tools/EncryptTool";
 import { Field, Note, Segment, Slider, Switch } from "@/components/ui";
 import type { DocInfo } from "@/lib/files";
 import { atFoot, numberText, today, type OpParams, type Spot } from "@/lib/ops";
@@ -96,6 +97,7 @@ function Rotate({ file, info }: Ready) {
       act={<Act job={job} label="Turn every page" onRun={run} />}
     >
       <PanelHead slug="rotate" />
+      <SignedNote file={file} />
       <Segment
         label="Direction"
         showLabel={false}
@@ -142,6 +144,7 @@ function PageNumbers({ file }: Ready) {
       act={<Act job={job} label="Add page numbers" disabled={!ready} why="Keep an “n” in the text: it becomes the page number." onRun={run} />}
     >
       <PanelHead slug="page-numbers" />
+      <SignedNote file={file} />
       <Placed at={at} what="the number" onReset={() => setAt(null)} />
       <Segment label="Looks like" value={format} options={FORMATS.map((f) => ({ value: f, label: numberText(f, 3, 12) }))} onChange={setFormat} />
       <Field label="Or write your own" hint="n is the page, total is the last page.">
@@ -188,6 +191,7 @@ function HeaderFooter({ file }: Ready) {
       act={<Act job={job} label="Add to every page" disabled={!top && !foot} why="Type a header or a footer." onRun={run} />}
     >
       <PanelHead slug="header-footer" />
+      <SignedNote file={file} />
       <Field label="Header">{(id) => <input id={id} className="field" value={header} placeholder="Nothing" onFocus={() => setAt("header")} onChange={(e) => setHeader(e.target.value)} />}</Field>
       <Field label="Footer">{(id) => <input id={id} className="field" value={footer} placeholder="Nothing" onFocus={() => setAt("footer")} onChange={(e) => setFooter(e.target.value)} />}</Field>
       <div>
@@ -232,6 +236,7 @@ function Watermark({ file }: Ready) {
       act={<Act job={job} label="Stamp every page" disabled={!text.trim()} why="Type the text to stamp." onRun={run} />}
     >
       <PanelHead slug="watermark" />
+      <SignedNote file={file} />
       <Placed at={at} what="the text" onReset={() => setAt(null)} />
       <Field label="Text">{(id) => <input id={id} className="field" value={text} onChange={(e) => setText(e.target.value)} />}</Field>
       <div className="flex flex-wrap gap-2">
@@ -290,6 +295,7 @@ function Crop({ file, info }: { file: File; info: DocInfo }) {
       act={<Act job={job} label="Trim every page" disabled={!any} onRun={run} />}
     >
       <PanelHead slug="crop" />
+      <SignedNote file={file} />
       {each ? (
         EDGES.map((e) => <Slider key={e} label={e[0].toUpperCase() + e.slice(1)} min={0} max={max} value={trim[e]} show={mm} onChange={(v) => setTrim((t) => ({ ...t, [e]: v }))} />)
       ) : (

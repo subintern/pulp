@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type PointerEvent } from "react";
 import { useDesk, useKept } from "@/components/Desk";
 import { Movable, type Place } from "@/components/Movable";
+import { SignedNote } from "@/components/tools/EncryptTool";
 import { OnePage } from "@/components/OnePage";
 import { Pages, useObjectUrl } from "@/components/Pages";
 import { Act, Layout, PanelHead, useJob, Workspace } from "@/components/Workspace";
@@ -131,6 +132,7 @@ function Sign({ file, info }: { file: File; info: DocInfo }) {
       act={<Act job={job} label="Put it on the page" disabled={!placed} why={has ? "Click the page where it should go." : how === "draw" ? "Draw it first." : how === "type" ? "Type your name first." : "Choose a picture first."} onRun={run} />}
     >
       <PanelHead slug="sign" />
+      <SignedNote file={file} />
       <Segment
         label="How"
         showLabel={false}

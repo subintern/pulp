@@ -47,12 +47,7 @@ async function isSigned(file: File): Promise<boolean> {
   return false;
 }
 
-function Encrypt({ file, info }: Ready) {
-  const desk = useDesk();
-  const job = useJob();
-  const [password, setPassword] = useState("");
-  const [separate, setSeparate] = useState(false);
-  const [owner, setOwner] = useState("");
+export function SignedNote({ file }: { file: File }) {
   const [signed, setSigned] = useState(false);
   useEffect(() => {
     let gone = false;
@@ -61,6 +56,15 @@ function Encrypt({ file, info }: Ready) {
       gone = true;
     };
   }, [file]);
+  return signed && <Note>This PDF is digitally signed. Any change breaks that signature.</Note>;
+}
+
+function Encrypt({ file, info }: Ready) {
+  const desk = useDesk();
+  const job = useJob();
+  const [password, setPassword] = useState("");
+  const [separate, setSeparate] = useState(false);
+  const [owner, setOwner] = useState("");
   const invalid = [password, ...(separate ? [owner] : [])].some((s) => s.length > 32 || /[^ -~]/.test(s));
   const disabled = !info || !password || invalid || (separate && !owner);
   const run = () => {
@@ -81,7 +85,7 @@ function Encrypt({ file, info }: Ready) {
       <Switch label="Separate owner password" checked={separate} onChange={setSeparate} />
       {separate && <Field label="Owner password">{(id) => <PasswordInput id={id} value={owner} onChange={setOwner} onEnter={run} />}</Field>}
       {separate && <Note>Both passwords open the file. Neither stops anyone from printing, copying or changing it.</Note>}
-      {signed && <Note>This PDF is digitally signed. Adding a password breaks the signature.</Note>}
+      <SignedNote file={file} />
       <Note>This uses the older 128-bit RC4 standard. For sensitive documents, use a PDF tool with AES encryption.</Note>
     </Layout>
   );
