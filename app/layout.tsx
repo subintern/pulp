@@ -16,6 +16,10 @@ const spaceGrotesk = localFont({
   weight: "300 700",
 });
 
+// opening a file needs it, and iPhones before iOS 17.4 and Chrome before 119 do not have it;
+// scripts/copy-pdf-worker.mjs gives the pdf.js worker the same line
+const WITH_RESOLVERS = "Promise.withResolvers??=function(){let a,b;const promise=new this((y,n)=>{a=y;b=n});return{promise,resolve:a,reject:b}};";
+
 const title = "pulp: PDF tools that work in your browser";
 const description =
   "Make a PDF smaller, join and split files, delete pages, add a password or convert to Word and JPG. Your files stay on your device. Free, no account.";
@@ -65,7 +69,7 @@ export default function RootLayout({
       suppressHydrationWarning
     >
       <head>
-        <script dangerouslySetInnerHTML={{ __html: PALETTE_INIT_SCRIPT }} />
+        <script dangerouslySetInnerHTML={{ __html: WITH_RESOLVERS + PALETTE_INIT_SCRIPT }} />
       </head>
       <body>
         <ThemeProvider attribute="class" defaultTheme="light" enableSystem={false}>
