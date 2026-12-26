@@ -100,3 +100,9 @@ export function isBlack(rgba: Uint8ClampedArray): boolean {
   for (let i = 0; i < rgba.length; i += 4) if (rgba[i] * 0.299 + rgba[i + 1] * 0.587 + rgba[i + 2] * 0.114 > 80) return false;
   return rgba.length > 0;
 }
+
+/** The same for a lossless picture, `depth` bytes to a pixel. A browser may shift single pixels by one against tracking. */
+export function isBlackIn(rows: Uint8Array, width: number, depth: number, [x, y, w, h]: ReturnType<typeof pixelsOf>): boolean {
+  for (let row = y; row < y + h; row++) for (let i = (row * width + x) * depth; i < (row * width + x + w) * depth; i++) if (rows[i] > 8) return false;
+  return w > 0 && h > 0;
+}

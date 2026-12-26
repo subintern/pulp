@@ -3,9 +3,9 @@
 
 import { createCanvas, loadImage } from "@napi-rs/canvas";
 import { expect, test } from "bun:test";
-import { blackBoxes, isBlack, marksKey, pixelsOf, waitsForBlack, type Mark } from "@/lib/marks";
+import { blackBoxes, isBlack, isBlackIn, marksKey, pixelsOf, waitsForBlack, type Mark } from "@/lib/marks";
 import { setPdfjs } from "@/lib/pdf";
-import { onlyPictures, picturePdf, sharpness } from "@/lib/picture-pdf";
+import { onlyPictures, pack, PHOTO, picturePdf, sharpness, type Saved } from "@/lib/picture-pdf";
 import { findAll, wordRule } from "@/lib/text";
 import { loadHeadlessPdfjs, openPdf } from "./pdf-runtime.ts";
 import { pdfToImages, redactPdf } from "./raster-ops.ts";
@@ -130,8 +130,8 @@ test("the length of a box does not tell the name, and touching marks are one box
   expect(blackBoxes([drawn], SIZE)).toEqual([{ ...drawn.boxes[0]!, of: [1] }]);
 });
 
-/** A page picture with red and blue letters, and a box over some of them unless `open`. */
-function picture(open = false) {
+/** Red with white letters and a box over some of them unless `open`; as a photo with a grain all over. */
+function drawing({ open = false, photo = false } = {}) {
   const canvas = createCanvas(800, 400);
   const g = canvas.getContext("2d");
   g.fillStyle = "#ff0000";
@@ -139,54 +139,77 @@ function picture(open = false) {
   g.fillStyle = "#fff";
   g.font = "40px sans-serif";
   for (let y = 30; y < 400; y += 41) g.fillText("WMWMWMWMWMWMWMWMWMW", 3, y);
+  if (photo) {
+    const all = g.getImageData(0, 0, 800, 400);
+    for (let i = 0; i < all.data.length; i++) if (i % 4 < 3) all.data[i] = Math.abs(all.data[i]! - ((i * 7919) % 13));
+    g.putImageData(all, 0, 0);
+  }
   g.fillStyle = "#000";
   if (!open) g.fillRect(...pixelsOf(BOX, 800, 400));
-  return { jpeg: new Uint8Array(canvas.toBuffer("image/jpeg", 90)), width: 288, height: 144 };
+  return canvas;
 }
 const BOX = { x: 0.111, y: 0.123, w: 0.333, h: 0.123 };
+const packed = async (canvas: ReturnType<typeof drawing>, jpeg = new Uint8Array(canvas.toBuffer("image/jpeg", PHOTO))) => {
+  const g = canvas.getContext("2d");
+  return { ...(await pack(g as unknown as Parameters<typeof pack>[0], canvas.width, canvas.height, async () => jpeg)), width: canvas.width / 2, height: canvas.height / 2 };
+};
 
 test("a box is read back as black from the saved picture, and one that is not there is noticed", async () => {
-  for (const open of [false, true]) {
-    const [jpeg] = onlyPictures(picturePdf([picture(open)]));
+  const black = async (saved: Saved) => {
+    if ("rows" in saved) return isBlackIn(saved.rows, saved.width, saved.depth, pixelsOf(BOX, 800, 400));
     const g = createCanvas(800, 400).getContext("2d");
-    g.drawImage(await loadImage(Buffer.from(jpeg!)), 0, 0);
-    expect(isBlack(g.getImageData(...pixelsOf(BOX, 800, 400)).data as Uint8ClampedArray)).toBe(!open);
+    g.drawImage(await loadImage(Buffer.from(saved.jpeg)), 0, 0);
+    return isBlack(g.getImageData(...pixelsOf(BOX, 800, 400)).data as Uint8ClampedArray);
+  };
+  for (const photo of [false, true]) {
+    const picture = await packed(drawing({ photo }));
+    expect(picture.kind).toBe(photo ? "photo" : "colour");
+    expect(await onlyPictures(picturePdf([picture]), black)).toBe(1);
+    await expect(onlyPictures(picturePdf([await packed(drawing({ photo, open: true }))]), black)).rejects.toThrow();
   }
 });
 
 test("the new file opens, and holds pictures and nothing else", async () => {
-  const bytes = picturePdf([picture(), picture()]);
-  expect(onlyPictures(bytes).length).toBe(2);
-  const doc = await openPdf(bytes);
+  const file = picturePdf([await packed(drawing()), await packed(drawing({ photo: true }))]);
+  expect(await onlyPictures(file, () => true)).toBe(2);
+  const doc = await openPdf(new Uint8Array(await file.arrayBuffer()));
   expect(doc.numPages).toBe(2);
-  expect((await doc.getPage(2)).view).toEqual([0, 0, 288, 144]);
+  expect((await doc.getPage(2)).view).toEqual([0, 0, 400, 200]);
   expect((await doc.getMetadata()).metadata).toBeNull();
   await doc.destroy();
 });
 
-test("anything else in the file is refused", () => {
-  const { jpeg, ...size } = picture();
-  const good = Buffer.from(picturePdf([{ jpeg, ...size }])).toString("latin1");
-  const refused = (text: string) => expect(() => onlyPictures(Uint8Array.from(Buffer.from(text, "latin1")))).toThrow();
+test("anything else in the file is refused", async () => {
+  const textOf = async (file: Blob) => Buffer.from(await file.arrayBuffer()).toString("latin1");
+  const refused = (text: string) => expect(onlyPictures(new Blob([Uint8Array.from(Buffer.from(text, "latin1"))]), () => true)).rejects.toThrow();
+  const photo = drawing({ photo: true });
+  const jpeg = new Uint8Array(photo.toBuffer("image/jpeg", PHOTO));
+  const good = await textOf(picturePdf([await packed(photo, jpeg)]));
   const cut = (a: string, b: string) => {
     expect(good).toContain(a);
     return good.replace(a, () => b);
   };
-  refused(`${good}% Kranzelmann`); // behind the end, as a second version would be
-  refused(good + good);
-  refused(cut("xref\n", "7 0 obj\n(Kranzelmann)\nendobj\nxref\n"));
-  refused(cut("/Root 1 0 R", "/Root 1 0 R /Info 7 0 R"));
-  refused(cut("/Pages 2 0 R", "/Pages 2 0 R /Metadata 7 0 R"));
-  refused(cut("/Contents 4 0 R", "/Contents 4 0 R /Annots [7 0 R]"));
-  refused(cut("/P Do", "/P Do (Kranzelmann) Tj"));
-  refused(cut("/Kids [3 0 R]", "/Kids [3 0 R 3 0 R]"));
-  refused(cut("%PDF-1.4\n", "%PDF-1.4\n% Kranzelmann\n"));
+  await refused(`${good}% Kranzelmann`); // behind the end, as a second version would be
+  await refused(good + good);
+  await refused(cut("xref\n", "7 0 obj\n(Kranzelmann)\nendobj\nxref\n"));
+  await refused(cut("/Root 1 0 R", "/Root 1 0 R /Info 7 0 R"));
+  await refused(cut("/Pages 2 0 R", "/Pages 2 0 R /Metadata 7 0 R"));
+  await refused(cut("/Contents 4 0 R", "/Contents 4 0 R /Annots [7 0 R]"));
+  await refused(cut("/P Do", "/P Do (Kranzelmann) Tj"));
+  await refused(cut("/Kids [3 0 R]", "/Kids [3 0 R 3 0 R]"));
+  await refused(cut("%PDF-1.4\n", "%PDF-1.4\n% Kranzelmann\n"));
   // a note in the picture is left out when the file is made, and refused when it is there
   const note = [0xff, 0xfe, 0, 5, 0x41, 0x62, 0x63];
   const noted = Uint8Array.from([...jpeg.subarray(0, 2), ...note, ...jpeg.subarray(2)]);
-  expect(Buffer.from(picturePdf([{ jpeg: noted, ...size }])).toString("latin1")).toBe(good);
-  const long = Number(/\/DCTDecode \/Length (\d+)/.exec(good)![1]);
-  refused(good.replace(`/Length ${long} >>\nstream\n\xff\xd8`, () => `/Length ${long + 7} >>\nstream\n\xff\xd8${String.fromCharCode(...note)}`));
+  expect(await textOf(picturePdf([await packed(photo, noted)]))).toBe(good);
+  // a file whose numbers are all right, but its picture carries something else along
+  const picture = await packed(drawing());
+  const bytes = new Uint8Array(await picture.data.arrayBuffer());
+  const withData = async (data: Uint8Array, kind: "photo" | "colour") => refused(await textOf(picturePdf([{ ...picture, kind, data: new Blob([data as BlobPart]) }])));
+  await withData(noted, "photo");
+  await withData(Uint8Array.from([...bytes, ...note]), "colour");
+  await withData(bytes.subarray(0, -9), "colour");
+  await refused((await textOf(picturePdf([picture]))).replace("/Height 400", "/Height 300"));
 });
 
 test("a page is drawn with 200 dpi, a card finer, a wall plan no larger than a phone can draw", () => {

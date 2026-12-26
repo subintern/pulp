@@ -8,10 +8,10 @@ import { boxStyle, Loupe } from "@/components/Reader";
 import { Act, Layout, PanelHead, useJob, Workspace } from "@/components/Workspace";
 import { Icon, Note } from "@/components/ui";
 import type { DocInfo } from "@/lib/files";
-import { bytesOf } from "@/lib/engine";
-import { blackBoxes, isBlack, marksKey, pixelsOf, type Mark } from "@/lib/marks";
-import { NOT_KEPT, onlyPictures, picturePdf, sharpness } from "@/lib/picture-pdf";
-import { pagePictures } from "@/lib/raster";
+import { encodeCanvas } from "@/lib/doc";
+import { blackBoxes, isBlack, isBlackIn, marksKey, pixelsOf, type Mark } from "@/lib/marks";
+import { NOT_KEPT, onlyPictures, pack, PHOTO, picturePdf, sharpness, type Saved } from "@/lib/picture-pdf";
+import { onPages } from "@/lib/raster";
 import { PATTERNS } from "@/lib/scanner";
 import { Say } from "@/lib/say";
 import { exactWords, findAll, pagesOf, pageWords, wordRule, wordsInside, type Box, type Hit, type Rule } from "@/lib/text";
@@ -154,27 +154,21 @@ function Redact({ file, info }: { file: File; info: DocInfo }) {
   // what is left of a word in fonts, letter spacing, links or properties cannot be cleaned out one by one.
   const run = () =>
     job.start(async (ctx) => {
-      const pages = await pagePictures(file, ctx, {
-        scale: (page) => sharpness(info.sizes[page - 1]),
-        quality: 0.9,
-        label: "Blacking out",
-        paint: (canvas, page) => {
-          const g = canvas.getContext("2d")!;
-          g.fillStyle = "#000";
-          for (const b of blackOn(page)) g.fillRect(...pixelsOf(b, canvas.width, canvas.height));
-        },
+      const pages = await onPages(file, ctx, { scale: (page) => sharpness(info.sizes[page - 1]), label: "Blacking out" }, async (canvas, page, size) => {
+        const g = canvas.getContext("2d")!;
+        g.fillStyle = "#000";
+        for (const b of blackOn(page)) g.fillRect(...pixelsOf(b, canvas.width, canvas.height));
+        return { ...size, ...(await pack(g, canvas.width, canvas.height, () => encodeCanvas(canvas, "image/jpeg", PHOTO / 100))) };
       });
       ctx.progress("Checking the new file");
-      const next = new File([picturePdf(pages) as BlobPart], file.name, { type: "application/pdf" });
-      const pictures = onlyPictures(await bytesOf(next));
-      let good = pictures.length === info.pages;
-      for (const [i, jpeg] of pictures.entries()) {
+      const next = new File([picturePdf(pages)], file.name, { type: "application/pdf" });
+      const checked = await onlyPictures(next, (picture, page) => {
         ctx.signal.throwIfAborted();
-        good &&= await allBlack(jpeg, blackOn(i + 1));
-        ctx.progress("Checking the new file", (i + 1) / pictures.length);
-      }
+        ctx.progress("Checking the new file", page / info.pages);
+        return allBlack(picture, blackOn(page));
+      });
       ctx.signal.throwIfAborted();
-      if (!good) throw new Say(NOT_KEPT);
+      if (checked !== info.pages) throw new Say(NOT_KEPT);
 
       desk.commit(next, {
         slug: "redact",
@@ -314,9 +308,10 @@ function Redact({ file, info }: { file: File; info: DocInfo }) {
 }
 
 /** Is every box black in the saved picture? */
-async function allBlack(jpeg: Uint8Array, boxes: Box[]): Promise<boolean> {
+async function allBlack(saved: Saved, boxes: Box[]): Promise<boolean> {
   if (!boxes.length) return true;
-  const picture = await createImageBitmap(new Blob([jpeg as BlobPart], { type: "image/jpeg" }));
+  if ("rows" in saved) return boxes.every((b) => isBlackIn(saved.rows, saved.width, saved.depth, pixelsOf(b, saved.width, saved.height)));
+  const picture = await createImageBitmap(new Blob([saved.jpeg as BlobPart], { type: "image/jpeg" }));
   const canvas = document.createElement("canvas");
   [canvas.width, canvas.height] = [picture.width, picture.height];
   const g = canvas.getContext("2d", { willReadFrequently: true })!;

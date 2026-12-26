@@ -8,7 +8,7 @@ import { PDFDocument } from "pdf-lib";
 import { blackBoxes, pixelsOf, type Mark } from "@/lib/marks";
 import { bareJpeg, jpegTurned } from "@/lib/ops";
 import { setPdfjs } from "@/lib/pdf";
-import { onlyPictures, picturePdf, sharpness } from "@/lib/picture-pdf";
+import { onlyPictures, pack, PHOTO, picturePdf, sharpness } from "@/lib/picture-pdf";
 import { findAll, wordRule, type Rule } from "@/lib/text";
 import { loadHeadlessPdfjs, offStdout, openPdf, warmNativeRuntime } from "./pdf-runtime.ts";
 import { DEFAULT_MAX_PARALLEL, mapPool } from "./concurrency.ts";
@@ -381,12 +381,12 @@ export async function redactPdf(
     for (const box of blackBoxes(marks.filter((m) => m.page === pageNumber), [width, height])) {
       context.fillRect(...pixelsOf(box, canvas.width, canvas.height));
     }
-    return { width, height, jpeg: jpegOf(canvas, 90) };
+    return { width, height, ...(await pack(context, canvas.width, canvas.height, async () => jpegOf(canvas, PHOTO))) };
   });
 
   const output = picturePdf(renderedPages);
-  onlyPictures(output); // the whitelist check of the web tool
-  return { bytes: output, redactions: marks.length, pages: renderedPages.length };
+  await onlyPictures(output, () => true); // the whitelist check of the web tool
+  return { bytes: new Uint8Array(await output.arrayBuffer()), redactions: marks.length, pages: renderedPages.length };
 }
 
 export interface OcrPage {
