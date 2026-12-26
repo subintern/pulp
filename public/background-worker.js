@@ -29,6 +29,7 @@ function buildGhostscriptArgs(config) {
       "-dNOPAUSE",
       "-dBATCH",
       "-dAutoRotatePages=/None",
+      "-dPrinted=false",
       `-dColorImageResolution=${colorRes}`,
       `-dGrayImageResolution=${grayRes}`,
       `-dMonoImageResolution=${monoImageResolution}`,
@@ -73,6 +74,8 @@ function buildGhostscriptArgs(config) {
     "-dNOPAUSE",
     "-dBATCH",
     "-dAutoRotatePages=/None",
+    // what the screen shows; without this only what is marked for printing is kept
+    "-dPrinted=false",
     `-dColorImageResolution=${colorImageResolution}`,
     `-dGrayImageResolution=${grayImageResolution}`,
     `-dMonoImageResolution=${monoImageResolution}`,
