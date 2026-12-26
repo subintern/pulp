@@ -443,26 +443,46 @@ export const OPS: Record<string, Op> = {
     desc: "fit every page onto a centered A4 sheet",
     defaults: {},
     run: async (bytes) => {
-      const { PDFDocument } = await loadPdfLib();
-      const src = await PDFDocument.load(bytes, { ignoreEncryption: true, updateMetadata: false });
-      const out = await PDFDocument.create({ updateMetadata: false });
-      const A4: [number, number] = [595.28, 841.89];
-      const pages = src.getPages();
-      for (let i = 0; i < pages.length; i++) {
-        const embedded = await out.embedPage(pages[i]);
-        const { width, height } = pages[i].getSize();
-        const scale = Math.min(A4[0] / width, A4[1] / height);
-        const w = width * scale;
-        const h = height * scale;
-        const sheet = out.addPage(A4);
-        sheet.drawPage(embedded, {
-          x: (A4[0] - w) / 2,
-          y: (A4[1] - h) / 2,
-          xScale: scale,
-          yScale: scale,
-        });
+      const { PDFDocument, PDFArray, PDFDict, PDFName, PDFNumber, PDFRef } = await loadPdfLib();
+      const doc = await PDFDocument.load(bytes, { ignoreEncryption: true, updateMetadata: false });
+      const [CONTENTS, RESOURCES, FLAGS] = ["Contents", "Resources", "F"].map((n) => PDFName.of(n));
+      const drawn = new Set<PDFRef>();
+      for (const page of doc.getPages()) {
+        const { turn, box } = asShown(page);
+        const [w, h] = turn % 180 ? [841.89, 595.28] : [595.28, 841.89];
+        const scale = Math.min(w / box.width, h / box.height);
+        const [x, y] = [box.x * scale, box.y * scale];
+        // What is drawn goes back on as one piece, cut to the part that showed. The rest of the page
+        // stays: its turn, links, notes and form answers, which only need the same scale.
+        const contents = page.node.Contents();
+        if (contents) {
+          const piece = await doc.embedPage(page, { left: box.x, bottom: box.y, right: box.x + box.width, top: box.y + box.height });
+          await piece.embed();
+          const parts = page.node.Contents();
+          for (const ref of parts instanceof PDFArray ? parts.asArray() : []) if (ref instanceof PDFRef) drawn.add(ref);
+          page.node.delete(CONTENTS);
+          page.node.set(RESOURCES, doc.context.obj({ Font: {}, XObject: {}, ExtGState: {} }));
+          page.drawPage(piece, { x, y, xScale: scale, yScale: scale });
+        }
+        page.scaleAnnotations(scale, scale);
+        const annots = page.node.Annots();
+        for (let i = 0; i < (annots?.size() ?? 0); i++) {
+          // one that lay in a trimmed strip must not turn up in the new margin
+          const note = annots!.lookup(i);
+          const rect = note instanceof PDFDict ? note.lookup(PDFName.of("Rect")) : null;
+          if (!(note instanceof PDFDict) || !(rect instanceof PDFArray) || note.lookup(PDFName.of("Subtype")) === PDFName.of("Popup")) continue;
+          const r = rect.asRectangle();
+          if (r.x < x + box.width * scale && r.x + r.width > x && r.y < y + box.height * scale && r.y + r.height > y) continue;
+          const flags = note.lookup(FLAGS);
+          note.set(FLAGS, PDFNumber.of((flags instanceof PDFNumber ? flags.asNumber() : 0) | 2)); // 2: hidden
+        }
+        for (const name of ["BleedBox", "TrimBox", "ArtBox", "UserUnit"]) page.node.delete(PDFName.of(name));
+        const [left, bottom] = [x - (w - box.width * scale) / 2, y - (h - box.height * scale) / 2];
+        page.setMediaBox(left, bottom, w, h);
+        page.setCropBox(left, bottom, w, h);
       }
-      return out.save();
+      for (const ref of drawn) doc.context.delete(ref);
+      return doc.save();
     },
   },
 };
