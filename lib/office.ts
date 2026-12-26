@@ -93,8 +93,8 @@ interface TextRun {
   h: number;
 }
 
-const LETTER = new RegExp(`[${LETTERS}]`, "u");
-const RUNS = new RegExp(`[${LETTERS}]+|[^${LETTERS}]+`, "gu");
+const LETTER = new RegExp(`[${LETTERS}₹]`, "u");
+const RUNS = new RegExp(`[${LETTERS}]+|₹+|[^${LETTERS}₹]+`, "gu");
 
 /**
  * Collect the visible text of a page element as positioned line fragments,
@@ -231,6 +231,7 @@ export async function pagesToPdf(pages: HTMLElement[], onPage?: (done: number, t
   const PX_TO_PT = 0.75;
   let pdf: any = null;
   let lost: string | undefined;
+  let rupee = false;
   const sheets = pages.flatMap(sheetsOf);
   for (const [i, { el, show }] of sheets.entries()) {
     onPage?.(i, sheets.length);
@@ -248,6 +249,13 @@ export async function pagesToPdf(pages: HTMLElement[], onPage?: (done: number, t
         lost ??= /[\p{L}\p{N}\p{S}]/u.exec(run.text)?.[0];
         continue;
       }
+      const sign = run.text[0] === "₹";
+      if (sign && !rupee) {
+        pdf.addFileToVFS("PulpRupee.ttf", (await import("@/lib/rupee")).REGULAR);
+        pdf.addFont("PulpRupee.ttf", "PulpRupee", "normal");
+        rupee = true;
+      }
+      pdf.setFont(sign ? "PulpRupee" : "helvetica");
       // font size from the line-box height; baseline ≈ 80% down the box
       const size = Math.max(4, run.h * PX_TO_PT * 0.85);
       pdf.setFontSize(size);

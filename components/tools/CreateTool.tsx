@@ -45,7 +45,7 @@ function Create() {
     job.start(async (ctx) => {
       const bytes = await engine("write", { text, markdown: style === "markdown", dark: paper === "dark" }, ctx.signal);
       const title = /[^#*\s-].*/.exec(text)?.[0].replace(/[*#]/g, "").slice(0, 40).replace(/[^\p{L}\p{N} ]/gu, "").trim() || "document";
-      desk.commit(new File([bytes as BlobPart], `${title}.pdf`, { type: "application/pdf" }), { slug: "create", edit: "create", from: [], title: "Your PDF is ready", note: text.includes("₹") ? "₹ is written as Rs, because the built-in font does not have it." : undefined });
+      desk.commit(new File([bytes as BlobPart], `${title}.pdf`, { type: "application/pdf" }), { slug: "create", edit: "create", from: [], title: "Your PDF is ready" });
     });
   return (
     <Layout

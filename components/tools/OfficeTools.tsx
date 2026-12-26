@@ -132,7 +132,6 @@ function Table({ slug, file, read }: { slug: "csv-to-pdf" | "excel-to-pdf"; file
       const all = await read();
       ctx.signal.throwIfAborted();
       if (!all.rows.length) throw new Say(slug === "csv-to-pdf" ? "This CSV has no rows." : "The first sheet is empty.");
-      if (all.rows.some((r) => r.some((c) => c.includes("₹")))) all.notes.push("₹ is printed as Rs, because the built-in font does not have it.");
       setSheet(all);
     });
     // read once per file: the parent keys this component on it

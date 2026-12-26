@@ -12,7 +12,7 @@ export function explain(e: unknown): string {
   const m = (e as Error)?.message ?? String(e);
   if ((e as Error)?.name === "NotReadableError") return "This browser can’t read the file. It was moved or changed, or it is too big for this device. Open it again.";
   if (/encrypted|password/i.test(m)) return "This PDF is locked. Remove its password first, then try again.";
-  if (/WinAnsi|cannot encode/i.test(m)) return "Some letters here are not in pulp’s built-in font, which covers Western European text. Remove them (for example ₹, emoji or Hindi) and try again.";
+  if (/WinAnsi|cannot encode/i.test(m)) return "Some letters here are not in pulp’s built-in font, which covers Western European text. Remove them (for example emoji or Hindi) and try again.";
   if (/memory|allocation|array length|too large/i.test(m)) return "The file is too big for this browser tab. Close other tabs, or split the PDF and do it in parts.";
   if (notLoaded(e)) return "A part of pulp could not be loaded. Check your connection and try again.";
   if (/could not be decoded|decode/i.test(m)) return "This browser can’t open that picture. Save it as JPG or PNG and add it again.";

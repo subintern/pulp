@@ -2,9 +2,10 @@
 // cancelled by ending this worker. Runs in the visitor's browser like the rest.
 
 import { zipSync } from "fflate";
-import { decodePDFRawStream, degrees, PDFDict, PDFDocument, PDFHexString, PDFName, PDFNumber, PDFPageLeaf, PDFRawStream, PDFString, rgb, StandardFonts, type PDFFont, type PDFPage } from "pdf-lib";
+import { decodePDFRawStream, degrees, PDFDict, PDFDocument, PDFHexString, PDFName, PDFNumber, PDFPageLeaf, PDFRawStream, PDFString, rgb, StandardFonts, type PDFPage } from "pdf-lib";
 import { encryptPdf } from "@/lib/encrypt";
 import type { Jobs } from "@/lib/engine";
+import { penFor, type Pen } from "@/lib/letters";
 import { bareJpeg, jpegTurned, OPS, photosWithData, shownToPage } from "@/lib/ops";
 import { Say } from "@/lib/say";
 import { rowsToPdf } from "@/lib/table-pdf";
@@ -208,23 +209,23 @@ const handlers: Handlers = {
   retype: async ({ bytes, edits }) => {
     const doc = await PDFDocument.load(bytes, { updateMetadata: false });
     const faces = { sans: StandardFonts.Helvetica, serif: StandardFonts.TimesRoman, mono: StandardFonts.Courier };
-    const fonts = new Map<string, PDFFont>();
+    const pens = new Map<string, Pen>();
     const pages = doc.getPages();
     for (const e of edits) {
-      let font = fonts.get(e.font);
-      if (!font) fonts.set(e.font, (font = await doc.embedFont(faces[e.font])));
+      let pen = pens.get(e.font);
+      if (!pen) pens.set(e.font, (pen = await penFor(doc, faces[e.font], edits.some((o) => o.text.includes("₹")))));
       // cover the old words with white, then write the new ones on the same line, whichever way it runs
       const rotate = degrees(e.angle);
       const [cos, sin] = [Math.cos((e.angle * Math.PI) / 180), Math.sin((e.angle * Math.PI) / 180)];
       pages[e.page].drawRectangle({
         x: e.x - cos + sin * e.size * 0.25,
         y: e.y - sin - cos * e.size * 0.25,
-        width: Math.max(e.width, font.widthOfTextAtSize(e.text, e.size)) + 2,
+        width: Math.max(e.width, pen.width(e.text, e.size)) + 2,
         height: e.size * 1.3,
         rotate,
         color: rgb(1, 1, 1),
       });
-      if (e.text) pages[e.page].drawText(e.text, { x: e.x, y: e.y, size: e.size, rotate, font, color: rgb(0, 0, 0) });
+      if (e.text) pen.write(pages[e.page], e.text, { x: e.x, y: e.y, size: e.size, rotate, color: rgb(0, 0, 0) });
     }
     return doc.save();
   },

@@ -4,8 +4,10 @@ import { basename, extname, join } from "node:path";
 import { rmSync } from "node:fs";
 import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
+import { PDFDocument } from "pdf-lib";
 import init, { add_face, edit_lines, page_lines } from "@/public/pdf-text/pulp_pdf.js";
+import { penFor } from "@/lib/letters";
+import { loadPdfLib } from "@/lib/pdf";
 import { rowsToPdf } from "@/lib/table-pdf";
 import { loadHeadlessPdfjs, openPdf } from "./pdf-runtime.ts";
 import { DEFAULT_MAX_PARALLEL, mapPool } from "./concurrency.ts";
@@ -130,9 +132,11 @@ function tokenize(line: string): Word[] {
 export async function createPdf(source: string, options: CreateOptions = {}): Promise<Uint8Array> {
   const mode = options.mode ?? "markdown";
   const theme = options.theme ?? "light";
+  // lib/ has its own copy of pdf-lib, and one document cannot hold parts of two
+  const { PDFDocument, StandardFonts, rgb } = await loadPdfLib();
   const doc = await PDFDocument.create();
-  const font = await doc.embedFont(StandardFonts.Helvetica);
-  const boldFont = await doc.embedFont(StandardFonts.HelveticaBold);
+  const font = await penFor(doc, StandardFonts.Helvetica, source.includes("₹"));
+  const boldFont = await penFor(doc, StandardFonts.HelveticaBold, mode !== "text" && source.includes("₹"));
   const [width, height] = [595.28, 841.89];
   const margin = 56;
   const maxWidth = width - margin * 2;
@@ -155,7 +159,7 @@ export async function createPdf(source: string, options: CreateOptions = {}): Pr
     }
   };
   const writeWords = (words: Word[], size: number, indent = 0) => {
-    const space = font.widthOfTextAtSize(" ", size);
+    const space = font.width(" ", size);
     const lineHeight = size * 1.45;
     let x = margin + indent;
     ensureRoom(lineHeight);
@@ -165,13 +169,13 @@ export async function createPdf(source: string, options: CreateOptions = {}): Pr
     }
     for (const word of words) {
       const activeFont = word.bold ? boldFont : font;
-      const wordWidth = activeFont.widthOfTextAtSize(word.text, size);
+      const wordWidth = activeFont.width(word.text, size);
       if (x + wordWidth > margin + maxWidth && x > margin + indent) {
         y -= lineHeight;
         x = margin + indent;
         ensureRoom(lineHeight);
       }
-      page.drawText(word.text, { x, y: y - size, size, font: activeFont, color: ink });
+      activeFont.write(page, word.text, { x, y: y - size, size, color: ink });
       x += wordWidth + space;
     }
     y -= lineHeight;
@@ -203,7 +207,7 @@ export async function createPdf(source: string, options: CreateOptions = {}): Pr
     const bullet = /^[-*]\s+(.*)$/.exec(line);
     if (bullet) {
       ensureRoom(16);
-      page.drawText("•", { x: margin, y: y - 11, size: 11, font, color: ink });
+      font.write(page, "•", { x: margin, y: y - 11, size: 11, color: ink });
       writeWords(tokenize(bullet[1]!), 11, 14);
       continue;
     }

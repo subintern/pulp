@@ -1,23 +1,24 @@
 // Render a 2-D array of cells to a landscape A4 table PDF with a repeating
 // header row. Shared by the CSV→PDF and Excel→PDF tools.
 
-import { parts, writable } from "@/lib/letters";
+import { parts, penFor, writable } from "@/lib/letters";
 import { loadPdfLib } from "@/lib/pdf";
 
 export async function rowsToPdf(rows: string[][]): Promise<Uint8Array> {
   const { PDFDocument, StandardFonts, rgb } = await loadPdfLib();
   const doc = await PDFDocument.create();
-  const font = await doc.embedFont(StandardFonts.Helvetica);
-  const bold = await doc.embedFont(StandardFonts.HelveticaBold);
+  const cells = rows.map((r, i) => r.map((c) => String(c ?? "").split(/\r\n?|\n/).map((l) => writable(l, `Row ${i + 1} of the table`))));
+  const rupee = (part: string[][][]) => part.some((r) => r.some((c) => c.some((l) => l.includes("₹"))));
+  const font = await penFor(doc, StandardFonts.Helvetica, rupee(cells.slice(1)));
+  const bold = await penFor(doc, StandardFonts.HelveticaBold, rupee(cells.slice(0, 1)));
 
   const [W, H] = [841.89, 595.28]; // A4 landscape
   const margin = 36;
   const room = W - margin * 2;
   const ink = rgb(0.12, 0.12, 0.12);
   const line = rgb(0.8, 0.8, 0.8);
-  const width = (t: string, header: boolean) => (header ? bold : font).widthOfTextAtSize(t, 1);
+  const width = (t: string, header: boolean) => (header ? bold : font).width(t, 1);
 
-  const cells = rows.map((r, i) => r.map((c) => String(c ?? "").split(/\r\n?|\n/).map((l) => writable(l, `Row ${i + 1} of the table`))));
   const cols = cells.reduce((n, r) => Math.max(n, r.length), 1);
   // text alone in its row, such as a title, runs on over the empty cells beside it
   const alone = cells.map((r) => r.filter((c) => c.some((l) => l.trim())).length === 1 && cols > 1);
@@ -72,7 +73,7 @@ export async function rowsToPdf(rows: string[][]): Promise<Uint8Array> {
       const n = Math.min(all - at, Math.floor((y - margin - gap) / lead));
       row.forEach((c, j) => {
         c.slice(at, at + n).forEach((text, k) => {
-          if (text.trim()) page.drawText(text, { x: colX[j] + pad, y: y - size - 4 - k * lead, size, font: header ? bold : font, color: ink });
+          if (text.trim()) (header ? bold : font).write(page, text, { x: colX[j] + pad, y: y - size - 4 - k * lead, size, color: ink });
         });
       });
       y -= n * lead + gap;

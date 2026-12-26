@@ -8,6 +8,7 @@
 // Everything runs in the browser. No file bytes leave the device.
 
 import type { PDFDict, PDFDocument, PDFObject, PDFPage, PDFRawStream, PDFRef } from "pdf-lib";
+import { penFor } from "@/lib/letters";
 import { loadPdfLib } from "@/lib/pdf";
 import { Say } from "@/lib/say";
 
@@ -319,17 +320,16 @@ export const OPS: Record<string, Op> = {
     run: async (bytes, params) => {
       const { PDFDocument, StandardFonts, degrees, rgb } = await loadPdfLib();
       const doc = await PDFDocument.load(bytes, { ignoreEncryption: true, updateMetadata: false });
-      const font = await doc.embedFont(StandardFonts.HelveticaBold);
       const text = (params.text as string) || "CONFIDENTIAL";
+      const pen = await penFor(doc, StandardFonts.HelveticaBold, text.includes("₹"));
       const opacity = clamp(Number(params.opacity ?? 0.15), 0.02, 1);
       const size = clamp(Number(params.size ?? 60), 8, 200);
       for (const page of doc.getPages()) {
-        const { x, y, angle } = textAt(page, (params.at as Spot | null) ?? { x: 0.5, y: 0.5 }, font.widthOfTextAtSize(text, size), size, 45);
-        page.drawText(text, {
+        const { x, y, angle } = textAt(page, (params.at as Spot | null) ?? { x: 0.5, y: 0.5 }, pen.width(text, size), size, 45);
+        pen.write(page, text, {
           x,
           y,
           size,
-          font,
           color: rgb(0.5, 0.5, 0.5),
           opacity,
           rotate: degrees(angle),
@@ -347,18 +347,17 @@ export const OPS: Record<string, Op> = {
     run: async (bytes, params) => {
       const { PDFDocument, StandardFonts, degrees, rgb } = await loadPdfLib();
       const doc = await PDFDocument.load(bytes, { ignoreEncryption: true, updateMetadata: false });
-      const font = await doc.embedFont(StandardFonts.Helvetica);
       const fmt = (params.format as string) || "n / total";
+      const pen = await penFor(doc, StandardFonts.Helvetica, fmt.includes("₹"));
       const size = clamp(Number(params.size ?? 10), 6, 24);
       const pages = doc.getPages();
       pages.forEach((page, i) => {
         const label = numberText(fmt, i + 1, pages.length);
-        const { x, y, angle } = textAt(page, (params.at as Spot | null) ?? atFoot(size, asShown(page).h), font.widthOfTextAtSize(label, size), size);
-        page.drawText(label, {
+        const { x, y, angle } = textAt(page, (params.at as Spot | null) ?? atFoot(size, asShown(page).h), pen.width(label, size), size);
+        pen.write(page, label, {
           x,
           y,
           size,
-          font,
           color: rgb(0.35, 0.35, 0.35),
           rotate: degrees(angle),
         });
@@ -500,7 +499,7 @@ export const OPS: Record<string, Op> = {
     run: async (bytes, params) => {
       const { PDFDocument, StandardFonts, degrees, rgb } = await loadPdfLib();
       const doc = await PDFDocument.load(bytes, { ignoreEncryption: true, updateMetadata: false });
-      const font = await doc.embedFont(StandardFonts.Helvetica);
+      const pen = await penFor(doc, StandardFonts.Helvetica, `${params.header}${params.footer}`.includes("₹"));
       const size = clamp(Number(params.size ?? 10), 6, 24);
       const date = today();
       const pages = doc.getPages();
@@ -514,8 +513,8 @@ export const OPS: Record<string, Op> = {
         const draw = (raw: string, spot: Spot) => {
           const text = fill(raw, i);
           if (!text) return;
-          const { x, y, angle } = textAt(page, spot, font.widthOfTextAtSize(text, size), size);
-          page.drawText(text, { x, y, size, font, color: rgb(0.35, 0.35, 0.35), rotate: degrees(angle) });
+          const { x, y, angle } = textAt(page, spot, pen.width(text, size), size);
+          pen.write(page, text, { x, y, size, color: rgb(0.35, 0.35, 0.35), rotate: degrees(angle) });
         };
         draw((params.header as string) || "", { x: 0.5, y: (24 + size * 0.65) / h });
         draw((params.footer as string) || "", atFoot(size, h));

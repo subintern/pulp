@@ -11,6 +11,8 @@ import {
   pdfToWord,
   repairPdf,
 } from "./document-ops.ts";
+import { extractText } from "./core.ts";
+import { OPS } from "@/lib/ops";
 import { openPdf } from "./pdf-runtime.ts";
 
 async function textPdf(text: string): Promise<Uint8Array> {
@@ -35,6 +37,26 @@ describe("portable document operations", () => {
     expect((await PDFDocument.load(created)).getPageCount()).toBe(1);
     const repaired = await repairPdf(created);
     expect((await PDFDocument.load(repaired)).getPageCount()).toBe(1);
+  });
+
+  test("₹ can be read again in every PDF pulp writes", async () => {
+    const xlsx = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(xlsx, XLSX.utils.aoa_to_sheet([["Price"], ["₹1,250.50"]]), "Data");
+    const written = await createPdf("# Rent ₹12,000\n\nand ₹99");
+    const made = [
+      written,
+      await excelToPdf(new Uint8Array(XLSX.write(xlsx, { type: "array", bookType: "xlsx" }))),
+      await OPS.watermark!.run(await textPdf("page"), { text: "PAID ₹500", size: 20 }),
+      await OPS.headerFooter!.run(await textPdf("page"), { header: "Due ₹5", footer: "₹6" }),
+    ];
+    const texts = await Promise.all(made.map(async (pdf) => (await extractText(pdf))[0]!.text.replaceAll("₹ ", "₹")));
+    expect(texts).toEqual(["Rent ₹12,000 and ₹99", "Price ₹1,250.50", "page PAID ₹500", "page Due ₹5 ₹6"]);
+
+    // the amount goes on where the sign ends
+    const { items } = await (await (await openPdf(written)).getPage(1)).getTextContent();
+    const runs = items.filter((item) => "str" in item && item.str.trim() !== "") as { str: string; width: number; transform: number[] }[];
+    const sign = runs.findIndex((run) => run.str === "₹");
+    expect(runs[sign]!.transform[4]! + runs[sign]!.width).toBeCloseTo(runs[sign + 1]!.transform[4]!, 1);
   });
 
   test("compares sentence-level text", async () => {

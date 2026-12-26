@@ -1,6 +1,6 @@
 // Lays out plain text or simple Markdown (#, -, **bold**) on A4 pages.
 
-import { parts, writable } from "@/lib/letters";
+import { parts, penFor, writable } from "@/lib/letters";
 import { loadPdfLib } from "@/lib/pdf";
 
 /** `gap`: how many spaces stand before it */
@@ -25,8 +25,8 @@ const plainWords = (line: string): Word[] => [...line.matchAll(/( *)([^ ]+)/g)].
 export async function writePdf(src: string, { markdown, dark }: { markdown: boolean; dark: boolean }): Promise<Uint8Array> {
   const { PDFDocument, StandardFonts, rgb } = await loadPdfLib();
   const doc = await PDFDocument.create();
-  const font = await doc.embedFont(StandardFonts.Helvetica);
-  const bold = await doc.embedFont(StandardFonts.HelveticaBold);
+  const font = await penFor(doc, StandardFonts.Helvetica, src.includes("₹"));
+  const bold = await penFor(doc, StandardFonts.HelveticaBold, markdown && src.includes("₹"));
 
   const [W, H] = [595.28, 841.89];
   const margin = 56;
@@ -54,7 +54,7 @@ export async function writePdf(src: string, { markdown, dark }: { markdown: bool
 
   // lay out a list of (bold-flagged) words with wrapping at a given size/indent
   const writeWords = (words: Word[], size: number, indent = 0) => {
-  const space = font.widthOfTextAtSize(" ", size);
+  const space = font.width(" ", size);
   const lh = size * 1.45;
   let x = margin + indent;
   newPageIfNeeded(lh);
@@ -64,7 +64,7 @@ export async function writePdf(src: string, { markdown, dark }: { markdown: bool
   }
   for (const word of words) {
     const f = word.bold ? bold : font;
-    const width = (t: string) => f.widthOfTextAtSize(t, size);
+    const width = (t: string) => f.width(t, size);
     x += word.gap * space;
     // a word wider than the line, such as a long link, goes on on the next one
     for (const text of parts(word.text, maxW - indent, width)) {
@@ -74,7 +74,7 @@ export async function writePdf(src: string, { markdown, dark }: { markdown: bool
         x = margin + indent;
         newPageIfNeeded(lh);
       }
-      page.drawText(text, { x, y: y - size, size, font: f, color: ink });
+      f.write(page, text, { x, y: y - size, size, color: ink });
       x += w;
     }
   }
@@ -102,7 +102,7 @@ export async function writePdf(src: string, { markdown, dark }: { markdown: bool
   const b = /^[-*]\s+(.*)$/.exec(line);
   if (b) {
     newPageIfNeeded(16);
-    page.drawText("•", { x: margin, y: y - 11, size: 11, font, color: ink });
+    font.write(page, "•", { x: margin, y: y - 11, size: 11, color: ink });
     writeWords(tokenize(b[1]), 11, 14);
     continue;
   }
