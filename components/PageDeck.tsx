@@ -138,7 +138,7 @@ export function PageDeck({
             }}
             {...bind(i)}
           >
-            <div role="checkbox" aria-checked={selected.has(c.id)} aria-label={`Page ${i + 1}${c.gone ? ", deleted" : ""}`} tabIndex={0} className="rounded-lg" onKeyDown={(e) => onKey(e, i)}>
+            <div role="checkbox" aria-checked={selected.has(c.id)} aria-label={`Page ${i + 1}${c.page !== i + 1 ? `, was page ${c.page}` : ""}${c.gone ? ", deleted" : ""}`} tabIndex={0} className="rounded-lg" onKeyDown={(e) => onKey(e, i)}>
               <TurnedSheet file={c.file} page={c.page} size={c.size} turn={c.turn} />
             </div>
             <div className="tile-foot">
@@ -193,9 +193,23 @@ export function ChosenPages({ cards, onChange, selected, onSelect }: Parameters<
   const { toast } = useDesk();
   const live = cards.filter((c) => selected.has(c.id) && !c.gone);
   if (!live.length) return null;
+  const shift = (d: -1 | 1) => {
+    const next = [...cards];
+    const places = next.map((_, i) => i).filter((i) => selected.has(next[i].id));
+    for (const i of d < 0 ? places : places.reverse()) {
+      const other = next[i + d];
+      if (other && !selected.has(other.id)) [next[i], next[i + d]] = [other, next[i]];
+    }
+    onChange(next);
+  };
   return (
-    <div className="fade-in mb-3 flex items-center gap-2">
+    <div className="fade-in mb-3 flex flex-wrap items-center gap-2">
       <span className="mr-auto text-[14.5px] font-semibold tabular-nums">{plural(live.length)}</span>
+      {/* for those who cannot drag: a screen reader finds them, and they show when Tab gets here */}
+      <span className="sr-only focus-within:not-sr-only focus-within:flex">
+        <TileButton icon="arrow-left" label="Move earlier" onClick={() => shift(-1)} />
+        <TileButton icon="arrow-right" label="Move later" onClick={() => shift(1)} />
+      </span>
       <button className="btn btn-tight" onClick={() => onChange(cards.map((c) => (selected.has(c.id) ? { ...c, turn: c.turn + 90 } : c)))}>
         <Icon name="rotate-cw" size={17} /> Turn
       </button>
