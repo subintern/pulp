@@ -26,7 +26,7 @@ export const PRESETS: WorkflowPreset[] = [
     label: "Confidential",
     blurb: "diagonal CONFIDENTIAL stamp, flatten, strip metadata",
     steps: [
-      { opId: "watermark", params: { text: "CONFIDENTIAL" } },
+      { opId: "watermark", params: { text: "CONFIDENTIAL", opacity: 0.3 } },
       { opId: "flatten" },
       { opId: "stripMetadata" },
     ],

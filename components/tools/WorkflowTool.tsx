@@ -25,6 +25,8 @@ const NAMES: Record<string, string> = {
   crop: "Trim the margins",
   resizeA4: "Fit every page to A4",
 };
+/** Settings a step starts with here, where the engine's own differ from the tool alone. */
+const START: Record<string, WorkflowStep["params"]> = { crop: { top: 28, right: 28, bottom: 28, left: 28 }, watermark: { opacity: 0.3 } };
 const PRESET_NAMES: Record<string, string> = { "email-ready": "Ready to email", confidential: "Confidential", archive: "Archive", draft: "Draft for review", "standardize-a4": "All A4" };
 
 function detail(s: WorkflowStep): string {
@@ -128,7 +130,7 @@ function Workflow({ file }: { file: File }) {
           <div className="label">Add a step</div>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1">
             {Object.keys(OPS).map((id) => (
-              <button key={id} className="row" style={{ paddingLeft: 12 }} onClick={() => change([...steps, { opId: id, params: id === "crop" ? { top: 28, right: 28, bottom: 28, left: 28 } : undefined }])}>
+              <button key={id} className="row" style={{ paddingLeft: 12 }} onClick={() => change([...steps, { opId: id, params: START[id] }])}>
                 <Icon name="plus" size={17} className="text-muted-foreground" />
                 {NAMES[id]}
               </button>
