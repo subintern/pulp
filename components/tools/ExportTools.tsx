@@ -2,7 +2,6 @@
 
 // PDF in, something else out: pictures, Word, Excel or plain text.
 
-import type { PDFPageProxy } from "pdfjs-dist";
 import { useDesk, useKept } from "@/components/Desk";
 import { ToolRow } from "@/components/Finder";
 import { Pages } from "@/components/Pages";
@@ -13,32 +12,9 @@ import { engine, type JobContext } from "@/lib/engine";
 import { encodeCanvas, openDoc, rasterPage } from "@/lib/doc";
 import { loadDocx, loadXLSX } from "@/lib/office";
 import { loadScript } from "@/lib/cdn";
-import { lineText, pageLines as linesOf, plainText } from "@/lib/text";
+import { tableOf, type Column } from "@/lib/spreadsheet";
+import { lineText, pageLines, plainText } from "@/lib/text";
 import { tool } from "@/lib/tools";
-
-/** Words on a page, grouped into lines by height, each line left to right. */
-async function pageLines(page: PDFPageProxy): Promise<{ x: number; text: string }[][]> {
-  const { items } = await page.getTextContent();
-  const words = items.flatMap((it) => {
-    if (!("str" in it)) return [];
-    const t = it.transform as number[];
-    return [{ x: t[4], y: t[5], text: it.str, h: Math.hypot(t[0], t[1]) }];
-  });
-  words.sort((a, b) => b.y - a.y || a.x - b.x);
-  const lines: (typeof words)[] = [];
-  let y = 0;
-  for (const w of words) {
-    const line = lines.at(-1);
-    if (line && Math.abs(w.y - y) <= Math.max(3, w.h * 0.6)) {
-      line.push(w);
-      y = (y + w.y) / 2;
-    } else {
-      lines.push([w]);
-      y = w.y;
-    }
-  }
-  return lines.map((l) => l.sort((a, b) => a.x - b.x));
-}
 
 function NoText({ info }: { info: Ready["info"] }) {
   if (!info || info.hasText) return null;
@@ -106,7 +82,7 @@ async function toWord(file: File, ctx: JobContext): Promise<{ output: File; titl
   for (let n = 1; n <= doc.numPages; n++) {
     ctx.signal.throwIfAborted();
     ctx.progress(`Page ${n} of ${doc.numPages}`, (n - 1) / doc.numPages);
-    for (const line of await linesOf(file, n)) paras.push(new docx.Paragraph({ children: [new docx.TextRun(lineText(line))] }));
+    for (const line of await pageLines(file, n)) paras.push(new docx.Paragraph({ children: [new docx.TextRun(lineText(line))] }));
     if (n < doc.numPages) paras.push(new docx.Paragraph({ children: [new docx.PageBreak()] }));
   }
   const blob: Blob = await docx.Packer.toBlob(new docx.Document({ sections: [{ children: paras }] }));
@@ -119,21 +95,41 @@ export function PdfToExcelTool() {
   return <Workspace slug="pdf-to-excel">{(r) => <Export {...r} slug="pdf-to-excel" label="Make the Excel file" note="One sheet per page. Works best when the page is already a table." make={toExcel} />}</Workspace>;
 }
 
-async function toExcel(file: File, ctx: JobContext): Promise<{ output: File; title: string }> {
+/** How an amount is written: 102,345.00, or 1,02,345.00 when the PDF does it that way. */
+function format(v: number, indian: boolean): string {
+  if (!indian || Math.abs(v) < 1e5) return "#,##0.00";
+  return Math.abs(v) < 1e7 ? "##\\,##\\,##0.00" : "##\\,##\\,##\\,##0.00";
+}
+
+async function toExcel(file: File, ctx: JobContext): Promise<{ output: File; title: string; note?: string }> {
   ctx.progress("Loading the Excel writer");
   const XLSX = await loadXLSX();
   const doc = await openDoc(file);
   const book = XLSX.utils.book_new();
+  let columns: Column[] = [];
+  let digits = false;
   for (let n = 1; n <= doc.numPages; n++) {
     ctx.signal.throwIfAborted();
     ctx.progress(`Page ${n} of ${doc.numPages}`, (n - 1) / doc.numPages);
-    const rows = (await pageLines(await doc.getPage(n))).map((l) => l.map((w) => w.text.trim()).filter(Boolean)).filter((r) => r.length);
-    XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet(rows.length ? rows : [[""]]), `Page ${n}`);
+    const table = tableOf(await pageLines(file, n, true), columns);
+    columns = table.columns;
+    const rows = table.rows.map((row) => row.map((v) => (typeof v === "object" ? { t: "n", v: v.v, z: format(v.v, v.indian) } : v)));
+    const sheet = XLSX.utils.aoa_to_sheet(rows.length ? rows : [[""]]);
+    // an amount that does not fit its column shows as ####
+    const wide = columns.map(() => 8);
+    for (const row of table.rows) {
+      if (Object.keys(row).length < 2) continue; // a title may run on over the next cells
+      row.forEach((v, i) => (wide[i] = Math.max(wide[i], Math.min(40, (typeof v === "object" ? v.v.toFixed(2).length * 1.3 : (v ?? "").length) + 2))));
+    }
+    sheet["!cols"] = wide.map((wch) => ({ wch }));
+    XLSX.utils.book_append_sheet(book, sheet, `Page ${n}`);
+    digits ||= columns.some((c) => c.figure);
   }
   const type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
   return {
     output: new File([XLSX.write(book, { type: "array", bookType: "xlsx" })], `${baseName(file.name)}.xlsx`, { type }),
     title: doc.numPages === 1 ? "Your sheet is ready" : `${doc.numPages} sheets, ready`,
+    note: digits ? "Compare the columns with the PDF before you rely on them. Amounts with two decimals are numbers where their format is clear. Everything else is text, and a sum skips it." : undefined,
   };
 }
 
@@ -160,7 +156,7 @@ async function toText(file: File, ctx: JobContext) {
   return { ...textFile(file, pages), title: `${words.toLocaleString("en")} words` };
 }
 
-function Export({ file, info, slug, label, note, make }: Ready & { slug: string; label: string; note?: string; make: (file: File, ctx: JobContext) => Promise<{ output: File; title: string; text?: string }> }) {
+function Export({ file, info, slug, label, note, make }: Ready & { slug: string; label: string; note?: string; make: (file: File, ctx: JobContext) => Promise<{ output: File; title: string; text?: string; note?: string }> }) {
   const desk = useDesk();
   const job = useJob();
   const empty = info !== null && !info.hasText;
