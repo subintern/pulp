@@ -10,7 +10,7 @@ import { Note } from "@/components/ui";
 import { fileId, type DocInfo } from "@/lib/files";
 import { loadPdfjs } from "@/lib/pdf";
 import { bytesOf, engine } from "@/lib/engine";
-import { pdfText } from "@/lib/pdf-text";
+import { pdfText, type TextLine } from "@/lib/pdf-text";
 import { explain, Say } from "@/lib/say";
 import { openDoc } from "@/lib/doc";
 import { tool } from "@/lib/tools";
@@ -66,30 +66,73 @@ async function readRuns(file: File, page: number): Promise<Run[]> {
   return runs;
 }
 
+const plain = (s: string) => s.normalize("NFKC").replace(/\s/g, "");
+
+/** What a page writes, in its order, and which letters of it are invisible: scanner apps and pulp’s own Word tool lay the words behind a picture that way. */
+async function readInk(file: File, page: number) {
+  const { OPS } = await loadPdfjs();
+  const pg = await (await openDoc(file)).getPage(page + 1);
+  const { fnArray, argsArray } = await pg.getOperatorList();
+  let text = "";
+  let ink = ""; // one sign per letter: + shows, - does not
+  let mode = 0;
+  const saved: number[] = [];
+  for (const [i, fn] of fnArray.entries()) {
+    if (fn === OPS.save || fn === OPS.paintFormXObjectBegin) saved.push(mode);
+    else if (fn === OPS.restore || fn === OPS.paintFormXObjectEnd) mode = saved.pop() ?? mode;
+    else if (fn === OPS.setTextRenderingMode) mode = argsArray[i][0] as number;
+    else if (fn === OPS.showText) {
+      for (const g of argsArray[i][0] as (number | null | { unicode: string })[]) {
+        if (!g || typeof g === "number") continue;
+        const letters = plain(g.unicode);
+        text += letters;
+        ink += (mode === 3 ? "-" : "+").repeat(letters.length);
+      }
+    }
+  }
+  pg.cleanup(); // the pictures that came along
+  return { text, ink };
+}
+
+interface PageLines {
+  runs: Run[];
+  /** every line seen on the page is among them */
+  all: boolean;
+  /** the page is a picture and its words only lie behind it */
+  behind: boolean;
+}
+
 /** The same lines, tied to the text engine's where it knows them. */
-async function readLines(file: File, page: number, [w, h]: [number, number]): Promise<{ runs: Run[]; fixed: number }> {
+async function readLines(file: File, page: number, [w, h]: [number, number]): Promise<PageLines> {
   const seen = await readRuns(file, page);
-  let lines;
+  let lines: TextLine[];
   try {
     lines = await pdfText("lines", { bytes: await bytesOf(file), page });
   } catch (e) {
     if (notLoaded(e)) throw e;
-    return { runs: seen, fixed: 0 }; // the older way still works on this file
+    return { runs: seen, all: true, behind: false }; // the older way still works on this file
   }
+  const { text, ink } = seen.length ? await readInk(file, page) : { text: "", ink: "" };
   const runs: Run[] = [];
-  let fixed = 0;
+  let from = 0;
   for (const l of lines) {
-    if (l.blocked) {
-      fixed++;
-      continue;
-    }
+    // both go through the page in its own order; a line that is not found again counts as hidden when anything is
+    const words = plain(l.text);
+    const start = text.indexOf(words, from);
+    if (start >= 0) from = start + words.length;
+    if (l.blocked || (start < 0 ? ink : ink.slice(start, from)).includes("-")) continue; // new words behind a picture would not show
     const [x0, y0, x1, y1] = l.rect;
     const box = { left: x0 / w, top: y0 / h, width: (x1 - x0) / w, height: (y1 - y0) / h };
     const middle = box.top + box.height / 2;
     const twin = seen.find((r) => middle > r.box.top && middle < r.box.top + r.box.height && Math.abs(r.box.left - box.left) < 0.02);
     if (twin) runs.push({ ...twin, id: `${page}:line${l.id}`, text: l.text.trimEnd(), box, size: l.size, line: l.id });
   }
-  return { runs, fixed };
+  // the engine does not list text in nested drawings
+  const listed = seen.every(({ box: b }) => {
+    const [x, y] = [b.left * w, (b.top + b.height / 2) * h];
+    return lines.some(({ rect: [x0, y0, x1, y1] }) => x > x0 - 0.02 * w && x < x1 && y > y0 && y < y1);
+  });
+  return { runs, all: listed && runs.length === lines.length, behind: ink.includes("-") && !ink.includes("+") };
 }
 
 /** The connection dropped: that says nothing about the PDF, so it is no reason for the older way. */
@@ -118,21 +161,17 @@ function EditText({ file, info }: { file: File; info: DocInfo }) {
   // kept with the file, so undo and a detour bring them back
   const [edits, setEdits] = useKept<{ run: Run; text: string }[]>(`edit-text.${fileId(file)}`, []);
   const [at, setAt] = useState(picked ? picked.page - 1 : (edits[0]?.run.page ?? 0));
-  const [runs, setRuns] = useState<Run[] | null>(null);
-  const [fixed, setFixed] = useState(0);
+  const [found, setFound] = useState<PageLines | null>(null);
+  const runs = found?.runs;
   const [error, setError] = useState("");
   const [tries, setTries] = useState(0);
 
   useEffect(() => {
     let live = true;
-    setRuns(null);
+    setFound(null);
     setError("");
     readLines(file, at, info.sizes[at]).then(
-      (r) => {
-        if (!live) return;
-        setRuns(r.runs);
-        setFixed(r.fixed);
-      },
+      (r) => live && setFound(r),
       (e) => live && setError(explain(e))
     );
     return () => {
@@ -235,7 +274,7 @@ function EditText({ file, info }: { file: File; info: DocInfo }) {
           }
         </OnePage>
       }
-      act={<Act job={job} label={edits.length ? `Change ${edits.length} ${edits.length === 1 ? "line" : "lines"}` : "Change the text"} disabled={!edits.length} why={error ? undefined : "Click a line and type."} onRun={run} />}
+      act={<Act job={job} label={edits.length ? `Change ${edits.length} ${edits.length === 1 ? "line" : "lines"}` : "Change the text"} disabled={!edits.length} why={runs?.length ? "Click a line and type." : undefined} onRun={run} />}
     >
       <PanelHead slug="edit-text" />
       {error ? (
@@ -245,15 +284,19 @@ function EditText({ file, info }: { file: File; info: DocInfo }) {
             Try again
           </button>
         </>
+      ) : found?.behind ? (
+        <Note>This page is a picture with invisible text behind it. New words would not show on the page, so its text can’t be changed here.</Note>
+      ) : runs?.length === 0 && !found?.all ? (
+        <Note>The text on this page can’t be changed here.</Note>
       ) : runs?.length === 0 ? (
         <>
-          <Note>This page has no text to change: it is a picture.</Note>
+          <Note>This page has no text to change: it is a picture or empty.</Note>
           <ToolRow card tool={tool("ocr")} />
         </>
       ) : (
         <Note>
           Click a line and type. It keeps its own font and place.
-          {fixed > 0 && ` ${fixed} ${fixed === 1 ? "line" : "lines"} on this page can’t be changed: the font does not say which letters it holds.`}
+          {found?.all === false && " Not every line on this page can be changed; those that can’t do not react to a click."}
         </Note>
       )}
       {edits.length > 0 && (
