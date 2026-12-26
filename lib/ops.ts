@@ -229,6 +229,7 @@ export async function photosWithData(doc: PDFDocument): Promise<[PDFRef, PDFRawS
 }
 
 // --- the op registry --------------------------------------------------------
+// updateMetadata: false keeps pdf-lib from writing its name and today's date into a file.
 
 export const OPS: Record<string, Op> = {
   compress: {
@@ -280,7 +281,7 @@ export const OPS: Record<string, Op> = {
     defaults: { text: "CONFIDENTIAL", opacity: 0.15, size: 60 },
     run: async (bytes, params) => {
       const { PDFDocument, StandardFonts, degrees, rgb } = await loadPdfLib();
-      const doc = await PDFDocument.load(bytes, { ignoreEncryption: true });
+      const doc = await PDFDocument.load(bytes, { ignoreEncryption: true, updateMetadata: false });
       const font = await doc.embedFont(StandardFonts.HelveticaBold);
       const text = (params.text as string) || "CONFIDENTIAL";
       const opacity = clamp(Number(params.opacity ?? 0.15), 0.02, 1);
@@ -310,7 +311,7 @@ export const OPS: Record<string, Op> = {
     defaults: { format: "n / total", size: 10 },
     run: async (bytes, params) => {
       const { PDFDocument, StandardFonts, degrees, rgb } = await loadPdfLib();
-      const doc = await PDFDocument.load(bytes, { ignoreEncryption: true });
+      const doc = await PDFDocument.load(bytes, { ignoreEncryption: true, updateMetadata: false });
       const font = await doc.embedFont(StandardFonts.Helvetica);
       const fmt = (params.format as string) || "n / total";
       const size = clamp(Number(params.size ?? 10), 6, 24);
@@ -342,7 +343,7 @@ export const OPS: Record<string, Op> = {
     defaults: { degrees: 90 },
     run: async (bytes, params) => {
       const { PDFDocument, degrees } = await loadPdfLib();
-      const doc = await PDFDocument.load(bytes, { ignoreEncryption: true });
+      const doc = await PDFDocument.load(bytes, { ignoreEncryption: true, updateMetadata: false });
       const turn = ((Number(params.degrees ?? 90) % 360) + 360) % 360;
       for (const page of doc.getPages()) {
         const current = page.getRotation().angle;
@@ -359,7 +360,7 @@ export const OPS: Record<string, Op> = {
     defaults: {},
     run: async (bytes) => {
       const { PDFDocument } = await loadPdfLib();
-      const doc = await PDFDocument.load(bytes, { ignoreEncryption: true });
+      const doc = await PDFDocument.load(bytes, { ignoreEncryption: true, updateMetadata: false });
       try {
         doc.getForm().flatten();
       } catch {
@@ -376,7 +377,7 @@ export const OPS: Record<string, Op> = {
     defaults: { header: "", footer: "{page} / {total}", size: 10 },
     run: async (bytes, params) => {
       const { PDFDocument, StandardFonts, rgb } = await loadPdfLib();
-      const doc = await PDFDocument.load(bytes, { ignoreEncryption: true });
+      const doc = await PDFDocument.load(bytes, { ignoreEncryption: true, updateMetadata: false });
       const font = await doc.embedFont(StandardFonts.Helvetica);
       const size = clamp(Number(params.size ?? 10), 6, 24);
       const today = new Date().toISOString().slice(0, 10);
@@ -408,7 +409,7 @@ export const OPS: Record<string, Op> = {
     defaults: { top: 0, right: 0, bottom: 0, left: 0 },
     run: async (bytes, params) => {
       const { PDFDocument } = await loadPdfLib();
-      const doc = await PDFDocument.load(bytes, { ignoreEncryption: true });
+      const doc = await PDFDocument.load(bytes, { ignoreEncryption: true, updateMetadata: false });
       const top = Math.max(0, Number(params.top ?? 0));
       const right = Math.max(0, Number(params.right ?? 0));
       const bottom = Math.max(0, Number(params.bottom ?? 0));
@@ -430,8 +431,8 @@ export const OPS: Record<string, Op> = {
     defaults: {},
     run: async (bytes) => {
       const { PDFDocument } = await loadPdfLib();
-      const src = await PDFDocument.load(bytes, { ignoreEncryption: true });
-      const out = await PDFDocument.create();
+      const src = await PDFDocument.load(bytes, { ignoreEncryption: true, updateMetadata: false });
+      const out = await PDFDocument.create({ updateMetadata: false });
       const A4: [number, number] = [595.28, 841.89];
       const pages = src.getPages();
       for (let i = 0; i < pages.length; i++) {

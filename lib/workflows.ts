@@ -34,11 +34,11 @@ export const PRESETS: WorkflowPreset[] = [
   {
     id: "archive",
     label: "Archive",
-    blurb: "strip info, flatten, then compress hard",
+    blurb: "flatten, compress hard, then strip document info",
     steps: [
-      { opId: "stripMetadata" },
       { opId: "flatten" },
       { opId: "compress", params: { level: "heavy" } },
+      { opId: "stripMetadata" },
     ],
   },
   {

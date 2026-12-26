@@ -50,11 +50,12 @@ const bytesOf = async (canvas: OffscreenCanvas, type: string, quality?: number) 
 
 const INFO_NAMES: Record<string, string> = { Creator: "Made with", Producer: "Saved by", CreationDate: "Created", ModDate: "Changed" };
 
+// updateMetadata: false keeps pdf-lib from writing its name and today's date into a file.
 const handlers: Handlers = {
   op: async ({ bytes, opId, params }) => OPS[opId].run(bytes, { ...OPS[opId].defaults, ...params }),
 
   rebuild: async ({ sources, pages }, progress) => {
-    const out = await PDFDocument.create();
+    const out = await PDFDocument.create({ updateMetadata: false });
     // copy each source once, so pages that share fonts and pictures keep sharing them
     const copies: Map<number, PDFPage>[] = [];
     for (let s = 0; s < sources.length; s++) {
@@ -76,7 +77,7 @@ const handlers: Handlers = {
     const src = await PDFDocument.load(bytes);
     const out: { name: string; bytes: Uint8Array }[] = [];
     for (const part of parts) {
-      const doc = await PDFDocument.create();
+      const doc = await PDFDocument.create({ updateMetadata: false });
       for (const page of await doc.copyPages(src, part.pages)) doc.addPage(page);
       out.push({ name: part.name, bytes: await doc.save() });
       progress(out.length, parts.length);
@@ -139,7 +140,7 @@ const handlers: Handlers = {
   },
 
   photos: async ({ files, scan }, progress) => {
-    const doc = await PDFDocument.create();
+    const doc = await PDFDocument.create({ updateMetadata: false });
     for (let i = 0; i < files.length; i++) {
       const file = files[i];
       const raw = new Uint8Array(await file.arrayBuffer());
@@ -179,7 +180,7 @@ const handlers: Handlers = {
   },
 
   assemble: async ({ pages }) => {
-    const out = await PDFDocument.create();
+    const out = await PDFDocument.create({ updateMetadata: false });
     for (const p of pages) {
       const pic = await out.embedJpg(p.jpeg);
       out.addPage([p.width, p.height]).drawImage(pic, { x: 0, y: 0, width: p.width, height: p.height });
@@ -188,7 +189,7 @@ const handlers: Handlers = {
   },
 
   retype: async ({ bytes, edits }) => {
-    const doc = await PDFDocument.load(bytes);
+    const doc = await PDFDocument.load(bytes, { updateMetadata: false });
     const faces = { sans: StandardFonts.Helvetica, serif: StandardFonts.TimesRoman, mono: StandardFonts.Courier };
     const fonts = new Map<string, PDFFont>();
     const pages = doc.getPages();
@@ -209,7 +210,7 @@ const handlers: Handlers = {
   },
 
   place: async ({ bytes, png, spots }) => {
-    const doc = await PDFDocument.load(bytes);
+    const doc = await PDFDocument.load(bytes, { updateMetadata: false });
     const pic = await doc.embedPng(png);
     const pages = doc.getPages();
     for (const s of spots) {
