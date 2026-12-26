@@ -133,7 +133,7 @@ function Redact({ file, info }: { file: File; info: DocInfo }) {
   );
   const findWords = useCallback(
     (q: string) => {
-      const rule = wordRule(q);
+      const rule = wordRule(q, true);
       if (rule) void search(`“${q.trim()}”`, [rule]);
     },
     [search]
@@ -523,7 +523,7 @@ async function prove(was: File, next: File, pictured: boolean, marks: Mark[], co
       if (!text) continue;
       const key = text.toLowerCase();
       const sure = !edges.includes(m.page) && (marked.get(key)?.sure ?? true);
-      marked.set(key, { text, rule: found ? wordRule(text)!.regex : alone(text), sure });
+      marked.set(key, { text, rule: found ? wordRule(text, true)!.regex : alone(text), sure });
     }
   }
   const ordinary = new Set(texts.flatMap((t) => t.match(/(?<!\p{L})\p{Ll}+(?!\p{L})/gu) ?? []));

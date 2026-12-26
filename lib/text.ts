@@ -243,11 +243,23 @@ export interface Rule {
   accept?: (match: string, context: string) => boolean;
 }
 
-/** Plain words as a search: any case, any spacing between the words. */
-export function wordRule(query: string): Rule | null {
+const IN_WORD = /[\p{Alphabetic}\p{N}]/u;
+
+/** Plain words as a search: any case, any spacing between the words. `loose` is for taking words
+ * out: six letters or digits are also found spread out, broken at a line's end or grouped otherwise. */
+export function wordRule(query: string, loose = false): Rule | null {
   const parts = query.trim().split(/\s+/).filter(Boolean);
   if (!parts.length) return null;
-  return { regex: new RegExp(parts.map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("\\s+"), "giu") };
+  const plain = (c: string) => c.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  if (!loose) return { regex: new RegExp(parts.map(plain).join("\\s+"), "giu") };
+  // an accent is one sign with its letter or two
+  const spelled = (signs: string[], between: string) => signs.map((c) => `(?:${[...new Set([c, c.normalize("NFD")])].map(plain).join("|")})[\\u0300-\\u036f]*`).join(between);
+  const signs = [...parts.join(" ").normalize("NFC")];
+  const letters = signs.filter((c) => IN_WORD.test(c));
+  if (letters.length < 6) return { regex: new RegExp(parts.map((p) => spelled([...p.normalize("NFC")], "[\\u00ad\\u200b-\\u200d\\u2060\\ufeff]*")).join("\\s+"), "giu") };
+  // a sign at either end, such as the + of a phone number, goes along
+  const ends = [signs[0], signs.at(-1)!].map((c) => (IN_WORD.test(c) ? "" : `(?:${plain(c)})?`));
+  return { regex: new RegExp(ends[0] + spelled(letters, "[^\\p{Alphabetic}\\p{N}]*") + ends[1], "giu") };
 }
 
 /** Every place in the document that a rule matches, page by page. `deep` is for taking words out:
