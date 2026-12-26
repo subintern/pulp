@@ -5,7 +5,7 @@
 import type { PDFDocumentProxy } from "pdfjs-dist";
 import { loadPdfjs } from "@/lib/pdf";
 import { fileId, type DocInfo } from "@/lib/files";
-import { Say } from "@/lib/say";
+import { notLoaded, Say } from "@/lib/say";
 
 const MAX_DOCS = 8;
 const docs = new Map<File, Promise<PDFDocumentProxy>>();
@@ -72,6 +72,10 @@ export function getInfo(file: File): Promise<DocInfo> {
     const allowed = await doc.getPermissions();
     return { pages: doc.numPages, sizes, locked: false, restricted: allowed !== null, hasText, broken: false };
   })().catch((e): DocInfo => {
+    if (notLoaded(e)) {
+      infos.delete(file);
+      throw e;
+    }
     const locked = (e as Error).name === "PasswordException";
     return { pages: 0, sizes: [], locked, restricted: false, hasText: false, broken: !locked };
   });

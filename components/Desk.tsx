@@ -66,7 +66,7 @@ interface ToastState {
   text: string;
   /** until something else takes its place */
   stay?: boolean;
-  action?: { label: string; run: () => void };
+  action?: { label: string; run: () => void; stay?: boolean };
 }
 
 /** Something picked on the page for the next tool to start with. */
@@ -208,7 +208,7 @@ export function Desk({ children }: { children: ReactNode }) {
 
   const toast = useCallback((text: string, action?: ToastState["action"]) => setToast({ id: Date.now(), text, action }), []);
   useEffect(() => {
-    if (!toastState || toastState.stay) return;
+    if (!toastState || toastState.stay || toastState.action?.stay) return;
     const t = setTimeout(() => setToast(null), toastState.action || toastState.text.length > 60 ? 8000 : 2600);
     return () => clearTimeout(t);
   }, [toastState]);
@@ -622,17 +622,19 @@ function AskSave({ name, onSave, onDrop, onStay }: { name: string; onSave: () =>
 
 /** Pages, page sizes, locks and text of a PDF; null while it is being read. */
 export function useInfo(file: File | null): DocInfo | null {
+  const { toast } = useDesk();
   const [state, setState] = useState<{ file: File; info: DocInfo } | null>(null);
   useEffect(() => {
     if (!file || kindOf(file) !== "pdf") return;
     let gone = false;
     import("@/lib/doc")
       .then((m) => m.getInfo(file))
-      .then((info) => !gone && setState({ file, info }));
+      .then((info) => !gone && setState({ file, info }))
+      .catch((e) => !gone && toast(explain(e), { label: "Reload", run: () => location.reload(), stay: true })); // pdf.js does not start again by itself
     return () => {
       gone = true;
     };
-  }, [file]);
+  }, [file, toast]);
   return state && state.file === file ? state.info : null;
 }
 

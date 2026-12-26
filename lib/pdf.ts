@@ -13,6 +13,7 @@ export async function loadPdfjs() {
       pdfjs.GlobalWorkerOptions.workerSrc = "/pdf.worker.min.mjs";
       return pdfjs;
     });
+    pdfjsPromise.catch(() => (pdfjsPromise = null)); // the next file tries again
   }
   return pdfjsPromise;
 }

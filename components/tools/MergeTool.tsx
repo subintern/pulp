@@ -54,7 +54,7 @@ function Join() {
 
   useEffect(() => {
     let live = true;
-    void Promise.all(files.filter((f) => kindOf(f) === "pdf").map(async (f) => [f, await getInfo(f)] as const)).then((all) => live && setInfos(new Map(all)));
+    void Promise.all(files.filter((f) => kindOf(f) === "pdf").map(async (f) => [f, await getInfo(f)] as const)).then((all) => live && setInfos(new Map(all))).catch(() => {}); // useInfo says what could not be loaded
     return () => {
       live = false;
     };
