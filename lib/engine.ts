@@ -1,6 +1,7 @@
 // Calls into the PDF worker (engine.worker.ts), plus the Ghostscript worker for
 // making files smaller. Every call takes a signal; aborting ends the worker.
 
+import { loadPdfjs } from "@/lib/pdf";
 import { workerClient } from "@/lib/worker-client";
 import { runCompress, TARGET_LADDER, type CompressRung, type OpParams, type WorkflowStep, OPS } from "@/lib/ops";
 
@@ -66,11 +67,28 @@ async function shrinkOnce(bytes: Uint8Array, rung: CompressRung, ctx: JobContext
   });
 }
 
+async function pageCount(bytes: Uint8Array): Promise<number> {
+  const pdfjs = await loadPdfjs();
+  const doc = await pdfjs.getDocument({ data: bytes.slice() }).promise; // a copy: pdf.js empties what it is given
+  void doc.destroy();
+  return doc.numPages;
+}
+
+/** Ghostscript can lose pages without an error, so the smaller copy is opened again before anyone gets it. */
+async function checked(bytes: Uint8Array, out: Uint8Array, ctx: JobContext): Promise<Uint8Array> {
+  if (out.length >= bytes.length) return bytes;
+  const pages = await pageCount(bytes);
+  ctx.signal.throwIfAborted();
+  if ((await pageCount(out)) !== pages) throw new Error("invalid PDF");
+  ctx.signal.throwIfAborted();
+  return out;
+}
+
 export async function shrink(bytes: Uint8Array, rung: CompressRung, ctx: JobContext): Promise<Uint8Array> {
   ctx.progress("Getting ready, first time only", 0);
   await primeCompressor((p) => ctx.progress("Getting ready, first time only", p));
   ctx.signal.throwIfAborted();
-  return shrinkOnce(bytes, rung, ctx, "Making it smaller");
+  return checked(bytes, await shrinkOnce(bytes, rung, ctx, "Making it smaller"), ctx);
 }
 
 /** Try stronger settings until the file fits. Returns the smallest one found. */
@@ -85,7 +103,7 @@ export async function shrinkTo(bytes: Uint8Array, target: number, ctx: JobContex
     if (out.length < best.length) best = out;
     if (best.length <= target) break;
   }
-  return best;
+  return checked(bytes, best, ctx);
 }
 
 /** Run a list of steps, feeding each result into the next. */

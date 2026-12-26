@@ -179,6 +179,11 @@ function _GSPS2PDF(dataStruct, responseCallback) {
   xhr.onload = function () {
     self.URL.revokeObjectURL(dataStruct.psDataURL);
     const gsArgs = buildGhostscriptArgs(dataStruct.config || {});
+    // Ghostscript writes a file even when it had to give up; these say what went wrong
+    let pages = 0;
+    let gaveUp = false;
+    let gaps = false;
+    let noMemory = false;
 
     Module = {
       preRun: [
@@ -189,6 +194,10 @@ function _GSPS2PDF(dataStruct, responseCallback) {
       postRun: [
         function () {
           try {
+            // lib/say.ts turns these into words for the visitor
+            if (noMemory) throw new Error("out of memory");
+            if (gaveUp || !pages) throw new Error("invalid PDF");
+            if (gaps) throw new Error("part of a page could not be read, so the smaller copy would have gaps");
             var uarray = self.Module.FS.readFile("output.pdf", { encoding: "binary" });
             const originalSize = xhr.response.byteLength;
             let finalData;
@@ -208,7 +217,7 @@ function _GSPS2PDF(dataStruct, responseCallback) {
               wasFallback,
             });
           } catch (error) {
-            responseCallback({ error: error.message });
+            responseCallback({ error: String((error && error.message) || error) });
           }
         },
       ],
@@ -220,7 +229,10 @@ function _GSPS2PDF(dataStruct, responseCallback) {
           var totalMatch = /Processing pages \d+ through (\d+)/.exec(text);
           if (totalMatch) self._gsTotalPages = parseInt(totalMatch[1], 10);
           var pageMatch = /^Page (\d+)/.exec(text);
+          if (/insufficient data for an image|page may be incomplete|did not complete the page/.test(text)) gaps = true;
+          if (/VMerror/.test(text)) noMemory = true;
           if (pageMatch) {
+            pages++;
             self.postMessage({
               type: "progress",
               page: parseInt(pageMatch[1], 10),
@@ -231,6 +243,8 @@ function _GSPS2PDF(dataStruct, responseCallback) {
       },
       printErr: function (text) {
         console.error("Ghostscript:", text);
+        if (/Unrecoverable error, exit code/.test(text)) gaveUp = true;
+        if (/not enough memory/.test(text)) noMemory = true;
       },
       totalDependencies: 0,
       noExitRuntime: 0,
