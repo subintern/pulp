@@ -4,8 +4,11 @@ import { useEffect, useState } from "react";
 import { useDesk, useKept } from "@/components/Desk";
 import { TileButton } from "@/components/PageDeck";
 import { Pages } from "@/components/Pages";
+import { losses } from "@/components/tools/CompressTool";
+import { SignedNote } from "@/components/tools/EncryptTool";
+import { staying } from "@/components/tools/InspectTool";
 import { Act, Layout, PanelHead, useJob, Workspace } from "@/components/Workspace";
-import { Icon } from "@/components/ui";
+import { Icon, Note } from "@/components/ui";
 import { OPS, type WorkflowStep } from "@/lib/ops";
 import { PRESETS } from "@/lib/workflows";
 import { bytesOf, runSteps } from "@/lib/engine";
@@ -48,6 +51,16 @@ function Workflow({ file }: { file: File }) {
   const job = useJob();
   const [steps, setSteps] = useKept<WorkflowStep[]>("workflow", PRESETS[0].steps);
   const [at, setAt] = useState(-1);
+  const has = (id: string) => steps.some((s) => s.opId === id);
+
+  const [lost, setLost] = useState("");
+  useEffect(() => {
+    let gone = false;
+    void losses(file).then((l) => !gone && setLost(l));
+    return () => {
+      gone = true;
+    };
+  }, [file]);
 
   // the visitor's own list, saved in this browser
   useEffect(() => {
@@ -84,12 +97,16 @@ function Workflow({ file }: { file: File }) {
         });
         if (idle === steps.length) throw new Say("This PDF is already packed tighter than that, so it stays as it was.");
         const count = steps.length - idle;
-        desk.commit(new File([bytes as BlobPart], file.name, { type: "application/pdf" }), {
+        const out = new File([bytes as BlobPart], file.name, { type: "application/pdf" });
+        const lose = steps.filter((s) => s.opId === "compress").length > idle && (await losses(file));
+        const left = has("stripMetadata") && (await staying(out));
+        ctx.signal.throwIfAborted();
+        desk.commit(out, {
           slug: "workflow",
           edit: "workflow",
           title: `${count} ${count === 1 ? "step" : "steps"} done`,
           sizes: [file.size, bytes.length],
-          note: idle ? `“${NAMES.compress}” changed nothing: the PDF was already packed tighter than that.` : undefined,
+          note: [idle && `“${NAMES.compress}” changed nothing: the PDF was already packed tighter than that.`, lose, left && `Still in the PDF: ${left}.`].filter(Boolean).join(" ") || undefined,
         });
       })
       .finally(() => setAt(-1));
@@ -125,6 +142,7 @@ function Workflow({ file }: { file: File }) {
           </li>
         ))}
       </ol>
+      {has("compress") && lost ? <Note>{lost}</Note> : <SignedNote file={file} />}
       {!job.running && (
         <div>
           <div className="label">Add a step</div>

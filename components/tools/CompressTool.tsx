@@ -17,7 +17,7 @@ export function CompressTool() {
 }
 
 /** What a smaller copy cannot keep, for the visitor to read before and after; empty when there is nothing. */
-async function losses(file: File): Promise<string> {
+export async function losses(file: File): Promise<string> {
   let lost: string[];
   try {
     const doc = await openDoc(file);

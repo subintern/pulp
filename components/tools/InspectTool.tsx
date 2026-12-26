@@ -15,7 +15,7 @@ export function InspectTool() {
 const isEmptyDate = (v: string) => v.startsWith("1970-01-01T00:00:00");
 
 /** What stays in the file, so nobody takes it for gone. */
-async function staying(file: File): Promise<string> {
+export async function staying(file: File): Promise<string> {
   try {
     const doc = await openDoc(file);
     const files = Object.values((await doc.getAttachments()) ?? {}).map((a) => (a as { filename: string }).filename);
