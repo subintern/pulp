@@ -61,6 +61,7 @@ function Encrypt({ file, info }: Ready) {
       <Field label="Password to open it">{(id) => <PasswordInput id={id} value={password} onChange={setPassword} onEnter={run} />}</Field>
       <Switch label="Separate owner password" checked={separate} onChange={setSeparate} />
       {separate && <Field label="Owner password">{(id) => <PasswordInput id={id} value={owner} onChange={setOwner} onEnter={run} />}</Field>}
+      {separate && <Note>Both passwords open the file. Neither stops anyone from printing, copying or changing it.</Note>}
       <Note>This uses the older 128-bit RC4 standard. For sensitive documents, use a PDF tool with AES encryption.</Note>
     </Layout>
   );
