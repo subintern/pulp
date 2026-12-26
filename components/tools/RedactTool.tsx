@@ -69,7 +69,9 @@ function Redact({ file, info }: { file: File; info: DocInfo }) {
   const [notes, setNotes] = useKept<(Hit & { from: string })[]>(notesKey(file), []);
   const [picked] = useState(() => marksOf(start?.marks ?? [], PICKED));
   useEffect(() => {
-    if (picked.length) setMarks((old) => [...old.filter((o) => !picked.some((p) => p.page === o.page && p.text === o.text && near(p.boxes[0], o.boxes[0]))), ...picked]);
+    // a found mark in the very same place gives way, one drawn by hand never does
+    const same = (a: Mark, b: Mark) => a.page === b.page && JSON.stringify(a.boxes) === JSON.stringify(b.boxes);
+    if (picked.length) setMarks((old) => [...old.filter((o) => !o.from || !picked.some((p) => same(o, p))), ...picked]);
     if (start?.marks) setNotes((old) => [...old.filter((x) => x.from !== PICKED), ...notesOf(start.marks!, PICKED)]);
   }, [start, picked, setMarks, setNotes]);
   const [unread, setUnread] = useState<number[]>([]);
