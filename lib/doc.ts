@@ -72,7 +72,8 @@ export function getInfo(file: File): Promise<DocInfo> {
     const allowed = await doc.getPermissions();
     return { pages: doc.numPages, sizes, locked: false, restricted: allowed !== null, hasText, broken: false };
   })().catch((e): DocInfo => {
-    if (notLoaded(e)) {
+    // the browser could not load pulp or read the file: that says nothing about the PDF
+    if (notLoaded(e) || ["NotReadableError", "RangeError"].includes((e as Error).name)) {
       infos.delete(file);
       throw e;
     }

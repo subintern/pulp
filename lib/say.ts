@@ -10,6 +10,7 @@ export const notLoaded = (e: unknown) => /failed to (load|fetch)|load failed|imp
 export function explain(e: unknown): string {
   if (e instanceof Say) return e.message;
   const m = (e as Error)?.message ?? String(e);
+  if ((e as Error)?.name === "NotReadableError") return "This browser can’t read the file. It was moved or changed, or it is too big for this device. Open it again.";
   if (/encrypted|password/i.test(m)) return "This PDF is locked. Remove its password first, then try again.";
   if (/WinAnsi|cannot encode/i.test(m)) return "Some letters here are not in pulp’s built-in font, which covers Western European text. Remove them (for example ₹, emoji or Hindi) and try again.";
   if (/memory|allocation|array length|too large/i.test(m)) return "The file is too big for this browser tab. Close other tabs, or split the PDF and do it in parts.";
