@@ -205,13 +205,14 @@ function Redact({ file, info }: { file: File; info: DocInfo }) {
       let next: File | null = null;
       let proof: Checked | null = null;
       let cleared: Place[] = [];
+      let files = false;
       try {
         const areas = covered.map((page) => {
           const [w, h] = info.sizes[page - 1];
           return { page: page - 1, rects: boxesOn(page).map((b): [number, number, number, number] => [b.x * w, b.y * h, (b.x + b.w) * w, (b.y + b.h) * h]) };
         });
         const { bytes, report } = await pdfText("remove", { bytes: await bytesOf(file), areas, terms: [...new Set(marks.flatMap(wordsOf))] }, ctx.signal);
-        cleared = report.cleared ?? [];
+        ({ cleared, files } = report);
         if (!(await engine("hasEmbeddedFiles", { bytes }, ctx.signal))) {
           next = asFile(bytes);
           proof = await check(next, false);
@@ -238,7 +239,9 @@ function Redact({ file, info }: { file: File; info: DocInfo }) {
           <Proof
             {...final}
             pictured={pictured}
+            look={proof?.look ?? []}
             cleared={pictured ? [] : [...new Set(cleared.map((c) => c.place))]}
+            files={files && !pictured}
             onAgain={(text) => {
               desk.intent.current = { tool: "redact", find: text };
               void desk.go("redact");
@@ -247,8 +250,8 @@ function Redact({ file, info }: { file: File; info: DocInfo }) {
         ),
       });
       // whatever the proof has to say is read before the file goes anywhere
-      const { left, edges, short, whole, unread, gone } = final;
-      if (!pictured && whole && !left.length && !edges.length && !short.length && !cleared.length && !(gone.length && unread.length)) made = result;
+      const { left, edges, short, unread, pictures, gone } = final;
+      if (!pictured && !left.length && !edges.length && !short.length && !cleared.length && !files && !(gone.length && unread.length + pictures.length)) made = result;
     });
     return made;
   };
@@ -390,12 +393,14 @@ interface Checked {
   left: Left[];
   /** pages where a letter of a marked word may have stayed beside its box */
   edges: number[];
-  /** pages without words to look through */
+  /** pages without words to look through, or with letters nobody can name */
   unread: number[];
+  /** other pages with pictures */
+  pictures: number[];
   /** words too short to look for in every part of the file */
   short: string[];
-  /** every object of the file was looked through, not only what a viewer shows */
-  whole: boolean;
+  /** pages where only the check saw a marked word */
+  look: number[];
   /** in the new file every box is solid black and no text stands inside one */
   solid: boolean;
 }
@@ -529,28 +534,26 @@ async function prove(was: File, next: File, pictured: boolean, marks: Mark[], co
   const ordinary = new Set(texts.flatMap((t) => t.match(/(?<!\p{L})\p{Ll}+(?!\p{L})/gu) ?? []));
   const names = [...marked.values()].flatMap((m) => namesIn(m.text, ordinary));
 
-  let inside: Place[] = [];
-  let whole = true;
-  if (!pictured) {
-    // a file made of new pictures holds no object of the old one
-    const terms = [...new Set([...marked.values()].map((m) => m.text).concat(names.map((n) => n.join(" ")), names.flat()))];
-    try {
-      if (terms.length) inside = await pdfText("left", { bytes: await bytesOf(next), terms }, ctx.signal);
-    } catch {
-      ctx.signal.throwIfAborted();
-      whole = false; // said in the proof
-    }
-  }
+  // the second reading, from the raw file: a marked word that Find does not see is not gone
+  const words = [...new Set([...marked.values()].map((m) => m.text).concat(names.map((n) => n.join(" ")), names.flat()))];
+  const { leaks: inside, blind, ...bare } = await engine("leaks", { bytes: await bytesOf(next), words, seen: texts }, ctx.signal);
+  const unseen = inside.filter((l) => !l.seen && marked.has(l.term.toLowerCase()));
+  if (blind || unseen.length) solid = false;
 
-  const checked: Checked = { gone: [], left: [], edges, unread: await wordless(was, pages), short: [], whole, solid };
+  const unread = pictured ? [] : [...new Set([...(await wordless(was, pages)), ...bare.unread])].sort((a, b) => a - b);
+  const pictures = pictured ? [] : bare.pictures.filter((n) => !unread.includes(n));
+  const look = [...new Set(unseen.flatMap((l) => l.page ?? []))];
+  const checked: Checked = { gone: [], left: [], edges, unread, pictures, short: [], look, solid };
   const seen = new Map<string, boolean>();
-  const stands = (text: string, rule: RegExp): boolean => {
+  const stands = (text: string, rule: RegExp, claimed: boolean): boolean => {
     const key = text.toLowerCase();
     const known = seen.get(key);
     if (known !== undefined) return known;
     const first = key.split(/\s+/)[0];
-    const on = texts.flatMap((t, i) => (low[i].includes(first) && t.search(rule) >= 0 ? [i + 1] : []));
-    const all = [...new Set([...hidden.filter((h) => h.text.search(rule) >= 0).map((h) => h.place), ...inside.filter((p) => p.term === text).map((p) => p.place)])];
+    // pages that draw it: as Find reads them, or, for a marked word, as a part of a longer word or where only the check sees it
+    const drawn = inside.filter((l) => l.term === text && l.place === `on page ${l.page}` && (claimed || !l.seen)).map((l) => l.page!);
+    const on = [...new Set([...texts.flatMap((t, i) => ((claimed || low[i].includes(first)) && t.search(rule) >= 0 ? [i + 1] : [])), ...drawn])].sort((a, b) => a - b);
+    const all = [...new Set([...hidden.filter((h) => h.text.search(rule) >= 0).map((h) => h.place), ...inside.filter((l) => l.term === text && l.place !== `on page ${l.page}`).map((l) => l.place)])];
     const places = all.filter((p) => !all.some((q) => q !== p && q.startsWith(p))); // "in a link" says less than "in a link on page 3"
     seen.set(key, on.length + places.length > 0);
     if (!on.length && !places.length) return false;
@@ -559,17 +562,17 @@ async function prove(was: File, next: File, pictured: boolean, marks: Mark[], co
     return true;
   };
   for (const { text, rule, sure } of marked.values()) {
-    if (!stands(text, rule) && sure) checked.gone.push(text);
+    if (!stands(text, rule, true) && sure) checked.gone.push(text);
     if (!pictured && text.replace(/[^\p{L}\p{N}]/gu, "").length < 3) checked.short.push(text);
   }
-  for (const run of names) if (!stands(run.join(" "), alone(run.join(" ")))) for (const word of run) stands(word, alone(word));
+  for (const run of names) if (!stands(run.join(" "), alone(run.join(" ")), false)) for (const word of run) stands(word, alone(word), false);
   return checked;
 }
 
 const cut = (t: string) => `“${t.length > 40 ? `${t.slice(0, 38)}…` : t}”`;
 const quoted = (texts: string[]) => texts.slice(0, 3).map(cut).join(", ") + (texts.length > 3 ? ` and ${texts.length - 3} more` : "");
 
-function Proof({ gone, left, edges, unread, short, whole, pictured, cleared, onAgain }: Checked & { pictured: boolean; cleared: string[]; onAgain: (text: string) => void }) {
+function Proof({ gone, left, edges, unread, pictures, short, look, pictured, cleared, files, onAgain }: Checked & { pictured: boolean; cleared: string[]; files: boolean; onAgain: (text: string) => void }) {
   const rest = left.slice(5);
   return (
     <span className="grid gap-3" data-proof>
@@ -577,9 +580,15 @@ function Proof({ gone, left, edges, unread, short, whole, pictured, cleared, onA
         <Icon name={left.length || edges.length ? "triangle-alert" : "check"} size={19} className="mt-0.5 shrink-0" />
         <span>Checked the black boxes in the new PDF.{!pictured && gone.length > 0 && ` No matches for ${quoted(gone)} in searchable text or the hidden parts checked.`}</span>
       </span>
-      {pictured && <span>All pages are now pictures. Text can’t be selected. Check that each box covers its words, and look for visible copies on the other pages.</span>}
-      {!pictured && (gone.length > 0 || left.length > 0) && unread.length > 0 && <span>pulp sees no words on {pagesOf(unread)}. Look there yourself.</span>}
-      {!whole && <span>pulp could not look through every hidden part of this file.</span>}
+      {pictured && (
+        <span>
+          All pages are now pictures. Text can’t be selected. Check that each box covers its words, and look for visible copies on the other pages.
+          {look.length > 0 && ` One may be on ${pagesOf(look)}, where Find could not mark it.`}
+        </span>
+      )}
+      {(gone.length > 0 || left.length > 0) && unread.length > 0 && <span>pulp can’t read all words on {pagesOf(unread)}. Look there yourself.</span>}
+      {(gone.length > 0 || left.length > 0) && pictures.length > 0 && <span>pulp can’t read words inside the pictures on {pagesOf(pictures)}. Look there yourself.</span>}
+      {files && <span>The attached files were taken out too.</span>}
       {short.length > 0 && <span>{quoted(short)} {short.length === 1 ? "is" : "are"} too short to look for in every hidden part.</span>}
       {cleared.length > 0 && (
         <span>

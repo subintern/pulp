@@ -110,7 +110,6 @@ fn an_email_goes_with_its_links_on_every_page() {
     assert!(!all.to_lowercase().contains("ravi"), "{all}");
     assert!(all.contains("Write to us"));
     assert_eq!(done.report["cleared"], json!([{ "term": mail, "place": "in a link on page 2" }]));
-    assert_eq!(done.report["left"], json!([]));
 }
 
 #[test]
@@ -182,7 +181,6 @@ fn only_whole_words_go() {
     assert!(!all.contains("Rs 500 once"), "{all}");
     assert_eq!(places(&done.report["cleared"]), ["in a form field on page 1", "in a comment on page 1", "in a comment on page 1"]);
     assert_eq!(done.report["short_terms"], json!(["42"]));
-    assert_eq!(done.report["left"], json!([]));
 }
 
 #[test]
@@ -207,7 +205,6 @@ fn the_words_are_found_and_taken_out_wherever_they_hang() {
             "(Ravi Kumar in an object nothing points at)".into(),
         ],
     );
-    let term = ["Ravi Kumar".to_string()];
     let everywhere = [
         "in a stamp on page 2",
         "in a comment on page 2",
@@ -218,22 +215,72 @@ fn the_words_are_found_and_taken_out_wherever_they_hang() {
         "in a script",
         "in a link target",
         "in a layer name",
-        "in a part of the file that nothing shows",
     ];
     let sorted = |list: &Value| {
         let mut p: Vec<String> = places(list).into_iter().map(String::from).collect();
         p.sort();
         p
     };
+    let done = black_out(&bytes, &["Ravi Kumar"]);
     let mut want = everywhere.map(String::from).to_vec();
     want.sort();
-    assert_eq!(sorted(&pulp_pdf::left(&bytes, &term).unwrap()), want);
-
-    let done = black_out(&bytes, &["Ravi Kumar"]);
-    want.retain(|p| !p.ends_with("nothing shows"));
     assert_eq!(sorted(&done.report["cleared"]), want);
-    assert_eq!(done.report["left"], json!([]));
     let all = everything(&done.bytes);
     assert!(!all.contains("Ravi") && !all.contains("KUMAR"), "{all}");
     assert!(all.contains("Statement"), "{all}");
+}
+
+#[test]
+fn a_name_marked_with_its_address_leaves_no_part_of_the_address() {
+    let bytes = file("", "/Author (zoe.kranz@example.org) /Subject (Zoe Kranz)", ["", ""], ["Kranz", ""], &[]);
+    let all = everything(&black_out(&bytes, &["Kranz", "zoe.kranz@example.org"]).bytes);
+    assert!(!all.contains("zoe.") && !all.contains("example.org") && all.contains("Zoe █"), "{all}");
+}
+
+#[test]
+fn other_spellings_of_a_word_go_too() {
+    let bytes = file(
+        "/Outlines 9 0 R /StructTreeRoot << /K [<< /S /P /E (4821-7730\\2401195) >> << /S /P /Alt (482177301195) >> << /S /P /T <FEFF004B0072006100AD006E007A0065006C> >>] >>",
+        "/Title (\\227koda) /Subject <FEFF0053030C006B006F00640061> /Keywords <FEFFFB0100670061006E> /Author (DrKranzel) /ModDate (D:20260101120000)",
+        ["", ""],
+        ["Name", ") Tj /Artifact << /Type /Pagination /Contents (Kranzel) >> BDC (Page) Tj EMC ("],
+        &["<< /Type /Outlines /First 10 0 R /Last 10 0 R /Count 1 >>".into(), "<< /Title <FEFF001B0065006E001B004B00720061006E007A0065006C> /Parent 9 0 R >>".into()],
+    );
+    let done = black_out(&bytes, &["Kranzel", "\u{160}koda", "figan", "4821 7730 1195", "20260101"]);
+    let all = everything(&done.bytes).to_lowercase();
+    for gone in ["kra", "zel", "koda", "gan", "7730", "482177"] {
+        assert!(!all.contains(gone), "{gone}: {all}");
+    }
+    for kept in ["d:20260101120000", "/title █", "dr█", "page"] {
+        assert!(all.contains(kept), "{kept}: {all}");
+    }
+}
+
+#[test]
+fn attached_files_go_and_the_text_stays() {
+    let bytes = file(
+        "/Names << /EmbeddedFiles << /Names [(a.txt) 9 0 R] >> >> /AF [9 0 R] /Collection << /View /T >>",
+        "",
+        ["", "11 0 R"],
+        ["Ravi", "Statement"],
+        &[
+            "<< /Type /Filespec /F (a.txt) /EF << /F 10 0 R >> >>".into(),
+            stream("/Type /EmbeddedFile", "Ravi in a file"),
+            format!("<< /Type /Annot /Subtype /FileAttachment {AWAY} /FS 9 0 R >>"),
+        ],
+    );
+    let done = black_out(&bytes, &["Ravi"]);
+    let all = everything(&done.bytes);
+    assert!(!all.contains("a.txt") && !all.contains("Ravi") && !all.contains("/Collection"), "{all}");
+    assert!(all.contains("Statement"), "{all}");
+    assert_eq!(done.report["files"], json!(true));
+    assert_eq!(black_out(&file("", "", ["", ""], ["Ravi", ""], &[]), &["Ravi"]).report["files"], json!(false));
+}
+
+#[test]
+fn text_past_the_edge_of_a_page_goes_and_the_page_keeps_its_own() {
+    let bytes = file("", "", ["", ""], ["Ravi", "Statement) Tj 628 0 Td (outside Ravi) Tj -628 200 Td (above) Tj 0 -780 Td (Last line"], &[]);
+    let all = everything(&black_out(&bytes, &["Ravi"]).bytes);
+    assert!(!all.contains("outside") && !all.contains("Ravi") && !all.contains("above"), "{all}");
+    assert!(all.contains("Statement") && all.contains("Last line"), "{all}");
 }

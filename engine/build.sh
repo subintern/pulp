@@ -42,7 +42,7 @@ cp target/pulp-web/pulp_pdf.js "$HERE/worker.js" "$OUT/"
 cp crates/ops/fonts/*.ttf.z "$OUT/faces/"
 
 # what is in the build, for the licences page
-cargo tree -p pulp-pdf --target wasm32-unknown-unknown -e normal --prefix none --format '{p}|{l}' | sed -E 's/ \([^|]*\)//g; s/ \(\*\)$//' | grep -v '^pulp-pdf ' | sort -u >"$HERE/crates.txt"
+cargo tree -p pulp-pdf --target wasm32-unknown-unknown -e normal --prefix none --format '{p}|{l}' | sed -E 's/ \([^|]*\)//g; s/ \(\*\)$//' | grep -v '^pulp-pdf ' | LC_ALL=C sort -u >"$HERE/crates.txt"
 cp LICENSE-MIT LICENSE-APACHE "$HERE/"
 LIC=$HERE/../public/licences
 mkdir -p "$LIC"

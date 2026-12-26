@@ -51,8 +51,10 @@ tools keeps the document.
   anything you drag on a page. `desk.intent` hands a picked place to the next tool.
 - `lib/text.ts`: where the words are on a page. Find, redaction, its proof and text editing use it.
   Boxes that take words out come from `exactWords()`, not from the estimate `pageWords()` starts with.
-- Redaction reads the finished file again (`prove()` in `RedactTool.tsx`) and reports what it found.
-  Keep that check in front of any claim that text is gone.
+- Redaction reads the finished file again (`prove()` in `RedactTool.tsx`) and reports what it found:
+  once through pdf.js, once from the raw file (`lib/leaks.ts`, which shares no code with Find or the
+  text engine; keep it so). A marked word that only the second reading sees turns the pages into
+  pictures. Keep both checks in front of any claim that text is gone; `cli/src/blackout.test.ts` runs them.
 - `lib/engine.ts` calls `lib/engine.worker.ts` (pdf-lib work) and Ghostscript. Aborting the signal
   ends the worker. Throw `Say` for a message already written for the visitor; `explain()`
   translates everything else (both in `lib/say.ts`).

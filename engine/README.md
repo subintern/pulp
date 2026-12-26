@@ -4,7 +4,8 @@
 (MIT or Apache-2.0, Copyright (c) 2026 Anomaly), pinned to commit
 `0f479720ffbe32039a055c2c94c9f0a32ace676d`, behind the small wrapper in `src/lib.rs`. It changes the
 real text of a PDF in its own font, and takes redacted text, pictures and drawings out of the file.
-"Change the text" and "Black out parts" load it when they open; nothing else does.
+A removal also takes out attached files and what a page draws past its edges. "Change the text" and
+"Black out parts" load it when they open; nothing else does.
 
 - `build.sh` rebuilds it (Linux, about two minutes) and refreshes the licence files.
 - `worker.js` runs it in the browser. `lib/pdf-text.ts` calls the worker.

@@ -1,6 +1,6 @@
 //! What a blackout has to reach outside the page's own drawing: the objects of the annotations it
-//! took, and the removed words wherever else the file holds them. The same walk, without changing
-//! anything, reads the finished file.
+//! took, the files attached, and the removed words wherever else the file holds them. The finished
+//! file is not read again here: `lib/leaks.ts` does that, and shares nothing with this.
 
 use std::borrow::Cow;
 use std::collections::HashSet;
@@ -10,6 +10,7 @@ use reader_ops::edit::content;
 use reader_ops::edit::redact::RedactReport;
 use reader_ops::pdf::{Data, Dict, EditDoc, Obj, Ref, StreamObj};
 use serde::Serialize;
+use unicode_normalization::UnicodeNormalization;
 
 /// What a reader or a search uses in place of the drawn text.
 const ALT: [&[u8]; 3] = [b"ActualText", b"Alt", b"E"];
@@ -19,65 +20,107 @@ const NO_WORDS: [&[u8]; 6] = [b"Registry", b"Ordering", b"CharSet", b"FontFamily
 const NO_TEXT: [&[u8]; 12] =
     [b"Contents", b"CharProcs", b"Indexed", b"ToUnicode", b"Encoding", b"CIDToGIDMap", b"CIDSet", b"FontFile", b"FontFile2", b"FontFile3", b"JBIG2Globals", b"DestOutputProfile"];
 
-/// The words to look for, as given and as they are compared.
+/// A letter or digit as it is compared: small, without its accent, a joined "fi" as two.
+#[derive(Clone)]
+struct Unit {
+    c: char,
+    at: Range<usize>,
+    /// What stands between it and the one before: nothing, one comma, or anything else (a space).
+    gap: Option<char>,
+}
+
+struct Term {
+    given: String,
+    /// Its letters and digits, each with whether something stands before it.
+    units: Vec<(char, bool)>,
+    /// Long enough to know it by its letters alone, however they are spaced or grouped.
+    loose: bool,
+    /// Found inside a longer word too. Shorter terms, and ordinary words in a row, are not.
+    inside: bool,
+}
+
+/// The words to look for.
 pub struct Words {
-    terms: Vec<(String, Vec<char>)>,
+    terms: Vec<Term>,
     /// Under three letters or digits: such a word stands in too much unrelated text to look for.
     pub short: Vec<String>,
 }
 
-/// A place outside the page's drawing that holds (or held) one of the words.
+/// A place outside the page's drawing that held one of the words.
 #[derive(Serialize, PartialEq)]
 pub struct Found {
     term: String,
     place: String,
 }
 
-fn fold(c: char) -> char {
-    c.to_lowercase().next().unwrap_or(c)
-}
-
 fn unseen(c: char) -> bool {
-    matches!(c, '\u{ad}' | '\u{200b}'..='\u{200d}' | '\u{2060}' | '\u{feff}') || c.is_control() && !c.is_whitespace()
+    matches!(c, '\u{ad}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}') || c.is_control() && !c.is_whitespace()
 }
 
-/// A letter or digit, or a sign that belongs to one (Indian scripts, accents set apart).
+fn accent(c: char) -> bool {
+    matches!(c, '\u{300}'..='\u{36f}')
+}
+
+/// A letter or digit, or a sign that belongs to one (Indian scripts).
 fn in_word(c: char) -> bool {
-    c.is_alphanumeric() || matches!(c, '\u{300}'..='\u{36f}' | '\u{900}'..='\u{963}' | '\u{966}'..='\u{dff}')
+    c.is_alphanumeric() || matches!(c, '\u{900}'..='\u{963}' | '\u{966}'..='\u{dff}')
 }
 
-/// How much of the start of `text` is `term`; any run of white space is one space.
-fn matched(text: &str, term: &[char]) -> Option<usize> {
-    let mut rest = text.char_indices().filter(|(_, c)| !unseen(*c)).peekable();
-    for &want in term {
-        let (_, c) = rest.next()?;
-        if want == ' ' {
-            if !c.is_whitespace() {
-                return None;
+fn units(text: &str) -> impl Iterator<Item = Unit> + Clone + '_ {
+    text.char_indices()
+        .filter(|(_, c)| !unseen(*c))
+        .flat_map(|(i, c)| std::iter::once(c).nfkd().flat_map(char::to_lowercase).map(move |f| (i..i + c.len_utf8(), if f == 'ς' { 'σ' } else { f })))
+        .filter(|(_, c)| !accent(*c))
+        .scan(None, |gap, (at, c)| {
+            let unit = in_word(c).then(|| Unit { c, at, gap: gap.take() });
+            if unit.is_none() {
+                *gap = Some(if gap.is_none() && c == ',' { ',' } else { ' ' });
             }
-            while rest.next_if(|(_, c)| c.is_whitespace()).is_some() {}
-        } else if fold(c) != want {
-            return None;
-        }
+            Some(unit)
+        })
+        .flatten()
+}
+
+/// Whether two neighbours are one word or one number. "500" is no word of "15000" or "1,500".
+fn joined(a: char, gap: Option<char>, b: char) -> bool {
+    gap.is_none() || gap == Some(',') && a.is_ascii_digit() && b.is_ascii_digit()
+}
+
+impl Term {
+    fn new(given: &str) -> Term {
+        let units: Vec<(char, bool)> = units(given).map(|u| (u.c, u.gap.is_some())).collect();
+        let loose = units.len() >= 6;
+        let inside = loose && (!given.trim().contains(char::is_whitespace) || units.iter().any(|(c, _)| c.is_ascii_digit()));
+        Term { given: given.to_string(), units, loose, inside }
     }
-    Some(rest.peek().map_or(text.len(), |(i, _)| *i))
-}
 
-/// Whether `term` is cut off from what stands around it. "500" is no word of "15000" or "1,500".
-fn whole(text: &str, at: &Range<usize>, term: &[char]) -> bool {
-    let joined = |edge: char, mut away: Box<dyn Iterator<Item = char> + '_>| {
-        in_word(edge)
-            && away.next().is_some_and(|c| in_word(c) || edge.is_ascii_digit() && c == ',' && away.next().is_some_and(|d| d.is_ascii_digit()))
-    };
-    let (Some(&first), Some(&last)) = (term.first(), term.last()) else { return false };
-    !joined(first, Box::new(text[..at.start].chars().rev().filter(|c| !unseen(*c)))) && !joined(last, Box::new(text[at.end..].chars()))
-}
+    /// Where `text` holds it (byte offsets).
+    fn places(&self, text: &str) -> Vec<Range<usize>> {
+        let mut out = Vec::new();
+        let mut all = units(text);
+        let mut before = None;
+        while let Some(first) = all.next() {
+            let cut = self.inside || !before.is_some_and(|b| joined(b, first.gap, first.c));
+            if cut
+                && first.c == self.units[0].0
+                && let Some(end) = self.end(&first, all.clone())
+            {
+                let accents: usize = text[end..].chars().take_while(|c| accent(*c)).map(char::len_utf8).sum();
+                out.push(first.at.start..end + accents);
+            }
+            before = Some(first.c);
+        }
+        out
+    }
 
-fn find(text: &str, term: &[char], from: usize) -> Option<Range<usize>> {
-    text[from..].char_indices().find_map(|(i, _)| {
-        let at = from + i..from + i + matched(&text[from + i..], term)?;
-        whole(text, &at, term).then_some(at)
-    })
+    fn end(&self, first: &Unit, mut rest: impl Iterator<Item = Unit>) -> Option<usize> {
+        let (mut last, mut end) = (first.c, first.at.end);
+        for &(c, apart) in &self.units[1..] {
+            let u = rest.next().filter(|u| u.c == c && (self.loose || u.gap.is_some() == apart))?;
+            (last, end) = (u.c, u.at.end);
+        }
+        (self.inside || !rest.next().is_some_and(|u| joined(last, u.gap, u.c))).then_some(end)
+    }
 }
 
 /// Other ways to read `text`: an address with its %40 decoded, marked-up text without its tags.
@@ -106,13 +149,21 @@ fn readings(text: &str) -> Vec<String> {
     out
 }
 
+/// The letters a PDF's own one-byte text has where Latin-1 has none.
+const OWN: [char; 33] = [
+    '•', '†', '‡', '…', '—', '–', 'ƒ', '⁄', '‹', '›', '−', '‰', '„', '“', '”', '‘', '’', '‚', '™', 'ﬁ', 'ﬂ', 'Ł', 'Œ', 'Š', 'Ÿ', 'Ž', 'ı', 'ł', 'œ', 'š', 'ž', '\u{9f}', '€',
+];
+
 fn decode(b: &[u8]) -> String {
-    let wide = |b: &[u8], of: fn([u8; 2]) -> u16| String::from_utf16_lossy(&b.chunks_exact(2).map(|c| of([c[0], c[1]])).collect::<Vec<_>>());
+    // between two escapes stands the language, not text
+    let wide = |b: &[u8], of: fn([u8; 2]) -> u16| -> String {
+        String::from_utf16_lossy(&b.chunks_exact(2).map(|c| of([c[0], c[1]])).collect::<Vec<_>>()).split('\u{1b}').step_by(2).collect()
+    };
     match b {
         [0xfe, 0xff, rest @ ..] => wide(rest, u16::from_be_bytes),
         [0xff, 0xfe, rest @ ..] => wide(rest, u16::from_le_bytes),
         [0xef, 0xbb, 0xbf, rest @ ..] => String::from_utf8_lossy(rest).into_owned(),
-        _ => std::str::from_utf8(b).map_or_else(|_| b.iter().map(|&c| c as char).collect(), String::from),
+        _ => std::str::from_utf8(b).map_or_else(|_| b.iter().map(|&c| if (0x80..=0xa0).contains(&c) { OWN[c as usize - 0x80] } else { c as char }).collect(), String::from),
     }
 }
 
@@ -120,18 +171,15 @@ fn encode(s: &str) -> Vec<u8> {
     if s.is_ascii() { s.as_bytes().to_vec() } else { [0xfe, 0xff].into_iter().chain(s.encode_utf16().flat_map(u16::to_be_bytes)).collect() }
 }
 
+/// "D:20261226183500": a day somebody blacked out is not this one.
+fn is_date(s: &[u8]) -> bool {
+    s.starts_with(b"D:") && s.get(2).is_some_and(u8::is_ascii_digit)
+}
+
 impl Words {
     pub fn new(given: &[String]) -> Words {
-        let mut words = Words { terms: Vec::new(), short: Vec::new() };
-        for g in given {
-            let term: Vec<char> = g.split_whitespace().collect::<Vec<_>>().join(" ").chars().filter(|c| !unseen(*c)).map(fold).collect();
-            match term.iter().filter(|c| **c != ' ').count() {
-                0 => {}
-                1 | 2 => words.short.push(g.clone()),
-                _ => words.terms.push((g.clone(), term)),
-            }
-        }
-        words
+        let (terms, short) = given.iter().filter(|g| !g.trim().is_empty()).map(|g| Term::new(g)).partition::<Vec<_>, _>(|t| t.units.len() > 2);
+        Words { terms, short: short.into_iter().map(|t| t.given).collect() }
     }
 
     /// Which of the words `text` holds.
@@ -140,19 +188,24 @@ impl Words {
             return Vec::new();
         }
         let other = readings(text);
-        (0..self.terms.len()).filter(|&t| std::iter::once(text).chain(other.iter().map(String::as_str)).any(|x| find(x, &self.terms[t].1, 0).is_some())).collect()
+        (0..self.terms.len()).filter(|&t| std::iter::once(text).chain(other.iter().map(String::as_str)).any(|x| !self.terms[t].places(x).is_empty())).collect()
     }
 
     /// `text` with a "█" for each of the words; for all of it when a word is written in another way.
     fn blot(&self, text: &str) -> String {
-        let mut out = text.to_string();
-        for (_, term) in &self.terms {
-            let mut from = 0;
-            while let Some(at) = find(&out, term, from) {
-                from = at.start + '█'.len_utf8();
-                out.replace_range(at, "█");
+        // every place first: a name taken out of an address would leave the rest of the address
+        let mut places: Vec<Range<usize>> = self.terms.iter().flat_map(|t| t.places(text)).collect();
+        places.sort_by_key(|at| at.start);
+        let mut out = String::with_capacity(text.len());
+        let mut done = 0;
+        for at in places {
+            if at.start >= done {
+                out.push_str(&text[done..at.start]);
+                out.push('█');
             }
+            done = done.max(at.end);
         }
+        out.push_str(&text[done..]);
         if self.held(&out).is_empty() { out } else { "█".into() }
     }
 }
@@ -307,8 +360,8 @@ struct Sweep<'a> {
     doc: &'a mut EditDoc,
     words: &'a Words,
     gone: HashSet<Ref>,
-    /// Take the words out, or only say where they are.
-    clean: bool,
+    /// Whether files were attached; they went.
+    files: bool,
     seen: HashSet<Ref>,
     /// Objects to visit, with the key they hang under and what to call the place.
     next: Vec<(Ref, Vec<u8>, Cow<'static, str>)>,
@@ -325,7 +378,6 @@ fn part(key: &[u8]) -> Option<&'static str> {
         b"AcroForm" => "in a form field",
         b"StructTreeRoot" | b"ActualText" | b"Alt" => "in the text for screen readers",
         b"JavaScript" | b"JS" => "in a script",
-        b"EmbeddedFiles" | b"EF" | b"AF" => "in an attached file",
         b"Dests" => "in a link target",
         b"OCProperties" => "in a layer name",
         b"Metadata" => "in the document properties",
@@ -337,7 +389,7 @@ fn part(key: &[u8]) -> Option<&'static str> {
 impl Sweep<'_> {
     fn note(&mut self, held: &[usize]) {
         for &t in held {
-            let f = Found { term: self.words.terms[t].0.clone(), place: self.place.to_string() };
+            let f = Found { term: self.words.terms[t].given.clone(), place: self.place.to_string() };
             if !self.found.contains(&f) {
                 self.found.push(f);
             }
@@ -374,11 +426,20 @@ impl Sweep<'_> {
     /// Whether an entry goes whole: it points at an annotation that went, or it is a web address or
     /// a formatted text with one of the words, which cannot lose a part.
     fn drops(&mut self, o: &Obj, key: &[u8], under: &[u8]) -> bool {
+        // what an attached file holds cannot be looked through, so none stays
+        if matches!(key, b"AF" | b"EF" | b"EmbeddedFiles" | b"Collection") {
+            self.files |= key == b"EF" || self.doc.resolve(o).as_dict().is_some_and(|d| d.has(b"Kids") || self.doc.dget(d, b"Names").is_some_and(|n| n.as_array().is_some_and(|n| !n.is_empty())));
+            return true;
+        }
         if o.as_ref().is_some_and(|r| self.gone.contains(&r)) || key == b"K" && self.stands_for_gone(o) {
             return true;
         }
         let whole = match key {
             b"RC" | b"RV" => self.text(o),
+            b"Dest" | b"D" | b"SD" => match self.doc.resolve(o) {
+                Obj::Name(target) => decode(&target),
+                _ => return false,
+            },
             _ if matches!(key, b"A" | b"PA" | b"Next" | b"OpenAction") || under == b"AA" => match self.doc.resolve(o).as_dict() {
                 Some(a) if a.name(b"S") == Some(b"URI") => a.get(b"URI").map(|u| self.text(u)).unwrap_or_default(),
                 _ => return false,
@@ -399,11 +460,11 @@ impl Sweep<'_> {
                 }
                 false
             }
-            Obj::Str(s) if !NO_WORDS.contains(&key) => {
+            Obj::Str(s) if !NO_WORDS.contains(&key) && !is_date(s) => {
                 let text = decode(s);
                 let held = self.words.held(&text);
                 self.note(&held);
-                if held.is_empty() || !self.clean {
+                if held.is_empty() {
                     return false;
                 }
                 *s = encode(&self.words.blot(&text));
@@ -412,9 +473,7 @@ impl Sweep<'_> {
             Obj::Array(a) => {
                 let key = if a.first().and_then(Obj::as_name) == Some(b"Indexed") { b"Indexed" } else { key };
                 let had = a.len();
-                if self.clean {
-                    a.retain(|x| !self.drops(x, key, b""));
-                }
+                a.retain(|x| !self.drops(x, key, b""));
                 let dropped = a.len() != had;
                 a.iter_mut().fold(dropped, |changed, x| self.value(x, key) | changed)
             }
@@ -425,7 +484,7 @@ impl Sweep<'_> {
                     return changed;
                 }
                 if key == b"Contents" || s.dict.has(b"BBox") {
-                    return self.alternates(s) | changed;
+                    return self.properties(s) | changed;
                 }
                 let kind = s.dict.name(b"Subtype").or(s.dict.name(b"Type"));
                 if NO_TEXT.contains(&key)
@@ -436,7 +495,7 @@ impl Sweep<'_> {
                 }
                 let held = self.words.held(&self.doc.stream_decoded(s).map(|b| decode(&b)).unwrap_or_default());
                 self.note(&held);
-                if held.is_empty() || !self.clean {
+                if held.is_empty() {
                     return changed;
                 }
                 *o = Obj::Null;
@@ -447,35 +506,45 @@ impl Sweep<'_> {
     }
 
     fn dict(&mut self, d: &mut Dict, key: &[u8]) -> bool {
-        let mut changed = false;
-        if self.clean {
-            let bereft = d.get(b"K").is_some_and(|k| match self.doc.resolve(k) {
-                Obj::Array(a) => a.iter().any(|x| self.stands_for_gone(x)),
-                k => self.stands_for_gone(&k),
-            });
-            if bereft {
-                self.unname(d);
-            }
-            let had = d.0.len();
-            d.0.retain(|(k, v)| !self.drops(v, k, key));
-            changed = bereft || d.0.len() != had;
+        let bereft = d.get(b"K").is_some_and(|k| match self.doc.resolve(k) {
+            Obj::Array(a) => a.iter().any(|x| self.stands_for_gone(x)),
+            k => self.stands_for_gone(&k),
+        });
+        if bereft {
+            self.unname(d);
         }
+        let had = d.0.len();
+        d.0.retain(|(k, v)| !self.drops(v, k, key));
+        // the names of link targets are free text too
+        if key == b"Dests" && ![b"Names".as_slice(), b"Kids"].iter().any(|k| d.has(k)) {
+            d.0.retain(|(k, _)| {
+                let held = self.words.held(&decode(k));
+                self.note(&held);
+                held.is_empty()
+            });
+        }
+        let mut changed = bereft || d.0.len() != had;
         let widget = d.name(b"Subtype") == Some(b"Widget");
         if widget || [b"FT".as_slice(), b"T", b"Kids"].iter().any(|k| d.has(k)) {
             let value: String = [b"V".as_slice(), b"DV"].iter().filter_map(|k| d.get(k)).map(|v| self.text(v) + "\n").collect();
             let held = self.words.held(&value);
             self.note(&held);
-            if !held.is_empty() && self.clean {
+            if !held.is_empty() {
                 changed |= empty_field(self.doc, d);
             }
         }
-        // the names of an appearance's states and of link targets are free text too
-        if !self.clean && (key == b"AP" || key == b"Dests" && ![b"Names".as_slice(), b"Kids"].iter().any(|k| d.has(k))) {
-            let names = d.iter().map(|(k, _)| decode(k)).collect::<Vec<_>>().join("\n");
-            let held = self.words.held(&names);
-            self.note(&held);
-        }
+        // the signature no longer fits the changed file, but its certificate names who signed
         let signature = d.has(b"ByteRange");
+        if signature
+            && let Some(Obj::Str(s)) = d.get(b"Contents")
+        {
+            let held = self.words.held(&decode(s).replace('\0', "").replace(char::is_control, " "));
+            self.note(&held);
+            if !held.is_empty() {
+                d.remove(b"Contents");
+                changed = true;
+            }
+        }
         let mut said = false;
         for (k, v) in &mut d.0 {
             if signature && k == b"Contents" {
@@ -511,27 +580,26 @@ impl Sweep<'_> {
         }
     }
 
-    /// The alternate texts written into a page's or a form's drawing instructions.
-    fn alternates(&mut self, s: &mut StreamObj) -> bool {
+    /// The words in the properties written into a page's or a form's drawing instructions.
+    fn properties(&mut self, s: &mut StreamObj) -> bool {
         let Some(data) = self.doc.stream_decoded(s) else { return false };
-        if !ALT.iter().any(|k| data.windows(k.len() + 1).any(|w| w[0] == b'/' && &w[1..] == *k)) {
+        let has_text = |rest: &[u8]| rest.windows(2).take(4096).take_while(|w| *w != b">>").any(|w| matches!(w[0], b'(' | b'<'));
+        if !(0..data.len()).any(|i| data[i..].starts_with(b"<<") && has_text(&data[i + 2..])) {
             return false;
         }
         let (mut ops, complete) = content::parse_complete(&data);
-        if self.clean && !complete {
+        if !complete {
             return false;
         }
         let place = std::mem::replace(&mut self.place, "in the text for screen readers".into());
         let mut changed = false;
         for d in ops.iter_mut().flat_map(|op| &mut op.operands).filter_map(|o| if let Obj::Dict(d) = o { Some(d) } else { None }) {
-            for k in ALT {
-                let held = d.get(k).map(|v| self.words.held(&self.text(v))).unwrap_or_default();
+            d.0.retain(|(_, v)| {
+                let held = self.words.held(&self.text(v));
                 self.note(&held);
-                if !held.is_empty() && self.clean {
-                    d.remove(k);
-                    changed = true;
-                }
-            }
+                changed |= !held.is_empty();
+                held.is_empty()
+            });
         }
         self.place = place;
         if changed {
@@ -543,21 +611,24 @@ impl Sweep<'_> {
     }
 }
 
-/// Take the words out of everything that is not page drawing, and everything in `gone` out of the
-/// file. With `clean` off nothing changes and every object of the file is read, those that nothing
-/// points at too. Gives the places where the words were found.
-pub fn sweep(doc: &mut EditDoc, words: &Words, gone: HashSet<Ref>, clean: bool) -> Vec<Found> {
+/// Take the words out of everything that is not page drawing, and everything in `gone` and every
+/// attached file out of the document. Gives the places where the words were found, and whether
+/// files were attached.
+pub fn sweep(doc: &mut EditDoc, words: &Words, gone: HashSet<Ref>) -> (Vec<Found>, bool) {
     let notes: Vec<(usize, Ref, Dict)> = annots(doc).into_iter().filter(|(_, r, _)| !gone.contains(r)).collect();
     let pages = doc.pages();
     let seen = pages.iter().copied().chain(notes.iter().map(|n| n.1)).collect();
-    let mut s = Sweep { doc, words, gone, clean, seen, next: Vec::new(), place: "".into(), annot: true, found: Vec::new() };
+    let mut s = Sweep { doc, words, gone, files: false, seen, next: Vec::new(), place: "".into(), annot: true, found: Vec::new() };
+    for (_, r, _) in notes.iter().filter(|n| n.2.name(b"Subtype") == Some(b"FileAttachment")) {
+        s.gone.insert(*r);
+        s.files = true;
+    }
     let place = |page: usize, d: &Dict| {
         let kind = match d.name(b"Subtype") {
             Some(b"Link") => "a link",
             Some(b"Widget") => "a form field",
             Some(b"Stamp") => "a stamp",
             Some(b"FreeText") => "a text box",
-            Some(b"FileAttachment") => "an attached file",
             _ => "a comment",
         };
         format!("in {kind} on page {}", page + 1)
@@ -572,7 +643,7 @@ pub fn sweep(doc: &mut EditDoc, words: &Words, gone: HashSet<Ref>, clean: bool) 
             let held = words.held(&drawn(&mut scratch, page, d));
             s.place = place(*p, d).into();
             s.note(&held);
-            if held.is_empty() || !clean {
+            if held.is_empty() {
                 continue;
             }
             if matches!(d.name(b"Subtype"), Some(b"Widget" | b"FreeText")) {
@@ -602,17 +673,8 @@ pub fn sweep(doc: &mut EditDoc, words: &Words, gone: HashSet<Ref>, clean: bool) 
         s.seen.insert(r);
         s.visit(r, "in the hidden data of the file");
     }
-    if clean {
-        for r in std::mem::take(&mut s.gone) {
-            s.doc.set(r, Obj::Null);
-        }
-    } else {
-        for num in 1..=s.doc.source(0).max_object_number() {
-            let r = Ref { src: 0, num, gn: 0 };
-            if s.seen.insert(r) {
-                s.visit(r, "in a part of the file that nothing shows");
-            }
-        }
+    for r in std::mem::take(&mut s.gone) {
+        s.doc.set(r, Obj::Null);
     }
-    s.found
+    (s.found, s.files)
 }
