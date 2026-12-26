@@ -173,6 +173,8 @@ export function closeDoc(file: File) {
   }
 }
 
+const tooLarge = () => new Say("A page is too large for this browser to turn into a picture. Try it on a computer.");
+
 /** Draw one page to a fresh canvas, by scale (1 = 72 dpi) or by width. */
 export async function rasterPage(doc: PDFDocumentProxy, n: number, size: { scale: number } | { width: number }) {
   const page = await doc.getPage(n);
@@ -181,15 +183,18 @@ export async function rasterPage(doc: PDFDocumentProxy, n: number, size: { scale
   const canvas = document.createElement("canvas");
   canvas.width = Math.max(1, Math.round(viewport.width));
   canvas.height = Math.max(1, Math.round(viewport.height));
-  const canvasContext = canvas.getContext("2d", { alpha: false })!;
+  const canvasContext = canvas.getContext("2d", { alpha: false });
+  if (!canvasContext) throw tooLarge();
   canvasContext.fillStyle = "#fff";
   canvasContext.fillRect(0, 0, canvas.width, canvas.height);
+  // Safari gives a canvas it has no memory for without a word: it stays empty and reads as black
+  if (canvasContext.getImageData(0, 0, 1, 1).data.every((v) => v === 0)) throw tooLarge();
   await page.render({ canvasContext, viewport } as Parameters<typeof page.render>[0]).promise;
   return canvas;
 }
 
 export async function encodeCanvas(canvas: HTMLCanvasElement, type: string, quality: number): Promise<Uint8Array> {
   const blob = await new Promise<Blob | null>((r) => canvas.toBlob(r, type, quality));
-  if (!blob) throw new Say("A page is too large for this browser to turn into a picture. Try it on a computer.");
+  if (!blob) throw tooLarge();
   return new Uint8Array(await blob.arrayBuffer());
 }

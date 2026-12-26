@@ -107,12 +107,13 @@ function PdfToImages({ file, info }: Ready) {
       const width = String(doc.numPages).length;
       const files: { name: string; bytes: Uint8Array }[] = [];
       for (let n = 1; n <= doc.numPages; n++) {
+        const lower = (e: unknown) => {
+          throw dpi !== 144 && e instanceof Say ? new Say(`Page ${n} is too large for this browser at ${dpi} dpi. Choose a lower sharpness.`) : e;
+        };
         ctx.signal.throwIfAborted();
         ctx.progress(`Page ${n} of ${doc.numPages}`, (n - 1) / doc.numPages);
-        const canvas = await rasterPage(doc, n, { scale: DPI[dpi] });
-        const bytes = await encodeCanvas(canvas, `image/${type}`, 0.92).catch((e) => {
-          throw dpi === 144 ? e : new Say(`Page ${n} is too large for this browser at ${dpi} dpi. Choose a lower sharpness.`);
-        });
+        const canvas = await rasterPage(doc, n, { scale: DPI[dpi] }).catch(lower);
+        const bytes = await encodeCanvas(canvas, `image/${type}`, 0.92).catch(lower);
         canvas.width = canvas.height = 0; // Safari is slow to free the pixels of a canvas nobody holds
         files.push({ name: `${baseName(file.name)}-page-${String(n).padStart(width, "0")}.${ext}`, bytes: withDpi(bytes, dpi) });
       }
