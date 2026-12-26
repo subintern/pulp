@@ -118,8 +118,8 @@ export async function shrinkTo(bytes: Uint8Array, target: number, ctx: JobContex
   return checked(bytes, best, ctx);
 }
 
-/** Run a list of steps, feeding each result into the next. */
-export async function runSteps(bytes: Uint8Array, steps: WorkflowStep[], ctx: JobContext, onStep: (i: number) => void): Promise<Uint8Array> {
+/** Run a list of steps, feeding each result into the next. `onIdle`: a shrink that made nothing smaller. */
+export async function runSteps(bytes: Uint8Array, steps: WorkflowStep[], ctx: JobContext, onStep: (i: number) => void, onIdle: () => void): Promise<Uint8Array> {
   let current = bytes;
   for (let i = 0; i < steps.length; i++) {
     const { opId, params } = steps[i];
@@ -129,6 +129,7 @@ export async function runSteps(bytes: Uint8Array, steps: WorkflowStep[], ctx: Jo
       const level = String(params?.level ?? OPS.compress.defaults.level);
       const out = await shrink(current, COMPRESS_PRESETS[level] ?? COMPRESS_PRESETS.medium, ctx);
       if (out.length < current.length) current = out;
+      else onIdle();
     } else {
       ctx.progress(`Step ${i + 1} of ${steps.length}`, i / steps.length);
       current = await engine("op", { bytes: current, opId, params: params ?? {} }, ctx.signal);
