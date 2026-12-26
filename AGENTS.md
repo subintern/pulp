@@ -66,7 +66,8 @@ tools keeps the document.
 - `lib/files.ts` `suggest()`: which next steps a file gets.
 - `lib/keep.ts`: a reload of the same tab, or a move to another tool that became a full page load
   (no connection, new version), finds the files again. The copy in IndexedDB is encrypted
-  with a key in sessionStorage, so it is unreadable once the tab is closed.
+  with a key in sessionStorage, so it is unreadable once the tab is closed. The text typed into
+  "Write a new PDF" is in sessionStorage itself.
 - `public/` files have no hash in their names: raise `VERSION` in `public/sw.js` when one changes.
 
 ## dev

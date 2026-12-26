@@ -49,6 +49,7 @@ const LIMIT = 200 * 1024 * 1024;
 const DAY = 24 * 60 * 60 * 1000;
 const MOVE = "pulp-move";
 const VIEW = "pulp-view";
+const TEXT = "pulp-text";
 
 const available = () => typeof indexedDB !== "undefined" && typeof crypto !== "undefined" && !!crypto.subtle;
 
@@ -150,12 +151,40 @@ export function moving(on: boolean) {
   } catch { /* storage is optional */ }
 }
 
+let again: boolean | undefined;
+/** Did this page load go on with the same visit? A duplicated or reopened tab must not find what the first one held. */
+function sameVisit(): boolean {
+  if (again === undefined) {
+    const navigation = performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined;
+    const moved = Date.now() - Number(sessionStorage.getItem(MOVE)) < 10 * 60 * 1000;
+    const dropped = !!(document as Document & { wasDiscarded?: boolean }).wasDiscarded; // the browser let a tab in the background go
+    again = navigation?.type === "reload" || moved || dropped;
+  }
+  return again;
+}
+
+/** The text of "Write a new PDF", kept in the tab until it is closed. */
+export function keepText(text: string) {
+  try {
+    if (text) sessionStorage.setItem(TEXT, text);
+    else sessionStorage.removeItem(TEXT);
+  } catch { /* storage is optional */ }
+}
+
+export function keptText(): string | null {
+  try {
+    return sameVisit() ? sessionStorage.getItem(TEXT) : null;
+  } catch {
+    return null; // storage is optional
+  }
+}
+
 export async function restoreKept(): Promise<Kept | null> {
   if (!available()) return null;
-  const navigation = performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined;
-  const moved = Date.now() - Number(sessionStorage.getItem(MOVE)) < 10 * 60 * 1000;
-  const dropped = (document as Document & { wasDiscarded?: boolean }).wasDiscarded; // the browser let a tab in the background go
-  if (navigation?.type !== "reload" && !moved && !dropped) sessionStorage.removeItem(KEY);
+  if (!sameVisit()) {
+    sessionStorage.removeItem(KEY);
+    sessionStorage.removeItem(TEXT);
+  }
   const own = await tab(false);
   const expired = await store("readonly", (s) => s.index("at").getAllKeys(IDBKeyRange.upperBound(Date.now() - DAY)));
   for (const id of expired) if (id !== own?.id) await store("readwrite", (s) => s.delete(id));
