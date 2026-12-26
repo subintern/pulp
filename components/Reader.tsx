@@ -31,6 +31,7 @@ export function StageTools() {
   const info = useInfo(file && kindOf(file) === "pdf" ? file : null);
   const input = useRef<HTMLInputElement>(null);
   const [searching, setSearching] = useState(false);
+  const [failed, setFailed] = useState(false);
   const ready = !!info && info.pages > 0;
 
   const openFind = useCallback(() => {
@@ -58,10 +59,11 @@ export function StageTools() {
       const { findAll, wordRule } = await import("@/lib/text");
       const rule = query.trim().length > 1 ? wordRule(query) : null;
       setSearching(!!rule);
-      const hits = rule ? await findAll(file, info.pages, [rule], stop.signal).catch(() => [] as Hit[]) : [];
+      const hits = rule ? await findAll(file, info.pages, [rule], stop.signal).catch(() => null) : [];
       if (stop.signal.aborted) return;
       setSearching(false);
-      setFind((f) => f && { ...f, hits, at: 0 });
+      setFailed(!hits);
+      setFind((f) => f && { ...f, hits: hits ?? [], at: 0 });
     }, 160);
     return () => {
       clearTimeout(t);
@@ -103,7 +105,7 @@ export function StageTools() {
             }}
           />
           <span role="status" className="shrink-0 px-1 text-[13.5px] tabular-nums text-muted-foreground">
-            {query.trim().length < 2 ? "" : searching ? "…" : count ? `${at + 1} of ${count}` : info.hasText ? "None" : "No text"}
+            {query.trim().length < 2 ? "" : searching ? "…" : count ? `${at + 1} of ${count}` : failed ? "Can’t search" : info.hasText ? "Not in text" : "No text"}
           </span>
           <button className="icon-btn" aria-label="Previous match" disabled={count < 2} onClick={() => step(-1)}>
             <Icon name="arrow-up" size={17} />

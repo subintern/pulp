@@ -375,7 +375,7 @@ function Result({ done }: { done: Done }) {
         arrived ? (
           <FileCard file={arrived} />
         ) : done.text !== undefined ? (
-          <TextStage text={done.text || "There is no text in this PDF."} />
+          <TextStage text={done.text || "pulp found no words in this PDF."} />
         ) : (
           <>
             {done.before && (
