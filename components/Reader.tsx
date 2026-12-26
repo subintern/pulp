@@ -117,7 +117,8 @@ export function StageTools() {
               aria-label={`Black out all ${count}`}
               title="Black out all of them"
               onClick={() => {
-                desk.intent.current = { tool: "redact", marks: find.hits };
+                // searched again there: with exact boxes, and in what only the file holds
+                desk.intent.current = { tool: "redact", find: find.query };
                 setFind(null);
                 void desk.go("redact");
               }}
@@ -201,24 +202,37 @@ export function SelectionBar() {
 
   if (!at) return null;
 
-  const marks = (): Hit[] => {
+  // From the selected letters, not from where they are on screen: a long passage has scrolled away.
+  const marks = async (): Promise<Hit[]> => {
     const range = getSelection()!.getRangeAt(0);
-    const byPage = new Map<number, Hit>();
-    for (const r of range.getClientRects()) {
-      if (r.width < 2 || r.height < 2) continue;
-      const layer = document.elementsFromPoint(r.left + r.width / 2, r.top + r.height / 2).find((e) => e.closest(".textLayer"))?.closest<HTMLElement>(".textLayer");
-      if (!layer) continue;
-      const page = Number(layer.dataset.page);
-      const p = layer.getBoundingClientRect();
-      const hit = byPage.get(page) ?? { page, text: at.text.replace(/\s+/g, " ").trim(), boxes: [] };
-      const box = { x: (r.left - p.left) / p.width, y: (r.top - p.top) / p.height, w: r.width / p.width, h: r.height / p.height };
-      if (!hit.boxes.some((b) => Math.abs(b.x - box.x) < 0.002 && Math.abs(b.y - box.y) < 0.002 && Math.abs(b.w - box.w) < 0.002)) hit.boxes.push(box);
-      byPage.set(page, hit);
+    const parts: { page: number; from: [number, number]; to: [number, number] }[] = [];
+    for (const layer of document.querySelectorAll<HTMLElement>(".textLayer")) {
+      if (!range.intersectsNode(layer)) continue;
+      const walk = document.createTreeWalker(layer, NodeFilter.SHOW_TEXT);
+      let part: (typeof parts)[number] | null = null;
+      for (let n = 0, node = walk.nextNode() as Text | null; node; n++, node = walk.nextNode() as Text | null) {
+        if (!range.intersectsNode(node)) continue;
+        const a = node === range.startContainer ? range.startOffset : 0;
+        const b = node === range.endContainer ? range.endOffset : node.length;
+        if (b <= a) continue;
+        part ??= { page: Number(layer.dataset.page), from: [n, a], to: [n, b] };
+        part.to = [n, b];
+      }
+      if (part) parts.push(part);
     }
-    return [...byPage.values()];
+    const { boxesFor, exactWords } = await import("@/lib/text");
+    const hits = await Promise.all(
+      parts.map(async ({ page, from, to }): Promise<Hit> => {
+        const words = await exactWords(desk.file!, page);
+        // the text layer holds the pieces of the page one by one, in the same order
+        const span: [number, number] = [words.pieces[from[0]].start + from[1], words.pieces[to[0]].start + to[1]];
+        return { page, text: words.text.slice(...span).replace(/\s+/g, " ").trim(), boxes: boxesFor(words, ...span), span };
+      })
+    );
+    return hits.filter((h) => h.boxes.length);
   };
-  const act = (tool: "redact" | "edit-text") => {
-    const m = marks();
+  const act = async (tool: "redact" | "edit-text") => {
+    const m = await marks();
     if (!m.length) return;
     desk.intent.current = tool === "redact" ? { tool, marks: m } : { tool, page: m[0].page, x: m[0].boxes[0].x, y: m[0].boxes[0].y + m[0].boxes[0].h / 2 };
     getSelection()?.removeAllRanges();
@@ -235,8 +249,8 @@ export function SelectionBar() {
       >
         Copy
       </button>
-      <button onClick={() => act("edit-text")}>Change</button>
-      <button onClick={() => act("redact")}>Black out</button>
+      <button onClick={() => void act("edit-text")}>Change</button>
+      <button onClick={() => void act("redact")}>Black out</button>
     </div>
   );
 }

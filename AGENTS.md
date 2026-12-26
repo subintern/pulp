@@ -50,6 +50,7 @@ tools keeps the document.
   its Copy, Change and Black out bar, the dark view and the touch magnifier; `Movable.tsx` is
   anything you drag on a page. `desk.intent` hands a picked place to the next tool.
 - `lib/text.ts`: where the words are on a page. Find, redaction, its proof and text editing use it.
+  Boxes that take words out come from `exactWords()`, not from the estimate `pageWords()` starts with.
 - Redaction reads the finished file again (`prove()` in `RedactTool.tsx`) and reports what it found.
   Keep that check in front of any claim that text is gone.
 - `lib/engine.ts` calls `lib/engine.worker.ts` (pdf-lib work) and Ghostscript. Aborting the signal
