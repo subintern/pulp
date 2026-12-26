@@ -40,7 +40,7 @@ function Compress({ file, info }: Ready) {
   const [mode, setMode] = useKept<"level" | "target">("compress.mode", "level");
   const [level, setLevel] = useKept<"light" | "medium" | "heavy">("compress.level", "medium");
   const [mb, setMb] = useKept("compress.mb", "1");
-  const target = parseFloat(mb.replace(",", ".")) * 1024 * 1024;
+  const target = Number(mb.replace(",", ".")) * 1024 * 1024;
   const validTarget = target > 0;
 
   // fetch the compressor while the visitor is still choosing
@@ -86,7 +86,7 @@ function Compress({ file, info }: Ready) {
     });
 
   return (
-    <Layout stage={<Pages file={file} />} act={<Act job={job} label="Make it smaller" disabled={mode === "target" && !validTarget} why="Type a size in MB." onRun={run} />}>
+    <Layout stage={<Pages file={file} />} act={<Act job={job} label="Make it smaller" disabled={mode === "target" && !validTarget} why="Type just the number of MB, for example 0.5." onRun={run} />}>
       <PanelHead slug="compress" />
       <Segment
         label="Choose by"
