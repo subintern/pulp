@@ -231,10 +231,11 @@ export function SelectionBar() {
         return { page, text: words.text.slice(...span).replace(/\s+/g, " ").trim(), boxes: withRoom(words, boxesFor(words, ...span)) };
       })
     );
-    return hits.filter((h) => h.boxes.length);
+    return hits;
   };
   const act = async (tool: "redact" | "edit-text") => {
-    const m = await marks();
+    // words without a sure place go along to be named there
+    const m = (await marks()).filter((h) => h.boxes.length || (tool === "redact" && h.text));
     if (!m.length) return;
     desk.intent.current = tool === "redact" ? { tool, marks: m } : { tool, page: m[0].page, x: m[0].boxes[0].x, y: m[0].boxes[0].y + m[0].boxes[0].h / 2 };
     getSelection()?.removeAllRanges();

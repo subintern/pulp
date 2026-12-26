@@ -9,12 +9,12 @@ import { Act, Layout, PanelHead, useJob, Workspace } from "@/components/Workspac
 import { Icon, Note } from "@/components/ui";
 import type { DocInfo } from "@/lib/files";
 import { encodeCanvas } from "@/lib/doc";
-import { blackBoxes, isBlack, isBlackIn, marksKey, pixelsOf, type Mark } from "@/lib/marks";
+import { blackBoxes, marksKey, notesKey, pixelsOf, isBlack, isBlackIn, type Mark } from "@/lib/marks";
 import { NOT_KEPT, onlyPictures, pack, PHOTO, picturePdf, sharpness, type Saved } from "@/lib/picture-pdf";
 import { onPages } from "@/lib/raster";
 import { PATTERNS } from "@/lib/scanner";
 import { Say } from "@/lib/say";
-import { exactWords, findAll, pagesOf, pageWords, wordRule, wordsInside, type Box, type Hit, type Rule } from "@/lib/text";
+import { exactWords, findAll, pagesOf, wordRule, wordsInside, pageWords, type Box, type Hit, type Rule } from "@/lib/text";
 
 const KINDS: { name: string; types: string[] }[] = [
   { name: "Phone numbers", types: ["PHONE"] },
@@ -34,7 +34,9 @@ export function RedactTool() {
 
 const PICKED = "picked on the page";
 let nextMark = 1;
-const marksOf = (hits: Hit[], from: string): Mark[] => hits.map((h) => ({ id: nextMark++, page: h.page, boxes: h.boxes, text: h.text, from, on: true }));
+const marksOf = (hits: Hit[], from: string): Mark[] => hits.filter((h) => h.boxes.length).map((h) => ({ id: nextMark++, page: h.page, boxes: h.boxes, text: h.text, from, on: true }));
+/** What the visitor has to look at: words in patterns, and words whose place is not sure. */
+const notesOf = (hits: Hit[], from: string) => hits.filter((h) => h.pattern || !h.boxes.length).map((h) => ({ ...h, from }));
 const near = (a: Box, b: Box) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 
 /** What a drawn box covers, for the list: the words, else what was typed into a field there. */
@@ -63,13 +65,14 @@ function Redact({ file, info }: { file: File; info: DocInfo }) {
   });
   // kept with the file, so undo and a detour bring them back
   const [marks, setMarks] = useKept<Mark[]>(marksKey(file), []);
+  // with the marks, because the words stay when nobody looks
+  const [notes, setNotes] = useKept<(Hit & { from: string })[]>(notesKey(file), []);
   const [picked] = useState(() => marksOf(start?.marks ?? [], PICKED));
   useEffect(() => {
     if (picked.length) setMarks((old) => [...old.filter((o) => !picked.some((p) => p.page === o.page && p.text === o.text && near(p.boxes[0], o.boxes[0]))), ...picked]);
-  }, [picked, setMarks]);
+    if (start?.marks) setNotes((old) => [...old.filter((x) => x.from !== PICKED), ...notesOf(start.marks!, PICKED)]);
+  }, [start, picked, setMarks, setNotes]);
   const [unread, setUnread] = useState<number[]>([]);
-  // found in patterns that fill an area; with the marks, because the words stay when nobody looks
-  const [patterns, setPatterns] = useKept<(Hit & { from: string })[]>(`${marksKey(file)}.patterns`, []);
   const [at, setAt] = useState((start?.marks?.[0]?.page ?? 1) - 1);
   const [query, setQuery] = useState(start?.find ?? "");
   const [focus, setFocus] = useState<number | null>(null);
@@ -89,11 +92,11 @@ function Redact({ file, info }: { file: File; info: DocInfo }) {
         ctx.signal.throwIfAborted();
         setUnread(bare);
         if (!hits.length) return toast(bare.length === info.pages ? "The pages are pictures, so there are no words to find. Drag over them instead." : `No ${name.toLowerCase()} found. Look yourself too: pulp can miss some.`);
-        setPatterns((old) => [...old.filter((x) => x.from !== name), ...hits.filter((h) => h.pattern).map((h) => ({ ...h, from: name }))]);
-        setMarks((m) => [...m.filter((x) => x.from !== name), ...marksOf(hits.filter((h) => h.boxes.length), name)]);
+        setNotes((old) => [...old.filter((x) => x.from !== name), ...notesOf(hits, name)]);
+        setMarks((m) => [...m.filter((x) => x.from !== name), ...marksOf(hits, name)]);
         setAt(hits[0].page - 1);
       }),
-    [file, info, startFind, toast, setMarks, setPatterns]
+    [file, info, startFind, toast, setMarks, setNotes]
   );
   const findWords = useCallback(
     (q: string) => {
@@ -108,7 +111,7 @@ function Redact({ file, info }: { file: File; info: DocInfo }) {
 
   const toggleKind = (kind: (typeof KINDS)[number]) => {
     if (marks.some((m) => m.from === kind.name)) {
-      setPatterns((old) => old.filter((x) => x.from !== kind.name));
+      setNotes((old) => old.filter((x) => x.from !== kind.name));
       return setMarks((m) => m.filter((x) => x.from !== kind.name));
     }
     void search(kind.name, kind.types.map((t) => ({ regex: PATTERNS[t].regex, accept: PATTERNS[t].validate })));
@@ -282,9 +285,9 @@ function Redact({ file, info }: { file: File; info: DocInfo }) {
       {finder.running && <p role="status" className="text-[14px] text-muted-foreground">{finder.label}{finder.done !== undefined && `, ${Math.round(finder.done * 100)}%`}</p>}
       {finder.error && <p role="alert" className="text-[14px] text-destructive">The search stopped early. {finder.error}</p>}
       {unread.length > 0 && <Note>Find sees no words on {pagesOf(unread)}. Look there yourself.</Note>}
-      {patterns.map((p) => (
-        <Note key={`${p.from}-${p.page}-${p.text}-${p.boxes.length > 0}`}>
-          On page {p.page} “{p.text}” is part of a pattern. {p.boxes.length ? "The box there covers all that is filled with it." : "pulp can’t mark it, so drag over it yourself."}
+      {notes.map((n, i) => (
+        <Note key={i}>
+          {n.boxes.length ? `On page ${n.page} “${n.text}” is part of a pattern. The box there covers all that is filled with it.` : `pulp can’t mark “${n.text}” on page ${n.page}, so drag over it yourself.`}
         </Note>
       ))}
       {groups.length > 0 ? (

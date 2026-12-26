@@ -3,7 +3,7 @@
 
 import { createCanvas, loadImage } from "@napi-rs/canvas";
 import { expect, test } from "bun:test";
-import { blackBoxes, isBlack, isBlackIn, marksKey, pixelsOf, waitsForBlack, type Mark } from "@/lib/marks";
+import { blackBoxes, marksKey, pixelsOf, waitsForBlack, isBlack, isBlackIn, type Mark } from "@/lib/marks";
 import { setPdfjs } from "@/lib/pdf";
 import { onlyPictures, pack, PHOTO, picturePdf, sharpness, type Saved } from "@/lib/picture-pdf";
 import { findAll, wordRule } from "@/lib/text";
@@ -23,11 +23,11 @@ const FONT = Buffer.from(await Bun.file(new URL("../../public/pdf-text/faces/Lib
 const stream = (content: string, dict = "") => `<< ${dict} /Length ${content.length} >>\nstream\n${content}\nendstream`;
 
 /** A page of 600 by 800 with Liberation Sans as /F1. `more`: further objects, from number 8 on, and what names them. */
-function page(content: string, more: { turn?: number; page?: string; resources?: string; objects?: string[] } = {}): Uint8Array {
+function page(content: string, more: { turn?: number; page?: string; fonts?: string; resources?: string; objects?: string[] } = {}): Uint8Array {
   const objects = [
     "<< /Type /Catalog /Pages 2 0 R >>",
     "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-    `<< /Type /Page /Parent 2 0 R /Rotate ${more.turn ?? 0} /MediaBox [0 0 600 800] /Contents 4 0 R ${more.page ?? ""} /Resources << /Font << /F1 5 0 R >> ${more.resources ?? ""} >> >>`,
+    `<< /Type /Page /Parent 2 0 R /Rotate ${more.turn ?? 0} /MediaBox [0 0 600 800] /Contents 4 0 R ${more.page ?? ""} /Resources << /Font << /F1 5 0 R ${more.fonts ?? ""} >> ${more.resources ?? ""} >> >>`,
     stream(content),
     `<< /Type /Font /Subtype /TrueType /BaseFont /LiberationSans /Encoding /WinAnsiEncoding /FirstChar 32 /LastChar 126 /Widths [${WIDTHS}] /FontDescriptor 6 0 R >>`,
     "<< /Type /FontDescriptor /FontName /LiberationSans /Flags 32 /FontBBox [-543 -303 1301 979] /ItalicAngle 0 /Ascent 905 /Descent -212 /CapHeight 729 /StemV 80 /FontFile2 7 0 R >>",
@@ -67,14 +67,26 @@ const LINES: Record<string, string> = {
   "with kerning and narrowed letters": "q .5 0 0 .5 0 0 cm BT /F1 24 Tf 70 Tz 144 1400 Td HIDE (Write to ) Tj SHOW [(ida.) 120 (example@m) -90 (ail.example)] TJ HIDE [-900 (today.)] TJ ET Q",
   "up the side of the page": "BT /F1 12 Tf 0 1 -1 0 60 300 Tm HIDE (Write to ) Tj SHOW (ida.example@mail.example) Tj HIDE ( today.) Tj ET",
 };
+/** Liberation Sans again as /F2, its letters below each other. */
+const BELOW = {
+  fonts: "/F2 8 0 R",
+  objects: [
+    "<< /Type /Font /Subtype /Type0 /BaseFont /LiberationSans /Encoding /Identity-V /DescendantFonts [9 0 R] /ToUnicode 10 0 R >>",
+    "<< /Type /Font /Subtype /CIDFontType2 /BaseFont /LiberationSans /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor 6 0 R /DW 556 /CIDToGIDMap /Identity >>",
+    stream("/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CMapName /U def 1 begincodespacerange <0000> <FFFF> endcodespacerange 1 beginbfrange <0003> <0061> <0020> endbfrange endcmap end end"),
+  ],
+};
+const below = (words: string) => `<${[...words].map((c) => (c.charCodeAt(0) - 29).toString(16).padStart(4, "0")).join("")}> Tj`;
+LINES["below each other"] = `BT /F2 12 Tf 300 700 Td HIDE ${below("Write to ")} SHOW ${below("ida.example")} ${below("@mail.example")} HIDE ${below(" today.")} ET`;
+
 for (const [how, line] of Object.entries(LINES))
   test(`the black covers every letter ${how}`, async () => {
-    const marks = await found(page(line.replaceAll("HIDE", "0 Tr").replaceAll("SHOW", "0 Tr")), "ida.example@mail.example");
+    const marks = await found(page(line.replaceAll("HIDE", "0 Tr").replaceAll("SHOW", "0 Tr"), BELOW), "ida.example@mail.example");
     expect(marks.length).toBe(1);
     const boxes = blackBoxes(marks, SIZE);
     // no wider than the margin and one step on either side
     const long = Math.max(...boxes.map((b) => Math.max(b.w * 600, b.h * 800)));
-    const [only] = await pdfToImages(page(line.replaceAll("HIDE", "3 Tr").replaceAll("SHOW", "0 Tr")), { format: "png", dpi: 144 });
+    const [only] = await pdfToImages(page(line.replaceAll("HIDE", "3 Tr").replaceAll("SHOW", "0 Tr"), BELOW), { format: "png", dpi: 144 });
     const canvas = createCanvas(1200, 1600);
     const g = canvas.getContext("2d");
     g.drawImage(await loadImage(Buffer.from(only!.bytes)), 0, 0);
@@ -113,6 +125,20 @@ for (const turn of [0, 90, 180, 270])
     expect(before.some((v) => v < 100)).toBe(true);
     expect(before.every((v, i) => v > 200 || after[i]! < 80)).toBe(true);
   });
+
+test("pieces that overlap are marked as far as the longest of them reaches", async () => {
+  const [mark] = await found(page("BT /F1 20 Tf 72 600 Td (\\(CONFIDENTIAL\\)) Tj ET BT /F1 20 Tf 85 602 Td (1) Tj ET"), "CONFIDENTIAL1");
+  const alone = (await found(page("BT /F1 20 Tf 72 600 Td (\\(CONFIDENTIAL\\)) Tj ET"), "CONFIDENTIAL"))[0]!.boxes[0]!;
+  expect(mark!.boxes.length).toBe(1);
+  const [box] = mark!.boxes;
+  expect(box!.x + box!.w).toBeGreaterThanOrEqual(alone.x + alone.w);
+  expect(box!.y + box!.h).toBeGreaterThanOrEqual(alone.y + alone.h);
+  expect(box!.y).toBeLessThan(alone.y);
+});
+
+test("words beside the page are not counted: its picture does not show them", async () => {
+  expect((await found(page("BT /F1 12 Tf 72 700 Td (Kranzelmann) Tj ET", stamp("BT /F1 12 Tf 900 5 Td (Kranzelmann) Tj ET")), "Kranzelmann")).length).toBe(1);
+});
 
 test("pulp redact stops when one of the words is nowhere", async () => {
   const bytes = page("BT /F1 12 Tf 150 500 Td (Kranzelmann) Tj ET");

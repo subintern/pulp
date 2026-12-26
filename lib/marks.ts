@@ -16,6 +16,8 @@ export interface Mark {
 }
 
 export const marksKey = (file: File) => `redact.${fileId(file)}`;
+/** What the visitor was told to look at there, beside the marks. */
+export const notesKey = (file: File) => `redact.notes.${fileId(file)}`;
 
 /** Does this file have marks that are not black in it yet? They belong to the file, not to the
  * open tool: until they are burnt in or taken off, it is not saved and no other tool gets it. */
