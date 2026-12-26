@@ -13,7 +13,11 @@ export interface Kept {
   /** `past`: the PDF before pulp locked it, so its password can be taken off again; `saved`: the file as last saved */
   docs: (State & { past: State[]; saved?: File })[];
   active: number;
+  marks: Marks;
 }
+
+/** What waits to be blacked out: for each file its lists. */
+type Marks = unknown[][][];
 
 /** The open files as the desk holds them, with the whole way back. */
 interface Table {
@@ -42,6 +46,8 @@ interface View {
   at: number;
   active: number;
   saved: boolean[];
+  /** the same for the row of marks; 0: nothing is marked */
+  marks?: number;
 }
 
 const KEY = "pulp-tab";
@@ -88,18 +94,28 @@ async function tab(create: boolean): Promise<{ id: string; key: CryptoKey } | nu
 let revision = 0;
 let writing: Promise<void> = Promise.resolve();
 let written: { at: number; files: File[] } = { at: 0, files: [] };
+let marked = { at: 0, json: "" };
+
+/** Marks change far more often than files, so they have a small row of their own. */
+const marksRow = (id: string) => `${id} marks`;
+
+async function sealed(id: string, at: number, key: CryptoKey, plain: BufferSource): Promise<Row> {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  return { id, at, iv, data: await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, plain) };
+}
+const opened = (row: Row, key: CryptoKey) => crypto.subtle.decrypt({ name: "AES-GCM", iv: row.iv }, key, row.data);
 
 const total = (files: File[]) => files.reduce((n, f) => n + f.size, 0);
 const entry = ({ file: f, edits }: State): Entry => ({ name: f.name, type: f.type, size: f.size, edits, copy: originals.has(f) });
 
 /** Header (names, types, sizes) as JSON, its length in front, then the files. */
-async function write({ docs, active }: Table): Promise<void> {
+async function write({ docs }: Table): Promise<void> {
   const current = ++revision;
   const files = docs.map((d) => d.file);
   if (!files.length || total(files) > LIMIT) {
     const id = sessionStorage.getItem(KEY)?.split(" ")[0];
     sessionStorage.removeItem(KEY);
-    if (id) await store("readwrite", (s) => s.delete(id));
+    if (id) await store("readwrite", (s) => s.delete(IDBKeyRange.bound(id, marksRow(id))));
     return;
   }
   // one at a time: each needs all files in memory twice
@@ -114,7 +130,6 @@ async function write({ docs, active }: Table): Promise<void> {
     const own = await tab(true);
     if (!own || current !== revision) return;
     const head = new TextEncoder().encode(JSON.stringify({
-      active,
       docs: docs.map((d, i) => ({
         ...entry(d),
         password: d.edits.at(-1) === "encrypt" ? passwordOf(d.file) : undefined, // only one that was set here
@@ -124,27 +139,44 @@ async function write({ docs, active }: Table): Promise<void> {
     const bytes = files.flatMap((f, i) => (roomy && open[i] ? [f, open[i].file] : [f]));
     const plain = await new Blob([new Uint32Array([head.length]), head, ...bytes]).arrayBuffer();
     if (current !== revision) return;
-    const iv = crypto.getRandomValues(new Uint8Array(12));
-    const row: Row = { id: own.id, at: written.at, iv, data: await crypto.subtle.encrypt({ name: "AES-GCM", iv }, own.key, plain) };
+    const row = await sealed(own.id, written.at, own.key, plain);
     if (current === revision) await store("readwrite", (s) => s.put(row));
   });
   writing = run.catch(() => {});
   return run;
 }
 
-/** Stores the files when they changed, and again now and then: a row a day old counts as left behind. */
-export async function keep(table: Table): Promise<void> {
+async function writeMarks(): Promise<void> {
+  const { at, json } = marked;
+  // after the files: they make the key
+  const run = writing.then(async () => {
+    const own = at === marked.at ? await tab(false) : null;
+    if (!own) return;
+    if (!at) return void (await store("readwrite", (s) => s.delete(marksRow(own.id))));
+    const row = await sealed(marksRow(own.id), at, own.key, new TextEncoder().encode(json));
+    if (at === marked.at) await store("readwrite", (s) => s.put(row));
+  });
+  writing = run.catch(() => {});
+  return run;
+}
+
+/** Stores the files and marks when they changed, and again now and then: a row a day old counts as left behind. */
+export async function keep(table: Table, marks: Marks): Promise<void> {
   if (!available()) return;
   const now = Date.now();
   const files = table.docs.map((d) => d.file);
   const same = files.length > 0 && files.length === written.files.length && files.every((f, i) => f === written.files[i]) && now - written.at < DAY / 4;
   if (!same) written = { at: now, files };
-  const view: View = { at: written.at, active: table.active, saved: table.docs.map((d) => d.saved === d.file) };
+  const json = marks.flat(2).length ? JSON.stringify(marks) : "";
+  const other = json !== marked.json || (!!json && !same);
+  if (other) marked = { at: json ? Math.max(now, marked.at + 1) : 0, json };
+  // at once: from here on a reload takes no older files or marks for these
+  const view: View = { at: written.at, active: table.active, saved: table.docs.map((d) => d.saved === d.file), marks: marked.at };
+  sessionStorage.removeItem(VIEW);
   sessionStorage.setItem(VIEW, JSON.stringify(view));
-  if (same) return;
   const mine = revision + 1;
   try {
-    await write(table);
+    await Promise.all([same || write(table), other && writeMarks()]);
   } catch (e) {
     if (mine === revision) await write({ docs: [], active: 0 }); // an older state must not come back in its place
     throw e;
@@ -195,13 +227,16 @@ export async function restoreKept(): Promise<Kept | null> {
   }
   const own = await tab(false);
   const expired = await store("readonly", (s) => s.index("at").getAllKeys(IDBKeyRange.upperBound(Date.now() - DAY)));
-  for (const id of expired) if (id !== own?.id) await store("readwrite", (s) => s.delete(id));
+  for (const id of expired) if (!own || (id !== own.id && id !== marksRow(own.id))) await store("readwrite", (s) => s.delete(id));
   if (!own) return null;
+  const view = JSON.parse(sessionStorage.getItem(VIEW) ?? "null") as View | null;
   const row: Row | undefined = await store("readonly", (s) => s.get(own.id));
-  if (!row) return null;
-  const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: row.iv }, own.key, row.data);
+  const notes: Row | undefined = view?.marks ? await store("readonly", (s) => s.get(marksRow(own.id))) : undefined;
+  // a file as it was before the last step, or without its marks, would show what is meant to be black
+  if (!row || view?.at !== row.at || (view.marks && notes?.at !== view.marks)) return null;
+  const plain = await opened(row, own.key);
   const headLength = new Uint32Array(plain, 0, 1)[0];
-  const head = JSON.parse(new TextDecoder().decode(new Uint8Array(plain, 4, headLength))) as { active: number; docs: (Entry & { password?: string; open?: Entry })[] };
+  const head = JSON.parse(new TextDecoder().decode(new Uint8Array(plain, 4, headLength))) as { docs: (Entry & { password?: string; open?: Entry })[] };
   let at = 4 + headLength;
   const take = ({ name, type, size, edits, copy }: Entry): State => {
     const file = new File([new Uint8Array(plain, at, size)], name, { type });
@@ -215,7 +250,8 @@ export async function restoreKept(): Promise<Kept | null> {
     if (d.password) setPassword(now.file, d.password);
     return { ...now, past: d.open ? [take(d.open)] : [] };
   });
-  const view = JSON.parse(sessionStorage.getItem(VIEW) ?? "null") as View | null;
-  if (!view || view.at !== row.at) return { docs, active: head.active };
-  return { docs: docs.map((d, i) => (view.saved[i] ? { ...d, saved: d.file } : d)), active: view.active };
+  marked = notes ? { at: notes.at, json: new TextDecoder().decode(await opened(notes, own.key)) } : { at: 0, json: "" };
+  // stored already: a second reload right after this one must not meet a half-written copy
+  written = { at: row.at, files: docs.map((d) => d.file) };
+  return { docs: docs.map((d, i) => (view.saved[i] ? { ...d, saved: d.file } : d)), active: view.active, marks: marked.json ? JSON.parse(marked.json) : [] };
 }

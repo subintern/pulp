@@ -33,7 +33,7 @@ export function RedactTool() {
 }
 
 const PICKED = "picked on the page";
-let nextMark = 1;
+let nextMark = Date.now(); // marks that a reload brings back have lower ones
 const marksOf = (hits: Hit[], from: string): Mark[] => hits.filter((h) => h.boxes.length).map((h) => ({ id: nextMark++, page: h.page, boxes: h.boxes, text: h.text, from, on: true }));
 /** What the visitor has to look at: words in patterns, and words whose place is not sure. */
 const notesOf = (hits: Hit[], from: string) => hits.filter((h) => h.pattern || !h.boxes.length).map((h) => ({ ...h, from }));

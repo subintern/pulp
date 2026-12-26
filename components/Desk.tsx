@@ -20,7 +20,7 @@ import { download } from "@/lib/pdf";
 import { keep, moving, restoreKept } from "@/lib/keep";
 import { ACCEPT, baseName, fileId, kindOf, type DocInfo } from "@/lib/files";
 import { explain, notLoaded } from "@/lib/say";
-import { waitsForBlack } from "@/lib/marks";
+import { marksKey, notesKey, waitsForBlack } from "@/lib/marks";
 import type { Hit } from "@/lib/text";
 import { TOOLS } from "@/lib/tools";
 
@@ -403,6 +403,7 @@ export function Desk({ children }: { children: ReactNode }) {
     restoreKept()
       .then((was) => {
         if (!was?.docs.length) return;
+        was.docs.forEach((d, i) => was.marks[i]?.forEach((list, k) => list.length && kept.set(marksOf(d.file)[k], list)));
         // a file opened in the meantime stays the open one
         setTable((t) => ({ docs: [...was.docs, ...t.docs], active: t.docs.length ? was.docs.length + t.active : was.active }));
       })
@@ -412,8 +413,9 @@ export function Desk({ children }: { children: ReactNode }) {
   useEffect(() => moving(false), [slug]); // arrived; after the look above, which needs to know
   useEffect(() => {
     if (!settled) return; // the stored files are read first
-    const store = () => void keep(table).catch(() => {}); // storage full or blocked: only the reload safety is lost
+    const store = () => void keep(table, table.docs.map((d) => marksOf(d.file).map((key) => (kept.get(key) as unknown[] | undefined) ?? []))).catch(() => {}); // storage full or blocked: only the reload safety is lost
     store();
+    keepMarks = store;
     const t = setInterval(store, 60 * 60 * 1000);
     return () => clearInterval(t);
   }, [table, settled]);
@@ -650,6 +652,9 @@ export function useInfo(file: File | null): DocInfo | null {
 }
 
 const kept = new Map<string, unknown>();
+const marksOf = (file: File) => [marksKey(file), notesKey(file)];
+/** Stores what is marked, for a reload; the desk sets it. */
+let keepMarks = () => {};
 
 /** Has places marked to be blacked out that are not black in the file yet. */
 export const isMarked = (file: File) => waitsForBlack(kept, file);
@@ -663,6 +668,7 @@ export function useKept<T>(key: string, initial: T): [T, (v: T | ((old: T) => T)
       const old = kept.has(key) ? (kept.get(key) as T) : first.current;
       const next = typeof v === "function" ? (v as (old: T) => T)(old) : v;
       kept.set(key, next); // at once: the tool may be gone before it is drawn again
+      if (key.startsWith("redact.")) keepMarks();
       setValue(() => next);
     },
     [key]
