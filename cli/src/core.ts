@@ -218,7 +218,7 @@ export async function merge(
 ): Promise<Uint8Array> {
   const { PDFDocument } = await loadPdfLib();
   const sources = await mapPool(files, maxParallel, (bytes) =>
-    PDFDocument.load(bytes, { ignoreEncryption: true })
+    PDFDocument.load(bytes)
   );
   const out = await PDFDocument.create();
   for (const src of sources) {
@@ -241,7 +241,7 @@ export async function split(
   maxParallel = DEFAULT_MAX_PARALLEL
 ): Promise<SplitPart[]> {
   const { PDFDocument } = await loadPdfLib();
-  const source = await PDFDocument.load(bytes, { ignoreEncryption: true });
+  const source = await PDFDocument.load(bytes);
   const count = source.getPageCount();
 
   let pairs: [number, number][];
@@ -270,7 +270,7 @@ export async function split(
  */
 export async function pages(bytes: Uint8Array, select: string, drop = false): Promise<Uint8Array> {
   const { PDFDocument, PDFPage } = await loadPdfLib();
-  const src = await PDFDocument.load(bytes, { ignoreEncryption: true });
+  const src = await PDFDocument.load(bytes);
   const count = src.getPageCount();
   const parsed = parseRanges(select, count);
   if (parsed.errors.length) throw new Error(parsed.errors.join("; "));
@@ -362,6 +362,17 @@ export async function inspect(bytes: Uint8Array): Promise<Inspection> {
     hasText,
     hasForm,
   };
+}
+
+/** Needs a password to open, or is protected against changes. */
+export async function isLocked(bytes: Uint8Array): Promise<boolean> {
+  // a locked file names its lock in plain bytes, so the others need not be opened
+  if (!Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).includes("/Encrypt")) return false;
+  try {
+    return (await (await openPdf(bytes)).getPermissions()) !== null;
+  } catch (e) {
+    return (e as Error).name === "PasswordException";
+  }
 }
 
 function round(n: number) {

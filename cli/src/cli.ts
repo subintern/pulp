@@ -14,7 +14,7 @@ import { mkdir } from "node:fs/promises";
 import { constants } from "node:os";
 import {
   comparePdfs, compress, compressToTarget, createPdf, csvToPdf, editPdfText, encrypt,
-  excelToPdf, extractText, fingerprint, imagesToPdf, inspect, invertPdf, merge, ocrPdf,
+  excelToPdf, extractText, fingerprint, imagesToPdf, inspect, invertPdf, isLocked, merge, ocrPdf,
   pages, parseSize, pdfToExcel, pdfToImages, pdfToWord, redactPdf, repairPdf, runOp,
   runWorkflow, scan, scanImagesToPdf, split, unlockPdf, wordToPdf, MissingGhostscript,
   MissingLibreOffice, MissingTesseract, type RedactionBox, type ScanPreset, type TextReplacement,
@@ -170,6 +170,13 @@ async function readIn(path: string): Promise<Uint8Array> {
   const file = Bun.file(path);
   if (!(await file.exists())) fail(`no such file: ${path}`);
   return new Uint8Array(await file.arrayBuffer());
+}
+
+/** For everything that changes the pages themselves: those of a locked PDF would come out blank. */
+async function readUnlocked(path: string): Promise<Uint8Array> {
+  const bytes = await readIn(path);
+  if (await isLocked(bytes)) fail(`${path} is locked — run \`pulp unlock\` on it first`);
+  return bytes;
 }
 
 function defaultOut(input: string, suffix: string, extension = "pdf"): string {
@@ -364,7 +371,7 @@ async function main() {
     case "merge": {
       const inputs = argv.filter((a) => !a.startsWith("-"));
       if (inputs.length < 2) fail("usage: pulp merge <a.pdf> <b.pdf> [...] -o out.pdf");
-      const files = await mapPool(inputs, maxParallel, readIn);
+      const files = await mapPool(inputs, maxParallel, readUnlocked);
       const out = await merge(files, maxParallel);
       await writeOut(out, outFlag ?? "merged.pdf");
       return;
@@ -373,7 +380,7 @@ async function main() {
     case "split": {
       const input = argv.shift() ?? fail("usage: pulp split <in.pdf> [--ranges \"1-3,7\"]");
       const ranges = pullVal(argv, "--ranges") ?? "";
-      const parts = await split(await readIn(input), ranges, maxParallel);
+      const parts = await split(await readUnlocked(input), ranges, maxParallel);
       const dir = outDir ?? ".";
       if (outDir) await mkdir(dir, { recursive: true });
       const stem = basename(input, extname(input));
@@ -389,14 +396,14 @@ async function main() {
       const input = argv.shift() ?? fail("usage: pulp pages <in.pdf> --select \"1-3\" [--drop]");
       const drop = pullFlag(argv, "--drop");
       const select = pullVal(argv, "--select") ?? fail("--select is required, e.g. --select \"3,1,2\"");
-      const out = await pages(await readIn(input), select, drop);
+      const out = await pages(await readUnlocked(input), select, drop);
       await writeOut(out, outFlag ?? defaultOut(input, "pages"));
       return;
     }
 
     case "repair": {
       const input = argv.shift() ?? fail("usage: pulp repair <in.pdf>");
-      const bytes = await readIn(input);
+      const bytes = await readUnlocked(input);
       const output = await repairPdf(bytes);
       await writeOut(output, outFlag ?? defaultOut(input, "repaired"), bytes.byteLength);
       return;
@@ -481,7 +488,7 @@ async function main() {
       const matches = pullVals(argv, "--match");
       const boxes = pullVals(argv, "--box").map(parseRedactionBox);
       if (!matches.length && !boxes.length) fail("at least one --match or --box is required");
-      const bytes = await readIn(input);
+      const bytes = await readUnlocked(input);
       const result = await redactPdf(
         bytes,
         { matches, boxes, regex, ignoreCase },
@@ -605,7 +612,7 @@ async function main() {
         parseReplacement(value, { regex, ignoreCase, page })
       );
       if (!replacements.length) fail("at least one --replace old=new is required");
-      const bytes = await readIn(input);
+      const bytes = await readUnlocked(input);
       const result = await editPdfText(bytes, replacements, maxParallel);
       if (!result.edits) fail("no matching text runs found");
       await writeOut(result.bytes, outFlag ?? defaultOut(input, "edited"), bytes.byteLength);
@@ -624,7 +631,7 @@ async function main() {
       const input = argv.shift() ?? fail("usage: pulp workflow <in.pdf> --steps \"compress:level=heavy,watermark\"");
       const spec = pullVal(argv, "--steps") ?? fail("--steps is required");
       const steps = parseSteps(spec);
-      const bytes = await readIn(input);
+      const bytes = await readUnlocked(input);
       const out = await runWorkflow(bytes, steps, (i, op) => note(`[${i + 1}/${steps.length}] ${op}`));
       await writeOut(out, outFlag ?? defaultOut(input, "workflow"), bytes.byteLength);
       return;
@@ -635,7 +642,7 @@ async function main() {
       if (!opId) fail(`unknown command "${cmd}" — run \`pulp --help\``);
       const input = argv.shift() ?? fail(`usage: pulp ${cmd} <in.pdf>`);
       const params = pullParams(argv);
-      const bytes = await readIn(input);
+      const bytes = await readUnlocked(input);
       const out = await runOp(opId, bytes, params);
       await writeOut(out, outFlag ?? defaultOut(input, cmd), bytes.byteLength);
       return;

@@ -11,7 +11,6 @@ import { DEFAULT_MAX_PARALLEL, mapPool } from "./concurrency.ts";
 
 export async function repairPdf(bytes: Uint8Array): Promise<Uint8Array> {
   const doc = await PDFDocument.load(bytes, {
-    ignoreEncryption: true,
     throwOnInvalidObject: false,
     updateMetadata: false,
   });
@@ -369,7 +368,7 @@ export async function editPdfText(
 ): Promise<EditResult> {
   if (!replacements.length) throw new Error("at least one replacement is required");
   const source = await openPdf(bytes);
-  const doc = await PDFDocument.load(bytes, { ignoreEncryption: true });
+  const doc = await PDFDocument.load(bytes);
   const font = await doc.embedFont(StandardFonts.Helvetica);
   const pageNumbers = Array.from({ length: source.numPages }, (_, index) => index + 1);
   const extracted = await mapPool(pageNumbers, maxParallel, async (pageNumber) => {
