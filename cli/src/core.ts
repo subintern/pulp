@@ -15,7 +15,7 @@ import { COMPRESS_PRESETS, OPS, TARGET_LADDER, type CompressRung, type OpParams 
 import { parseRanges } from "@/lib/pdf";
 import { encryptPdf } from "@/lib/encrypt";
 import { rowsToPdf } from "@/lib/table-pdf";
-import { PATTERNS, type Finding, type Severity } from "@/lib/scanner";
+import { check, heldTexts, hiddenInfo, TINY, type Finding, type ScanPage } from "@/lib/scanner";
 import { openPdf } from "./pdf-runtime.ts";
 import { DEFAULT_MAX_PARALLEL, mapPool } from "./concurrency.ts";
 
@@ -309,11 +309,7 @@ export async function pages(bytes: Uint8Array, select: string, drop = false): Pr
 
 // --- read-only inspection ---------------------------------------------------
 
-export interface PageText {
-  page: number;
-  text: string;
-  invisible: number;
-}
+export type PageText = ScanPage;
 
 export async function extractText(
   bytes: Uint8Array,
@@ -325,15 +321,13 @@ export async function extractText(
     const page = await doc.getPage(pageNumber);
     const content = await page.getTextContent();
     let text = "";
-    let invisible = 0;
+    let tiny = 0;
     for (const item of content.items) {
       if (!("str" in item) || !item.str) continue;
-      // near-zero glyph height = a hidden text layer (same heuristic as lib/scanner.ts)
-      const h = Math.abs(item.transform[3]) || Math.abs(item.transform[0]) || 0;
-      if (h < 0.5 && item.str.trim().length > 2) invisible++;
+      if (Math.hypot(item.transform[2], item.transform[3]) < TINY) tiny += item.str.trim().length;
       text += item.str + " ";
     }
-    return { page: pageNumber, text: text.replace(/\s+/g, " ").trim(), invisible };
+    return { page: pageNumber, text: text.replace(/\s+/g, " ").trim(), held: heldTexts(await page.getAnnotations()), tiny };
   });
 }
 
@@ -355,10 +349,7 @@ export async function inspect(bytes: Uint8Array): Promise<Inspection> {
   let hasText = false;
   try {
     const js = await openPdf(bytes);
-    const { info } = await js.getMetadata();
-    metadata = Object.fromEntries(
-      Object.entries(info as Record<string, unknown>).filter(([, v]) => typeof v === "string" && v)
-    ) as Record<string, string>;
+    metadata = await hiddenInfo(await js.getMetadata());
     const first = await js.getPage(1);
     hasText = (await first.getTextContent()).items.length > 0;
   } catch {
@@ -390,103 +381,26 @@ function round(n: number) {
 
 // --- privacy scan -----------------------------------------------------------
 
-const METADATA_FIELDS = ["Author", "Creator", "Producer", "Keywords", "Subject", "Title", "ModDate", "CreationDate"] as const;
-
 export interface ScanResult {
   findings: Finding[];
+  /** pages with next to no text, so nothing was checked there */
+  unread: number[];
   metadata: Record<string, string>;
   pageCount: number;
 }
 
 /**
  * The web app's PII scan (lib/scanner.ts), re-driven over headless text
- * extraction. The ruleset itself — Aadhaar/PAN/GST/IFSC, Luhn-checked cards,
- * context-gated account numbers — is imported, not copied, so the two surfaces
+ * extraction. What counts as a finding is decided there, so the two surfaces
  * can never drift.
  */
 export async function scan(
   bytes: Uint8Array,
   maxParallel = DEFAULT_MAX_PARALLEL
 ): Promise<ScanResult> {
-  const findings: Finding[] = [];
   const info = await inspect(bytes);
-
-  for (const field of METADATA_FIELDS) {
-    const value = info.metadata[field];
-    if (!value) continue;
-    findings.push({
-      id: `meta_${field}`,
-      type: "METADATA",
-      label: `Metadata · ${field}`,
-      severity: field === "Author" ? "HIGH" : "MEDIUM",
-      value,
-      context: `Document metadata "${field}" = "${value}"`,
-      page: null,
-      occurrences: 1,
-    });
-  }
-
-  const pageTexts = await extractText(bytes, maxParallel);
-  for (const p of pageTexts) {
-    if (p.invisible > 3) {
-      findings.push({
-        id: `invis_p${p.page}`,
-        type: "INVISIBLE_TEXT",
-        label: "Invisible Text Layer",
-        severity: "HIGH",
-        value: `~${p.invisible} hidden chars`,
-        context: `Page ${p.page}: ${p.invisible} invisible/near-invisible text items detected.`,
-        page: p.page,
-        occurrences: 1,
-      });
-    }
-  }
-
-  const fullText = pageTexts.map((p) => p.text).join("\n");
-  const seen = new Set<string>();
-  for (const [type, pattern] of Object.entries(PATTERNS)) {
-    const re = new RegExp(pattern.regex.source, pattern.regex.flags);
-    let m: RegExpExecArray | null;
-    while ((m = re.exec(fullText)) !== null) {
-      const value = m[0].trim();
-      const ctx = excerpt(fullText, m.index, m[0].length);
-      if (!pattern.validate(value, ctx)) continue;
-      const key = `${type}::${value.replace(/[\s-]/g, "").toLowerCase()}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-
-      let page: number | null = null;
-      let cursor = 0;
-      for (const p of pageTexts) {
-        cursor += p.text.length + 1;
-        if (m.index < cursor) {
-          page = p.page;
-          break;
-        }
-      }
-      findings.push({
-        id: `${type}_${findings.length}`,
-        type,
-        label: pattern.label,
-        severity: pattern.severity,
-        value,
-        context: ctx,
-        page,
-        occurrences: 1,
-      });
-    }
-  }
-
-  const order: Severity[] = ["CRITICAL", "HIGH", "MEDIUM"];
-  findings.sort((a, b) => order.indexOf(a.severity) - order.indexOf(b.severity));
-  return { findings, metadata: info.metadata, pageCount: info.pages };
-}
-
-function excerpt(text: string, index: number, length: number, pad = 40): string {
-  const start = Math.max(0, index - pad);
-  const end = Math.min(text.length, index + length + pad);
-  const slice = text.slice(start, end).replace(/\n+/g, " ").replace(/\s+/g, " ");
-  return (start > 0 ? "…" : "") + slice + (end < text.length ? "…" : "");
+  const pages = await extractText(bytes, maxParallel);
+  return { ...check(pages, info.metadata), metadata: info.metadata, pageCount: info.pages };
 }
 
 // --- password ---------------------------------------------------------------

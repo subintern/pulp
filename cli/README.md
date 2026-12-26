@@ -14,7 +14,7 @@ pulp --help                        # the whole contract
 ```bash
 pulp inspect report.pdf            # pages, sizes, metadata, encrypted?, has-form?, has-text?
 pulp text report.pdf [--page 3]    # extract the text layer
-pulp scan report.pdf               # PII, metadata leaks, invisible text layers
+pulp scan report.pdf               # PII, metadata leaks, text too small to see
 pulp compare old.pdf new.pdf        # sentence-level text diff
 pulp fingerprint any-file          # SHA-256 + SHA-1
 pulp ocr scan.pdf [-o scan.txt]     # scanned pages → text (needs tesseract)

@@ -32,8 +32,9 @@ The three that are not thin wrappers:
   Apache-2.0) that edits the page content itself. `engine/README.md` has the build and a comparison.
 - **Privacy scanner**: pdf.js text extraction + an India-aware PII regex table
   (Aadhaar, PAN, passport, Luhn-validated cards, bank a/c with keyword context,
-  IFSC, GST, phone, email, IP, DOB) + metadata findings + invisible-text-layer
-  detection (font size < 0.5 in the text items' transform).
+  IFSC, GST, phone, email, IP, DOB) + metadata findings + text too small to
+  see (font size < 0.5 in the text items' transform). It also reads form fields, comments and links,
+  and names the pages without text.
 
 Everything else is straight pdf-lib/pdf.js: split has four modes (range
 expression, visual page picking, explode-all, merge-selected), organize renders
@@ -63,7 +64,7 @@ Ten tools:
 | pdf → images | `/pdf-to-images` | pdf.js canvas render, 144–600 DPI scale presets |
 | extract text | `/extract-text` | pdf.js getTextContent, download .txt |
 | inspect | `/inspect` | pdf-lib metadata read + one-click strip |
-| privacy scan | `/privacy-scan` | ported PII ruleset + invisible-text + metadata findings |
+| privacy scan | `/privacy-scan` | ported PII ruleset + tiny text + metadata findings |
 | encrypt | `/encrypt` | ported MD5/RC4-128 Standard Security Handler R3 |
 
 Non-goals for v0: OCR, office conversions, AI chat, e-sign, redaction,

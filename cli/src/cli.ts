@@ -293,14 +293,15 @@ async function main() {
       const input = argv.shift() ?? fail("usage: pulp scan <in.pdf>");
       const result = await scan(await readIn(input), maxParallel);
       if (json) return void console.log(JSON.stringify(result, null, 2));
+      if (result.unread.length) console.log(`${A.y("not checked")} — next to no text on page ${result.unread.join(", ")}; look there yourself`);
       if (!result.findings.length) {
-        console.log(`${A.g("clean")} — no PII, metadata leaks, or hidden text found in ${result.pageCount} pages`);
+        console.log(`${result.unread.length ? "" : `${A.g("clean")} — `}no PII, metadata leaks, or tiny text found in the text of ${result.pageCount} pages`);
         return;
       }
       const tint = (s: string) => (s === "CRITICAL" ? A.r(s) : s === "HIGH" ? A.y(s) : A.d(s));
       console.log(`${A.b(basename(input))}  ${result.findings.length} findings · ${result.pageCount} pages\n`);
       for (const f of result.findings) {
-        const where = f.page ? `p${f.page}` : "meta";
+        const where = f.page ? `p${f.pages.join(",")}` : "meta";
         console.log(`${tint(f.severity.padEnd(8))} ${A.b(f.label)} ${A.d(where)}`);
         console.log(`         ${f.value}`);
         console.log(`         ${A.d(f.context)}\n`);
