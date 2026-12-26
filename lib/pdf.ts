@@ -29,10 +29,11 @@ export function download(bytes: Uint8Array | ArrayBuffer | Blob, name: string, t
   a.style.display = "none";
   document.body.appendChild(a);
   a.click();
+  // an iPhone asks before it saves and may read the address only after the answer
   setTimeout(() => {
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
-  }, 2500);
+  }, 60_000);
 }
 
 export function formatSize(n: number | null | undefined): string {
