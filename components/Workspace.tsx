@@ -399,6 +399,7 @@ function Result({ done }: { done: Done }) {
 
   return (
     <Layout
+      reading={side === "after"} // find looks through the open file, not the one before the step
       stage={
         arrived ? (
           <FileCard file={arrived} />
