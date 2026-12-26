@@ -43,18 +43,13 @@ export function ToolRow({ tool, why, card, at, then }: { tool: Tool; why?: strin
 }
 
 /** Search in plain words, with every tool grouped underneath. */
-export function Finder({ wide, autoFocus }: { wide?: boolean; autoFocus?: boolean }) {
+export function Finder({ wide }: { wide?: boolean }) {
   const desk = useDesk();
   const [query, setQuery] = useState("");
   const [at, setAt] = useState(0);
-  const input = useRef<HTMLInputElement>(null);
   const found = useMemo(() => searchTools(query), [query]);
   const searching = query.trim().length > 0;
   const hits = found.missing ? found.tools.toSpliced(found.missing.at, 0, found.missing.tool) : found.tools;
-
-  useEffect(() => {
-    if (autoFocus && matchMedia("(pointer: fine)").matches) input.current?.focus();
-  }, [autoFocus]);
 
   const onKey = (e: KeyboardEvent) => {
     if (!searching) return;
@@ -75,7 +70,6 @@ export function Finder({ wide, autoFocus }: { wide?: boolean; autoFocus?: boolea
       <div className={`relative ${wide ? "mx-auto max-w-[560px]" : ""}`}>
         <Icon name="search" size={19} className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-muted-foreground" />
         <input
-          ref={input}
           type="search"
           className="field [&::-webkit-search-cancel-button]:hidden"
           style={{ paddingLeft: 44, minHeight: 52, borderRadius: 999 }}
@@ -140,6 +134,8 @@ export function FinderDialog() {
   useEffect(() => {
     const d = ref.current!;
     if (finder && !d.open) d.showModal();
+    // showModal() gives the focus to Close; on a phone the search field would bring up the keyboard
+    if (finder && matchMedia("(pointer: fine)").matches) d.querySelector("input")?.focus();
     if (!finder && d.open) d.close();
   }, [finder]);
   return (
@@ -158,7 +154,7 @@ export function FinderDialog() {
               <Icon name="x" />
             </button>
           </div>
-          <Finder autoFocus />
+          <Finder />
         </div>
       )}
     </dialog>
