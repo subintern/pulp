@@ -95,6 +95,7 @@ export function PageDeck({
   );
   const onKey = (e: KeyboardEvent, i: number) => {
     if (e.key === " " || e.key === "Enter") toggle(cards[i].id);
+    else if (e.metaKey || e.ctrlKey) return; // a shortcut of the browser, such as reload
     else if (e.key === "r") change(i, { turn: cards[i].turn + 90 });
     else if (e.key === "Delete" || e.key === "Backspace") remove(i);
     else if (e.altKey && e.key === "ArrowLeft") move(i, i - 1);
@@ -242,8 +243,9 @@ function Closer({ card, label, onClose, onStep, onTurn, onRemove }: { card: Card
       style={{ height: "calc(100dvh - 16px)", margin: "auto", borderRadius: 26 }}
       aria-label={`Page ${label}`}
       onClose={onClose}
-      onClick={(e) => e.target === e.currentTarget && onClose()}
+      onClick={(e) => e.target === e.currentTarget && ref.current!.close()}
       onKeyDown={(e) => {
+        if (e.metaKey || e.ctrlKey) return; // a shortcut of the browser, such as a bookmark
         if (e.key === "ArrowRight") onStep(1);
         else if (e.key === "ArrowLeft") onStep(-1);
         else if (e.key === "r") onTurn();
@@ -251,12 +253,13 @@ function Closer({ card, label, onClose, onStep, onTurn, onRemove }: { card: Card
       }}
     >
       <div className="flex items-center gap-1 p-2 pl-5">
-        <span className="mr-auto text-[14.5px] font-semibold tabular-nums">{label}{card.gone && ", deleted"}</span>
+        <span role="status" className="mr-auto text-[14.5px] font-semibold tabular-nums">{label}{card.gone && ", deleted"}</span>
         <TileButton icon="arrow-left" label="Previous page" onClick={() => onStep(-1)} />
         <TileButton icon="arrow-right" label="Next page" onClick={() => onStep(1)} />
         <TileButton icon="rotate-cw" label="Turn this page" onClick={onTurn} />
         <TileButton icon={card.gone ? "undo-2" : "trash-2"} label={card.gone ? "Bring this page back" : "Delete this page"} onClick={onRemove} />
-        <TileButton icon="x" label="Close" onClick={onClose} />
+        {/* closed by itself, the dialog gives the focus back to the page it came from */}
+        <TileButton icon="x" label="Close" onClick={() => ref.current!.close()} />
       </div>
       <div className="grid min-h-0 flex-1 place-items-center overflow-hidden bg-card p-4">
         <Sheet

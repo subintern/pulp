@@ -598,7 +598,7 @@ function AskSave({ name, onSave, onDrop, onStay }: { name: string; onSave: () =>
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => ref.current?.showModal(), []);
   return (
-    <dialog ref={ref} className="sheet-dialog ask" aria-labelledby="ask-title" onClose={onStay} onClick={(e) => e.target === e.currentTarget && onStay()}>
+    <dialog ref={ref} className="sheet-dialog ask" aria-labelledby="ask-title" onClose={onStay} onClick={(e) => e.target === e.currentTarget && ref.current!.close()}>
       <div className="grid gap-5 p-6">
         <h2 id="ask-title" className="text-balance font-display text-[22px] font-bold leading-tight">
           Save the changes to {name}?
@@ -610,7 +610,7 @@ function AskSave({ name, onSave, onDrop, onStay }: { name: string; onSave: () =>
           <button className="btn" onClick={onDrop}>
             Close without saving
           </button>
-          <button className="btn" onClick={onStay}>
+          <button className="btn" onClick={() => ref.current!.close()}>
             Keep it open
           </button>
         </div>
