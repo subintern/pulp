@@ -36,8 +36,11 @@ const KINDS: { name: string; types: string[] }[] = [
   { name: "Birth dates", types: ["DATE_OF_BIRTH"] },
 ];
 
+/** Off since 26 December 2026: blacked-out text stayed in links, comments and form fields of the saved file. Remove with the repair. */
+const PAUSED: boolean = true;
+
 export function RedactTool() {
-  return <Workspace slug="redact">{({ file, info }) => (info ? <Redact key={file.name + file.size + file.lastModified} file={file} info={info} /> : <Layout stage={<Pages file={file} />}><PanelHead slug="redact" /></Layout>)}</Workspace>;
+  return <Workspace slug="redact">{({ file, info }) => (PAUSED ? <Layout stage={<Pages file={file} />}><PanelHead slug="redact" /><p role="alert" className="text-[15px] leading-relaxed">Switched off for now. Text could stay in links, comments and form fields of the saved file. Your PDF is unchanged.</p></Layout> : info ? <Redact key={file.name + file.size + file.lastModified} file={file} info={info} /> : <Layout stage={<Pages file={file} />}><PanelHead slug="redact" /></Layout>)}</Workspace>;
 }
 
 let nextMark = 1;
