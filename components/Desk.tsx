@@ -371,20 +371,28 @@ export function Desk({ children }: { children: ReactNode }) {
   const dismiss = useCallback(() => setDone(null), []);
 
   // a reload of this tab finds the files again, and so does a move that became one
-  const settled = useRef(false);
+  const asked = useRef(false);
+  const [settled, setSettled] = useState(false);
   useEffect(() => {
+    if (asked.current) return;
+    asked.current = true;
     restoreKept()
       .then((was) => {
-        if (was?.docs.length && !live.current.table.docs.length) setTable(was);
+        if (!was?.docs.length) return;
+        // a file opened in the meantime stays the open one
+        setTable((t) => ({ docs: [...was.docs, ...t.docs], active: t.docs.length ? was.docs.length + t.active : was.active }));
       })
       .catch(() => {}) // unreadable copy: start empty
-      .finally(() => (settled.current = true));
+      .finally(() => setSettled(true));
   }, []);
   useEffect(() => moving(false), [slug]); // arrived; after the look above, which needs to know
   useEffect(() => {
-    if (!settled.current && !table.docs.length) return;
-    void keep(table).catch(() => {}); // storage full or blocked: only the reload safety is lost
-  }, [table]);
+    if (!settled) return; // the stored files are read first
+    const store = () => void keep(table).catch(() => {}); // storage full or blocked: only the reload safety is lost
+    store();
+    const t = setInterval(store, 60 * 60 * 1000);
+    return () => clearInterval(t);
+  }, [table, settled]);
 
   // drop and paste work anywhere on any page
   useEffect(() => {

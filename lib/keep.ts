@@ -10,8 +10,14 @@ interface State {
 }
 
 export interface Kept {
-  /** `past`: the PDF before pulp locked it, so its password can be taken off again */
-  docs: (State & { past: State[] })[];
+  /** `past`: the PDF before pulp locked it, so its password can be taken off again; `saved`: the file as last saved */
+  docs: (State & { past: State[]; saved?: File })[];
+  active: number;
+}
+
+/** The open files as the desk holds them, with the whole way back. */
+interface Table {
+  docs: (State & { past: (State | { docs: State[] })[]; saved?: File })[];
   active: number;
 }
 
@@ -31,10 +37,18 @@ interface Row {
   data: ArrayBuffer;
 }
 
+/** What changes while the files stay the same. `at` says which row it belongs to. */
+interface View {
+  at: number;
+  active: number;
+  saved: boolean[];
+}
+
 const KEY = "pulp-tab";
 const LIMIT = 200 * 1024 * 1024;
 const DAY = 24 * 60 * 60 * 1000;
 const MOVE = "pulp-move";
+const VIEW = "pulp-view";
 
 const available = () => typeof indexedDB !== "undefined" && typeof crypto !== "undefined" && !!crypto.subtle;
 
@@ -71,14 +85,14 @@ async function tab(create: boolean): Promise<{ id: string; key: CryptoKey } | nu
 }
 
 let revision = 0;
+let written: { at: number; files: File[] } = { at: 0, files: [] };
 
 const total = (files: File[]) => files.reduce((n, f) => n + f.size, 0);
 const entry = ({ file: f, edits }: State): Entry => ({ name: f.name, type: f.type, size: f.size, edits, copy: originals.has(f) });
 
 /** Header (names, types, sizes) as JSON, its length in front, then the files. */
-export async function keep({ docs, active }: { docs: (State & { past: (State | { docs: State[] })[] })[]; active: number }): Promise<void> {
+async function write({ docs, active }: Table): Promise<void> {
   const current = ++revision;
-  if (!available()) return;
   const files = docs.map((d) => d.file);
   if (!files.length || total(files) > LIMIT) {
     const id = sessionStorage.getItem(KEY)?.split(" ")[0];
@@ -105,8 +119,27 @@ export async function keep({ docs, active }: { docs: (State & { past: (State | {
   const bytes = files.flatMap((f, i) => (roomy && open[i] ? [f, open[i].file] : [f]));
   const plain = await new Blob([new Uint32Array([head.length]), head, ...bytes]).arrayBuffer();
   const iv = crypto.getRandomValues(new Uint8Array(12));
-  const row: Row = { id: own.id, at: Date.now(), iv, data: await crypto.subtle.encrypt({ name: "AES-GCM", iv }, own.key, plain) };
+  const row: Row = { id: own.id, at: written.at, iv, data: await crypto.subtle.encrypt({ name: "AES-GCM", iv }, own.key, plain) };
   if (current === revision) await store("readwrite", (s) => s.put(row));
+}
+
+/** Stores the files when they changed, and again now and then: a row a day old counts as left behind. */
+export async function keep(table: Table): Promise<void> {
+  if (!available()) return;
+  const now = Date.now();
+  const files = table.docs.map((d) => d.file);
+  const same = files.length > 0 && files.length === written.files.length && files.every((f, i) => f === written.files[i]) && now - written.at < DAY / 4;
+  if (!same) written = { at: now, files };
+  const view: View = { at: written.at, active: table.active, saved: table.docs.map((d) => d.saved === d.file) };
+  sessionStorage.setItem(VIEW, JSON.stringify(view));
+  if (same) return;
+  const mine = revision + 1;
+  try {
+    await write(table);
+  } catch (e) {
+    if (mine === revision) await write({ docs: [], active: 0 }); // an older state must not come back in its place
+    throw e;
+  }
 }
 
 /** Without a connection, or after an update, moving to another tool loads the whole page: that load finds the files too. */
@@ -121,7 +154,8 @@ export async function restoreKept(): Promise<Kept | null> {
   if (!available()) return null;
   const navigation = performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined;
   const moved = Date.now() - Number(sessionStorage.getItem(MOVE)) < 10 * 60 * 1000;
-  if (navigation?.type !== "reload" && !moved) sessionStorage.removeItem(KEY);
+  const dropped = (document as Document & { wasDiscarded?: boolean }).wasDiscarded; // the browser let a tab in the background go
+  if (navigation?.type !== "reload" && !moved && !dropped) sessionStorage.removeItem(KEY);
   const own = await tab(false);
   const expired = await store("readonly", (s) => s.index("at").getAllKeys(IDBKeyRange.upperBound(Date.now() - DAY)));
   for (const id of expired) if (id !== own?.id) await store("readwrite", (s) => s.delete(id));
@@ -144,5 +178,7 @@ export async function restoreKept(): Promise<Kept | null> {
     if (d.password) setPassword(now.file, d.password);
     return { ...now, past: d.open ? [take(d.open)] : [] };
   });
-  return { docs, active: head.active };
+  const view = JSON.parse(sessionStorage.getItem(VIEW) ?? "null") as View | null;
+  if (!view || view.at !== row.at) return { docs, active: head.active };
+  return { docs: docs.map((d, i) => (view.saved[i] ? { ...d, saved: d.file } : d)), active: view.active };
 }
