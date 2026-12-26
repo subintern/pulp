@@ -246,7 +246,7 @@ function Share({ file }: { file: File | null }) {
     <Field label={label}>
       {(id) => (
         <>
-          <textarea id={id} readOnly value={value} rows={3} className="field resize-none break-all font-mono !text-[12px]" onFocus={(e) => e.currentTarget.select()} />
+          <textarea id={id} readOnly value={value} rows={3} className="field resize-none break-all font-mono pointer-fine:!text-[12px]" onFocus={(e) => e.currentTarget.select()} />
           <button className="btn mt-2 w-full" onClick={async () => desk.toast((await copyText(value)) ? "Code copied" : "Select the code and copy it yourself: this browser blocked it")}>
             <Icon name="copy" size={17} /> Copy the code
           </button>
@@ -256,7 +256,7 @@ function Share({ file }: { file: File | null }) {
   );
   const pasteBox = (label: string) => (
     <Field label={label}>
-      {(id) => <textarea id={id} value={theirCode} onChange={(e) => setTheirCode(e.target.value)} rows={3} className="field resize-none break-all font-mono !text-[12px]" />}
+      {(id) => <textarea id={id} value={theirCode} onChange={(e) => setTheirCode(e.target.value)} rows={3} className="field resize-none break-all font-mono pointer-fine:!text-[12px]" />}
     </Field>
   );
 

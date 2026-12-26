@@ -67,7 +67,7 @@ function Fingerprint({ file, opens }: { file: File; opens: boolean }) {
       <p className="text-[14.5px] tabular-nums text-muted-foreground">{source && source !== file && `${source.name}, `}{(source ?? file).size.toLocaleString("en")} bytes</p>
       <div>
         <label className="label" htmlFor="fp-check">Compare with one you were given</label>
-        <input id="fp-check" className="field font-mono !text-[14px]" value={check} onChange={(e) => setCheck(e.target.value)} autoComplete="off" spellCheck={false} />
+        <input id="fp-check" className="field font-mono pointer-fine:!text-[14px]" value={check} onChange={(e) => setCheck(e.target.value)} autoComplete="off" spellCheck={false} />
         {typed && prints && <p role="status" className={`mt-2 text-[15px] font-semibold ${match ? "" : "text-destructive"}`}>{match ? "Same file." : "Different file, or a different kind of fingerprint."}</p>}
       </div>
     </Layout>
