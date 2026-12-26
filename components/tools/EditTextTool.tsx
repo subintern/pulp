@@ -1,13 +1,13 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { useDesk } from "@/components/Desk";
+import { useDesk, useKept } from "@/components/Desk";
 import { ToolRow } from "@/components/Finder";
 import { OnePage } from "@/components/OnePage";
 import { Pages } from "@/components/Pages";
 import { Act, Layout, PanelHead, useJob, Workspace } from "@/components/Workspace";
 import { Note } from "@/components/ui";
-import type { DocInfo } from "@/lib/files";
+import { fileId, type DocInfo } from "@/lib/files";
 import { loadPdfjs } from "@/lib/pdf";
 import { bytesOf, engine } from "@/lib/engine";
 import { pdfText, warmPdfText } from "@/lib/pdf-text";
@@ -111,10 +111,11 @@ function EditText({ file, info }: { file: File; info: DocInfo }) {
     desk.intent.current = null;
     return i;
   });
-  const [at, setAt] = useState((picked?.page ?? 1) - 1);
+  // kept with the file, so undo and a detour bring them back
+  const [edits, setEdits] = useKept<{ run: Run; text: string }[]>(`edit-text.${fileId(file)}`, []);
+  const [at, setAt] = useState(picked ? picked.page - 1 : (edits[0]?.run.page ?? 0));
   const [runs, setRuns] = useState<Run[] | null>(null);
   const [fixed, setFixed] = useState(0);
-  const [edits, setEdits] = useState<Map<string, { run: Run; text: string }>>(new Map());
 
   useEffect(() => {
     let live = true;
@@ -137,24 +138,21 @@ function EditText({ file, info }: { file: File; info: DocInfo }) {
 
   const edit = (run: Run, text: string) =>
     setEdits((old) => {
-      const next = new Map(old);
-      if (text === run.text) next.delete(run.id);
-      else next.set(run.id, { run, text });
-      return next;
+      const rest = old.filter((e) => e.run.id !== run.id);
+      return text === run.text ? rest : [...rest, { run, text }];
     });
 
   const run = async (): Promise<File | false> => {
     let made = false as File | false;
     await job.start(async (ctx) => {
-      const list = [...edits.values()];
       const bytes = await bytesOf(file);
       ctx.progress("Changing the text");
       let next: Uint8Array | null = null;
       let covered = false;
       let note = "";
-      if (list.every((e) => e.run.line !== undefined)) {
+      if (edits.every((e) => e.run.line !== undefined)) {
         try {
-          const done = await pdfText("edit", { bytes, edits: list.map((e) => ({ page: e.run.page, index: e.run.line!, text: e.text })) }, ctx.signal);
+          const done = await pdfText("edit", { bytes, edits: edits.map((e) => ({ page: e.run.page, index: e.run.line!, text: e.text })) }, ctx.signal);
           next = done.bytes;
           const other = done.report.edits.flatMap((e) => e.otherFonts);
           if (other.length) {
@@ -168,12 +166,12 @@ function EditText({ file, info }: { file: File; info: DocInfo }) {
         }
       }
       if (!next) {
-        next = await engine("retype", { bytes, edits: list.map(({ run: r, text }) => ({ page: r.page, ...r.old, text })) }, ctx.signal);
+        next = await engine("retype", { bytes, edits: edits.map(({ run: r, text }) => ({ page: r.page, ...r.old, text })) }, ctx.signal);
         covered = true;
         note = "pulp could not change the text itself in this PDF, so it covered the old words with white and printed the new ones on top. The old words are still inside the file. To take them out, black them out.";
       }
       const result = new File([next as BlobPart], file.name, { type: "application/pdf" });
-      desk.commit(result, { slug: "edit-text", edit: "edit-text", title: `${list.length} ${list.length === 1 ? "line" : "lines"} changed`, note: note || undefined });
+      desk.commit(result, { slug: "edit-text", edit: "edit-text", title: `${edits.length} ${edits.length === 1 ? "line" : "lines"} changed`, note: note || undefined });
       if (!covered) made = result; // that the old words are still inside has to be read before the file goes anywhere
     });
     return made;
@@ -183,7 +181,7 @@ function EditText({ file, info }: { file: File; info: DocInfo }) {
   const { pending } = desk;
   const runRef = useRef(run);
   runRef.current = run;
-  const changed = edits.size > 0;
+  const changed = edits.length > 0;
   useEffect(() => {
     pending.current = changed ? () => runRef.current() : null;
   }, [changed, pending]);
@@ -194,10 +192,10 @@ function EditText({ file, info }: { file: File; info: DocInfo }) {
       mode="flow"
       reading
       stage={
-        <OnePage file={file} info={info} at={at} onAt={setAt} marks={(p) => [...edits.values()].some((e) => e.run.page === p)}>
+        <OnePage file={file} info={info} at={at} onAt={setAt} marks={(p) => edits.some((e) => e.run.page === p)}>
           {([w]) =>
             runs?.map((r) => {
-              const now = edits.get(r.id)?.text ?? r.text;
+              const now = edits.find((e) => e.run.id === r.id)?.text ?? r.text;
               return (
                 <input
                   key={r.id}
@@ -226,7 +224,7 @@ function EditText({ file, info }: { file: File; info: DocInfo }) {
           }
         </OnePage>
       }
-      act={<Act job={job} label={edits.size ? `Change ${edits.size} ${edits.size === 1 ? "line" : "lines"}` : "Change the text"} disabled={!edits.size} why="Click a line and type." onRun={run} />}
+      act={<Act job={job} label={edits.length ? `Change ${edits.length} ${edits.length === 1 ? "line" : "lines"}` : "Change the text"} disabled={!edits.length} why="Click a line and type." onRun={run} />}
     >
       <PanelHead slug="edit-text" />
       {runs?.length === 0 ? (
@@ -240,8 +238,8 @@ function EditText({ file, info }: { file: File; info: DocInfo }) {
           {fixed > 0 && ` ${fixed} ${fixed === 1 ? "line" : "lines"} on this page can’t be changed: the font does not say which letters it holds.`}
         </Note>
       )}
-      {edits.size > 0 && (
-        <button className="btn w-fit" onClick={() => setEdits(new Map())}>
+      {edits.length > 0 && (
+        <button className="btn w-fit" onClick={() => setEdits([])}>
           Put the old text back
         </button>
       )}
