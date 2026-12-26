@@ -7,8 +7,9 @@ import { Act, Layout, PanelHead, useJob, Workspace, type Ready } from "@/compone
 import { Field, Note } from "@/components/ui";
 import { engine } from "@/lib/engine";
 import { Say } from "@/lib/say";
-import { unlockDoc } from "@/lib/doc";
+import { getInfo, unlockDoc } from "@/lib/doc";
 import { pagePictures } from "@/lib/raster";
+import { tool } from "@/lib/tools";
 import { PasswordInput } from "./EncryptTool";
 
 export function UnlockTool() {
@@ -20,19 +21,24 @@ function Unlock({ file, info }: Ready) {
   const job = useJob();
   const [password, setInput] = useState("");
   const needs = info?.locked ?? false;
+  // a tool that only reads sent the visitor here: with the password it reads the file itself, no copy needed
+  const reader = needs && desk.wanted && tool(desk.wanted).opensLocked ? desk.wanted : null;
   const free = info !== null && !info.locked && !info.restricted;
 
   const run = () => {
     if (!info || (needs && !password)) return;
     void job.start(async (ctx) => {
       if (needs && !(await unlockDoc(file, password))) throw new Say("That is not the password. Check capitals and try again.");
+      ctx.signal.throwIfAborted();
+      if (reader) return desk.go(reader);
+      const { hasText } = await getInfo(file);
       const pages = await pagePictures(file, ctx, { scale: 2, quality: 0.95, label: "Unlocking" });
       const bytes = await engine("assemble", { pages }, ctx.signal);
       desk.commit(new File([bytes as BlobPart], file.name, { type: "application/pdf" }), {
         slug: "unlock",
         edit: "unlock",
         title: "It opens without a password now",
-        note: "The pages are pictures in this copy, so the text can’t be selected.",
+        note: `The pages are pictures in this copy, so the text can’t be selected.${hasText ? " To get the text as Word, Excel or plain text, press Undo first and use the PDF itself." : ""}`,
       });
     });
   };
@@ -43,8 +49,8 @@ function Unlock({ file, info }: Ready) {
     >
       <PanelHead slug="unlock" />
       {needs && <Field label="Password">{(id) => <PasswordInput id={id} value={password} onChange={setInput} onEnter={run} autoFocus />}</Field>}
-      {info?.restricted && <Note>You can read this PDF, but editing is switched off. The copy has no limits.</Note>}
-      {!free && <Note>The copy is made of pictures of the pages, so its text can’t be selected.</Note>}
+      {info?.restricted && <Note>You can read this PDF, but it is protected against changes. The copy is not.</Note>}
+      {!free && !reader && <Note>The copy is made of pictures of the pages, so its text can’t be selected.</Note>}
     </Layout>
   );
 }

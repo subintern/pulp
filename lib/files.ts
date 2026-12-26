@@ -74,7 +74,7 @@ export function suggest(files: File[], active: number, info: DocInfo | null): Su
   if (kind === "csv") return [{ slug: "csv-to-pdf" }];
   if (kind === "other") return [{ slug: "share" }, { slug: "fingerprint" }];
   if (info?.locked) return [{ slug: "unlock", why: "this PDF asks for one" }];
-  if (info?.restricted) return [{ slug: "unlock", why: "editing is switched off in this PDF" }, { slug: "extract-text" }, { slug: "pdf-to-images" }];
+  if (info?.restricted) return [{ slug: "unlock", why: "this PDF is protected against changes" }, { slug: "extract-text" }, { slug: "pdf-to-images" }];
   if (info?.broken) return [{ slug: "repair", why: "this PDF does not open" }];
 
   const out: Suggestion[] = [];

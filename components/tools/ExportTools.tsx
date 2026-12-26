@@ -40,7 +40,7 @@ async function pageLines(page: PDFPageProxy): Promise<{ x: number; text: string 
 }
 
 function NoText({ info }: { info: Ready["info"] }) {
-  if (!info || info.hasText || info.locked) return null;
+  if (!info || info.hasText) return null;
   return (
     <div className="grid gap-3">
       <Note>The pages of this PDF are pictures, so there is no text to take out.</Note>

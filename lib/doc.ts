@@ -73,6 +73,7 @@ export async function unlockDoc(file: File, password: string): Promise<boolean> 
     setPassword(file, spelling);
     try {
       await openDoc(file);
+      infos.delete(file); // it said locked; the next look reads the pages
       return true;
     } catch (e) {
       if ((e as Error).name !== "PasswordException") throw e;

@@ -168,7 +168,7 @@ export function Workspace({ slug, children }: { slug: string; children: (r: Read
   if (done && done.slug === slug) return <Result key={done.title + file.size} done={done} />;
   const kind = kindOf(file);
   if (!t.accepts.includes(kind)) return <Mismatch slug={slug} kind={kind} />;
-  if (kind === "pdf" && info && !t.opensLocked && (info.locked || info.restricted)) return <Locked slug={slug} info={info} />;
+  if (kind === "pdf" && info && (info.locked ? !NEEDS_NO_PASSWORD.has(slug) : info.restricted && !t.opensLocked)) return <Locked slug={slug} info={info} />;
   if (kind === "pdf" && info?.broken && slug !== "repair" && !t.accepts.includes("other")) {
     return (
       <Layout stage={<Pages file={file} />}>
@@ -180,6 +180,9 @@ export function Workspace({ slug, children }: { slug: string; children: (r: Read
   }
   return <Fragment key={t.many ? slug : fileId(file)}>{children({ file, info })}</Fragment>;
 }
+
+/** Tools that use a locked PDF without reading its pages. */
+const NEEDS_NO_PASSWORD = new Set(["unlock", "share", "repair", "fingerprint"]);
 
 /** Tools that have something to show before there is a file. */
 export const OPENS_EMPTY = new Set(["create", "share"]);
@@ -241,6 +244,7 @@ function Mismatch({ slug, kind }: { slug: string; kind: Kind }) {
 function Locked({ slug, info }: { slug: string; info: DocInfo }) {
   const desk = useDesk();
   const ours = desk.canUndo && desk.edits.at(-1) === "encrypt";
+  const reads = tool(slug).opensLocked;
   return (
     <Layout
       stage={<Pages file={desk.file!} />}
@@ -259,8 +263,12 @@ function Locked({ slug, info }: { slug: string; info: DocInfo }) {
         <Note>Your PDF has a password now, so it can’t be changed. Take it off, make the change, then add it again.</Note>
       ) : (
         <>
-          <Note>{info.locked ? "Unlock it first, then carry on here." : "Whoever made this PDF switched editing off. Make an open copy first, then carry on here."}</Note>
-          <ToolRow card tool={tool("unlock")} />
+          <Note>
+            {reads
+              ? "This PDF needs its password. Enter it once, then carry on here."
+              : `This PDF ${info.locked ? "needs its password" : "is protected against changes"}. pulp can only work on an open copy, and its pages are pictures: the text in it can’t be selected or changed.`}
+          </Note>
+          <ToolRow card tool={tool("unlock")} then={reads ? slug : undefined} />
         </>
       )}
     </Layout>
