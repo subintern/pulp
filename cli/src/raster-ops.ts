@@ -6,8 +6,10 @@
 import { createCanvas, loadImage, type Canvas } from "@napi-rs/canvas";
 import { PDFDocument } from "pdf-lib";
 import { blackBoxes, pixelsOf, type Mark } from "@/lib/marks";
+import { setPdfjs } from "@/lib/pdf";
 import { onlyPictures, picturePdf, sharpness } from "@/lib/picture-pdf";
-import { loadHeadlessPdfjs, openPdf, warmNativeRuntime } from "./pdf-runtime.ts";
+import { findAll, wordRule, type Rule } from "@/lib/text";
+import { loadHeadlessPdfjs, offStdout, openPdf, warmNativeRuntime } from "./pdf-runtime.ts";
 import { DEFAULT_MAX_PARALLEL, mapPool } from "./concurrency.ts";
 
 export interface ImageInput {
@@ -303,6 +305,7 @@ export interface RedactOptions {
   boxes?: RedactionBox[];
   matches?: string[];
   regex?: boolean;
+  /** for a regex; plain words are found in any case */
   ignoreCase?: boolean;
 }
 
@@ -331,15 +334,11 @@ function normalizedBox(box: RedactionBox): RedactionBox {
   return box;
 }
 
-function matchExpressions(options: RedactOptions): RegExp[] {
-  return (options.matches ?? []).map((match) => {
-    if (!match) throw new Error("redaction match cannot be empty");
-    if (options.regex) return new RegExp(match, options.ignoreCase ? "gi" : "g");
-    return new RegExp(
-      match.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
-      options.ignoreCase ? "gi" : "g"
-    );
-  });
+/** Plain words are looked for as the web tool does: in any case, spacing or grouping. */
+function matchRule(match: string, options: RedactOptions): Rule {
+  const rule = options.regex && match ? { regex: new RegExp(match, options.ignoreCase ? "gi" : "g") } : wordRule(match, true);
+  if (!rule) throw new Error("redaction match cannot be empty");
+  return rule;
 }
 
 export async function redactPdf(
@@ -351,72 +350,23 @@ export async function redactPdf(
   const source = await openPdf(bytes);
   const pageNumbers = Array.from({ length: source.numPages }, (_, index) => index + 1);
   const marks: Mark[] = [];
-  const mark = ({ page, x, y, width, height }: RedactionBox, from?: string) =>
-    marks.push({ id: marks.length, page, boxes: [{ x, y, w: width, h: height }], text: "", from, on: true });
   for (const input of options.boxes ?? []) {
     const box = normalizedBox(input);
     if (box.page > source.numPages) throw new Error(`PDF has no page ${box.page}`);
-    mark(box);
+    marks.push({ id: marks.length, page: box.page, boxes: [{ x: box.x, y: box.y, w: box.width, h: box.height }], text: "", on: true });
   }
 
-  const expressionSpecs = matchExpressions(options).map((expression) => ({
-    source: expression.source,
-    flags: expression.flags,
-  }));
-  if (expressionSpecs.length) {
-    const pdfjs = await loadHeadlessPdfjs();
-    const matchedBoxes = await mapPool(pageNumbers, maxParallel, async (pageNumber) => {
-      const page = await source.getPage(pageNumber);
-      const viewport = page.getViewport({ scale: 1 });
-      const content = await page.getTextContent();
-      const items: {
-        start: number;
-        end: number;
-        item: Extract<(typeof content.items)[number], { str: string }>;
-      }[] = [];
-      let pageText = "";
-      for (const item of content.items) {
-        if (!("str" in item) || !item.str.trim()) continue;
-        const text = item.str.trim();
-        if (pageText) pageText += " ";
-        const start = pageText.length;
-        pageText += text;
-        items.push({ start, end: pageText.length, item });
-      }
-
-      const matchedItems = new Set<(typeof items)[number]>();
-      for (const spec of expressionSpecs) {
-        const expression = new RegExp(spec.source, spec.flags);
-        let match: RegExpExecArray | null;
-        while ((match = expression.exec(pageText)) !== null) {
-          const start = match.index;
-          const end = start + match[0].length;
-          for (const mapped of items) {
-            if (mapped.end > start && mapped.start < end) matchedItems.add(mapped);
-          }
-          if (!match[0].length) expression.lastIndex++;
-        }
-      }
-
-      return [...matchedItems].map((mapped) => {
-        const transform = pdfjs.Util.transform(
-          viewport.transform,
-          mapped.item.transform as number[]
-        );
-        const height = Math.max(1, Math.hypot(transform[2]!, transform[3]!));
-        return {
-          page: pageNumber,
-          x: transform[4]! / viewport.width,
-          y: (transform[5]! - height * 0.95) / viewport.height,
-          width: (mapped.item.width as number) / viewport.width,
-          height: (height * 1.19) / viewport.height,
-        };
-      });
-    });
-    for (const box of matchedBoxes.flat()) mark(box, "match");
+  const matches = options.matches ?? [];
+  if (matches.length) {
+    setPdfjs(loadHeadlessPdfjs());
+    const file = new File([new Uint8Array(bytes)], "in.pdf", { type: "application/pdf" });
+    for (const match of matches) {
+      const hits = await offStdout(() => findAll(file, source.numPages, [matchRule(match, options)], undefined, undefined, true));
+      if (!hits.length) throw new Error(`no text matches "${match}", so nothing was redacted (words inside pictures need --box)`);
+      for (const { page, text, boxes } of hits) marks.push({ id: marks.length, page, boxes, text, from: "match", on: true });
+    }
   }
-
-  if (!marks.length) throw new Error("no redaction boxes or matching text found");
+  if (!marks.length) throw new Error("at least one redaction box or match is required");
 
   const renderedPages = await mapPool(pageNumbers, maxParallel, async (pageNumber) => {
     onPage?.(pageNumber, source.numPages);

@@ -82,7 +82,7 @@ describe("canvas-backed operations", () => {
     const result = await redactPdf(await separatedCardPdf(), {
       matches: ["4111 1111 1111 1111"],
     });
-    expect(result.redactions).toBe(4);
+    expect(result.redactions).toBe(1);
     expect(await allText(result.bytes)).toBe("");
   });
 

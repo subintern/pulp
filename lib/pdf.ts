@@ -18,6 +18,11 @@ export async function loadPdfjs() {
   return pdfjsPromise;
 }
 
+/** For the command line: its pdf.js needs no browser. */
+export function setPdfjs(pdfjs: Promise<unknown>) {
+  pdfjsPromise = pdfjs as typeof pdfjsPromise;
+}
+
 export function download(bytes: Uint8Array | ArrayBuffer | Blob, name: string, type: string) {
   const blob =
     bytes instanceof Blob

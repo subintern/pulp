@@ -2,16 +2,15 @@
 // check of the saved file. The people, addresses and numbers are invented.
 
 import { createCanvas, loadImage } from "@napi-rs/canvas";
-import { expect, mock, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { blackBoxes, isBlack, marksKey, pixelsOf, waitsForBlack, type Mark } from "@/lib/marks";
-import * as pdf from "@/lib/pdf";
+import { setPdfjs } from "@/lib/pdf";
 import { onlyPictures, picturePdf, sharpness } from "@/lib/picture-pdf";
+import { findAll, wordRule } from "@/lib/text";
 import { loadHeadlessPdfjs, openPdf } from "./pdf-runtime.ts";
-import { pdfToImages } from "./raster-ops.ts";
+import { pdfToImages, redactPdf } from "./raster-ops.ts";
 
-mock.module("@/lib/pdf", () => ({ ...pdf, loadPdfjs: loadHeadlessPdfjs }));
-// only now, so it gets the pdf.js above
-const { findAll, wordRule } = await import("@/lib/text");
+setPdfjs(loadHeadlessPdfjs());
 
 const SIZE: [number, number] = [600, 800];
 const fileOf = (bytes: Uint8Array | string) => new File([bytes as BlobPart], "a.pdf", { type: "application/pdf" });
@@ -22,11 +21,11 @@ const WIDTHS =
 const FONT = Buffer.from(await Bun.file(new URL("../../public/pdf-text/faces/LiberationSans-Regular.ttf.z", import.meta.url)).arrayBuffer()).toString("latin1");
 
 /** A page of 600 by 800 with Liberation Sans as /F1. */
-function page(content: string): Uint8Array {
+function page(content: string, turn = 0): Uint8Array {
   const objects = [
     "<< /Type /Catalog /Pages 2 0 R >>",
     "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+    `<< /Type /Page /Parent 2 0 R /Rotate ${turn} /MediaBox [0 0 600 800] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>`,
     `<< /Length ${content.length} >>\nstream\n${content}\nendstream`,
     `<< /Type /Font /Subtype /TrueType /BaseFont /LiberationSans /Encoding /WinAnsiEncoding /FirstChar 32 /LastChar 126 /Widths [${WIDTHS}] /FontDescriptor 6 0 R >>`,
     "<< /Type /FontDescriptor /FontName /LiberationSans /Flags 32 /FontBBox [-543 -303 1301 979] /ItalicAngle 0 /Ascent 905 /Descent -212 /CapHeight 729 /StemV 80 /FontFile2 7 0 R >>",
@@ -93,6 +92,29 @@ for (const [how, line] of Object.entries(LINES))
     for (const b of boxes) g.fillRect(...pixelsOf(b, 1200, 1600));
     expect(ink()).toBeLessThanOrEqual(0);
   });
+
+for (const turn of [0, 90, 180, 270])
+  test(`pulp redact covers words in several pieces on a page turned by ${turn}`, async () => {
+    // nothing else is on the page, so nothing but the black may be left
+    const bytes = page("BT /F1 12 Tf 150 500 Td (Kranz) Tj (elmann, 4821) Tj 90 0 Td (7730 1195) Tj ET", turn);
+    const black = await redactPdf(bytes, { matches: ["kranzelmann, 4821 7730 1195"] });
+    expect(black.redactions).toBe(1);
+    const dark = async (pdf: Uint8Array) => {
+      const image = await loadImage(Buffer.from((await pdfToImages(pdf, { dpi: 72 }))[0]!.bytes));
+      const g = createCanvas(image.width, image.height).getContext("2d");
+      g.drawImage(image, 0, 0);
+      const { data } = g.getImageData(0, 0, image.width, image.height);
+      return Array.from({ length: data.length / 4 }, (_, i) => data[i * 4]!);
+    };
+    const [before, after] = [await dark(bytes), await dark(black.bytes)];
+    expect(before.some((v) => v < 100)).toBe(true);
+    expect(before.every((v, i) => v > 200 || after[i]! < 80)).toBe(true);
+  });
+
+test("pulp redact stops when one of the words is nowhere", async () => {
+  const bytes = page("BT /F1 12 Tf 150 500 Td (Kranzelmann) Tj ET");
+  await expect(redactPdf(bytes, { matches: ["Kranzelmann", "4821 7730 1195"] })).rejects.toThrow("4821 7730 1195");
+});
 
 test("the length of a box does not tell the name, and touching marks are one box", () => {
   const long = (w: number) => blackBoxes([mark(1, 100, w)], SIZE)[0]!.w * 600;
