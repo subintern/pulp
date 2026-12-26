@@ -20,6 +20,7 @@ rm -rf "$SRC/crates/pulp-pdf"
 mkdir -p "$SRC/crates/pulp-pdf"
 cp -R "$HERE/Cargo.toml" "$HERE/src" "$HERE/tests" "$SRC/crates/pulp-pdf/"
 cd "$SRC"
+grep -q '"crates/pulp-pdf"' Cargo.toml || sed -i 's|^members = \[|&"crates/pulp-pdf", |' Cargo.toml
 
 export CARGO_PROFILE_RELEASE_OPT_LEVEL=z CARGO_PROFILE_RELEASE_LTO=fat CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 CARGO_PROFILE_RELEASE_PANIC=abort
 rustup target add wasm32-unknown-unknown >/dev/null
