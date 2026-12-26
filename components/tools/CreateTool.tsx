@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect } from "react";
 import { useDesk, useKept } from "@/components/Desk";
 import { Act, Layout, OpenWorkspace, PanelHead, useJob } from "@/components/Workspace";
 import { Note, Segment } from "@/components/ui";
@@ -25,6 +26,13 @@ function Create() {
   const [text, setText] = useKept("create.text", SAMPLE);
   const [style, setStyle] = useKept<"markdown" | "text">("create.style", "markdown");
   const [paper, setPaper] = useKept<"light" | "dark">("create.paper", "light");
+  const written = text !== SAMPLE && text.trim() !== "";
+  useEffect(() => {
+    if (!written) return;
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    addEventListener("beforeunload", warn);
+    return () => removeEventListener("beforeunload", warn);
+  }, [written]);
   const run = () =>
     job.start(async (ctx) => {
       const bytes = await engine("write", { text, markdown: style === "markdown", dark: paper === "dark" }, ctx.signal);
