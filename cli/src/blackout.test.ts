@@ -20,16 +20,19 @@ const WIDTHS =
   "278 278 355 556 556 889 667 191 333 333 389 584 278 333 278 278 556 556 556 556 556 556 556 556 556 556 278 278 584 584 584 556 1015 667 667 722 722 667 611 778 722 278 500 667 556 833 722 778 667 778 722 667 611 722 667 944 667 667 611 278 278 278 469 556 333 556 556 500 556 556 278 556 556 222 222 500 222 833 556 556 556 556 333 500 278 556 500 722 500 500 500 334 260 334 584";
 const FONT = Buffer.from(await Bun.file(new URL("../../public/pdf-text/faces/LiberationSans-Regular.ttf.z", import.meta.url)).arrayBuffer()).toString("latin1");
 
-/** A page of 600 by 800 with Liberation Sans as /F1. */
-function page(content: string, turn = 0): Uint8Array {
+const stream = (content: string, dict = "") => `<< ${dict} /Length ${content.length} >>\nstream\n${content}\nendstream`;
+
+/** A page of 600 by 800 with Liberation Sans as /F1. `more`: further objects, from number 8 on, and what names them. */
+function page(content: string, more: { turn?: number; page?: string; resources?: string; objects?: string[] } = {}): Uint8Array {
   const objects = [
     "<< /Type /Catalog /Pages 2 0 R >>",
     "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-    `<< /Type /Page /Parent 2 0 R /Rotate ${turn} /MediaBox [0 0 600 800] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>`,
-    `<< /Length ${content.length} >>\nstream\n${content}\nendstream`,
+    `<< /Type /Page /Parent 2 0 R /Rotate ${more.turn ?? 0} /MediaBox [0 0 600 800] /Contents 4 0 R ${more.page ?? ""} /Resources << /Font << /F1 5 0 R >> ${more.resources ?? ""} >> >>`,
+    stream(content),
     `<< /Type /Font /Subtype /TrueType /BaseFont /LiberationSans /Encoding /WinAnsiEncoding /FirstChar 32 /LastChar 126 /Widths [${WIDTHS}] /FontDescriptor 6 0 R >>`,
     "<< /Type /FontDescriptor /FontName /LiberationSans /Flags 32 /FontBBox [-543 -303 1301 979] /ItalicAngle 0 /Ascent 905 /Descent -212 /CapHeight 729 /StemV 80 /FontFile2 7 0 R >>",
     `<< /Length ${FONT.length} /Filter /FlateDecode >>\nstream\n${FONT}\nendstream`,
+    ...(more.objects ?? []),
   ];
   let out = "%PDF-1.7\n";
   const at = objects.map((o, i) => {
@@ -38,7 +41,7 @@ function page(content: string, turn = 0): Uint8Array {
     return start;
   });
   const xref = out.length;
-  out += `xref\n0 8\n0000000000 65535 f \n${at.map((a) => `${String(a).padStart(10, "0")} 00000 n \n`).join("")}trailer\n<< /Size 8 /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  out += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${at.map((a) => `${String(a).padStart(10, "0")} 00000 n \n`).join("")}trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
   return Uint8Array.from(out, (c) => c.charCodeAt(0));
 }
 
@@ -96,7 +99,7 @@ for (const [how, line] of Object.entries(LINES))
 for (const turn of [0, 90, 180, 270])
   test(`pulp redact covers words in several pieces on a page turned by ${turn}`, async () => {
     // nothing else is on the page, so nothing but the black may be left
-    const bytes = page("BT /F1 12 Tf 150 500 Td (Kranz) Tj (elmann, 4821) Tj 90 0 Td (7730 1195) Tj ET", turn);
+    const bytes = page("BT /F1 12 Tf 150 500 Td (Kranz) Tj (elmann, 4821) Tj 90 0 Td (7730 1195) Tj ET", { turn });
     const black = await redactPdf(bytes, { matches: ["kranzelmann, 4821 7730 1195"] });
     expect(black.redactions).toBe(1);
     const dark = async (pdf: Uint8Array) => {
@@ -210,6 +213,57 @@ test("anything else in the file is refused", async () => {
   await withData(Uint8Array.from([...bytes, ...note]), "colour");
   await withData(bytes.subarray(0, -9), "colour");
   await refused((await textOf(picturePdf([picture]))).replace("/Height 400", "/Height 300"));
+});
+
+/** A stamp over the line at 500 points. */
+const stamp = (look: string) => ({
+  page: "/Annots [8 0 R]",
+  objects: ["<< /Type /Annot /Subtype /Stamp /Rect [72 480 372 516] /F 4 /AP << /N 9 0 R >> >>", stream(look, "/Type /XObject /Subtype /Form /BBox [0 0 150 18] /Resources << /Font << /F1 5 0 R >> >>")],
+});
+
+test("the finished picture, drawn again, is black in the boxes and has nothing of the word around them", async () => {
+  const letter = (mode: number) => {
+    const line = (before: string, after: string) => `BT /F1 12 Tf 0 Tr (${before}) Tj ${mode} Tr (Kranzelmann) Tj 0 Tr (${after}) Tj ET`;
+    return page(`1 0 0 1 72 700 cm ${line("Dear Mr ", ", we send you the offer")} 1 0 0 1 0 -40 cm ${line("Offer for ", "")}`, stamp(`1 0 0 1 4 5 cm ${line("Seen by ", "")}`));
+  };
+  const marks = await found(letter(0), "Kranzelmann");
+  expect(marks.length).toBe(3);
+  const boxes = blackBoxes(marks, SIZE).map((b) => pixelsOf(b, 1200, 1600));
+  const drawn = async (bytes: Uint8Array) => {
+    const canvas = createCanvas(1200, 1600);
+    canvas.getContext("2d").drawImage(await loadImage(Buffer.from((await pdfToImages(bytes, { dpi: 144 }))[0]!.bytes)), 0, 0);
+    return canvas;
+  };
+  const canvas = await drawn(letter(0));
+  const g = canvas.getContext("2d");
+  g.fillStyle = "#000";
+  for (const b of boxes) g.fillRect(...b);
+  const picture = await packed(canvas);
+  expect(picture.kind).toBe("grey");
+  const [seen, without] = [await drawn(new Uint8Array(await picturePdf([picture]).arrayBuffer())), await drawn(letter(3))].map((c) => c.getContext("2d").getImageData(0, 0, 1200, 1600).data);
+  const wrong: string[] = [];
+  for (let i = 0; i < seen!.length; i += 4) {
+    const [x, y] = [(i / 4) % 1200, Math.floor(i / 4 / 1200)];
+    const inside = boxes.some(([l, t, w, h]) => x >= l && x < l + w && y >= t && y < t + h);
+    if (inside ? seen![i]! > 8 : Math.abs(seen![i]! - without![i]!) > 30) wrong.push(`${x},${y}`);
+  }
+  expect(wrong).toEqual([]);
+});
+
+test("a word in a pattern is found, with all that is painted with it", async () => {
+  const pattern = (paint: string) =>
+    page(`/Pattern cs /P1 scn ${paint} 0 g 72 100 50 50 re f`, {
+      resources: "/Pattern << /P1 8 0 R >>",
+      objects: [stream("BT /F1 12 Tf 4 5 Td (Kranzelmann) Tj ET", "/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 90 20] /XStep 90 /YStep 20 /Resources << /Font << /F1 5 0 R >> >>")],
+    });
+  const hits = async (paint: string) => findAll(fileOf(pattern(paint)), 1, [wordRule("Kranzelmann", true)!], undefined, undefined, true);
+  const [hit, ...rest] = await hits("60 400 300 200 re f");
+  expect(rest).toEqual([]);
+  expect(hit!.pattern).toBe(true);
+  const [box] = blackBoxes([{ id: 1, from: "x", boxes: hit!.boxes }], SIZE);
+  expect([box!.x * 600, box!.y * 800, box!.w * 600, box!.h * 800].map(Math.round)).toEqual([60, 200, 300, 200]);
+  // letters filled with it have no area pulp can tell: only the word is named
+  expect((await hits("BT /F1 90 Tf 60 400 Td (Sale) Tj ET")).map((h) => h.boxes)).toEqual([[]]);
 });
 
 test("a page is drawn with 200 dpi, a card finer, a wall plan no larger than a phone can draw", () => {

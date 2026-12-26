@@ -45,12 +45,13 @@ const LINE = 40;
 
 /** Marks as they get black on a page of `w` by `h` points. A drawn box stays as it was drawn. Found
  * words get a margin, because letters reach past their measured place, one box where two touch on a
- * line, and a length in steps of three times their height, so that it does not fit one name. */
+ * line, and a length in steps of three times their height, so that it does not fit one name. The
+ * painted area of a pattern stays as it is too. */
 export function blackBoxes(marks: Pick<Mark, "id" | "boxes" | "from">[], [w, h]: [number, number]): Black[] {
-  const drawn = marks.flatMap((m) => (m.from ? [] : m.boxes.map((b) => ({ ...b, of: [m.id] }))));
+  const drawn = marks.flatMap((m) => (m.boxes.flatMap((b) => (m.from && !b.area ? [] : { x: b.x, y: b.y, w: b.w, h: b.h, of: [m.id] }))));
   let strips = marks.flatMap((m) =>
     m.from
-      ? m.boxes.map((b): Strip => {
+      ? m.boxes.filter((b) => !b.area).map((b): Strip => {
           const tall = !!b.tall;
           const [from, long, top, high] = tall ? [b.y * h, b.h * h, b.x * w, b.w * w] : [b.x * w, b.w * w, b.y * h, b.h * h];
           const across = high * 0.16;

@@ -40,7 +40,7 @@ const near = (a: Box, b: Box) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y
 /** What a drawn box covers, for the list: the words, else what was typed into a field there. */
 async function under(file: File, page: number, box: Box): Promise<string> {
   const words = await exactWords(file, page);
-  return wordsInside(words, box) || (words.held.find((h) => h.typed && near(h.box, box))?.text.trim() ?? "");
+  return [words, words.looks!].map((w) => wordsInside(w, box)).filter(Boolean).join(" ") || (words.held.find((h) => h.typed && near(h.box, box))?.text.trim() ?? "");
 }
 
 /** Pages with next to no text: Find sees nothing there, a visitor might. */
@@ -68,6 +68,8 @@ function Redact({ file, info }: { file: File; info: DocInfo }) {
     if (picked.length) setMarks((old) => [...old.filter((o) => !picked.some((p) => p.page === o.page && p.text === o.text && near(p.boxes[0], o.boxes[0]))), ...picked]);
   }, [picked, setMarks]);
   const [unread, setUnread] = useState<number[]>([]);
+  // found in patterns that fill an area; with the marks, because the words stay when nobody looks
+  const [patterns, setPatterns] = useKept<(Hit & { from: string })[]>(`${marksKey(file)}.patterns`, []);
   const [at, setAt] = useState((start?.marks?.[0]?.page ?? 1) - 1);
   const [query, setQuery] = useState(start?.find ?? "");
   const [focus, setFocus] = useState<number | null>(null);
@@ -87,10 +89,11 @@ function Redact({ file, info }: { file: File; info: DocInfo }) {
         ctx.signal.throwIfAborted();
         setUnread(bare);
         if (!hits.length) return toast(bare.length === info.pages ? "The pages are pictures, so there are no words to find. Drag over them instead." : `No ${name.toLowerCase()} found. Look yourself too: pulp can miss some.`);
-        setMarks((m) => [...m.filter((x) => x.from !== name), ...marksOf(hits, name)]);
+        setPatterns((old) => [...old.filter((x) => x.from !== name), ...hits.filter((h) => h.pattern).map((h) => ({ ...h, from: name }))]);
+        setMarks((m) => [...m.filter((x) => x.from !== name), ...marksOf(hits.filter((h) => h.boxes.length), name)]);
         setAt(hits[0].page - 1);
       }),
-    [file, info, startFind, toast, setMarks]
+    [file, info, startFind, toast, setMarks, setPatterns]
   );
   const findWords = useCallback(
     (q: string) => {
@@ -104,7 +107,10 @@ function Redact({ file, info }: { file: File; info: DocInfo }) {
   }, [start, findWords]);
 
   const toggleKind = (kind: (typeof KINDS)[number]) => {
-    if (marks.some((m) => m.from === kind.name)) return setMarks((m) => m.filter((x) => x.from !== kind.name));
+    if (marks.some((m) => m.from === kind.name)) {
+      setPatterns((old) => old.filter((x) => x.from !== kind.name));
+      return setMarks((m) => m.filter((x) => x.from !== kind.name));
+    }
     void search(kind.name, kind.types.map((t) => ({ regex: PATTERNS[t].regex, accept: PATTERNS[t].validate })));
   };
 
@@ -276,6 +282,11 @@ function Redact({ file, info }: { file: File; info: DocInfo }) {
       {finder.running && <p role="status" className="text-[14px] text-muted-foreground">{finder.label}{finder.done !== undefined && `, ${Math.round(finder.done * 100)}%`}</p>}
       {finder.error && <p role="alert" className="text-[14px] text-destructive">The search stopped early. {finder.error}</p>}
       {unread.length > 0 && <Note>Find sees no words on {pagesOf(unread)}. Look there yourself.</Note>}
+      {patterns.map((p) => (
+        <Note key={`${p.from}-${p.page}-${p.text}-${p.boxes.length > 0}`}>
+          On page {p.page} “{p.text}” is part of a pattern. {p.boxes.length ? "The box there covers all that is filled with it." : "pulp can’t mark it, so drag over it yourself."}
+        </Note>
+      ))}
       {groups.length > 0 ? (
         <ul className="grid gap-1.5" aria-label="Marked places" inert={job.running}>
           {groups.map((list) => {

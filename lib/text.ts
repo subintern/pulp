@@ -13,6 +13,8 @@ export interface Box {
   h: number;
   /** its line runs up or down the page */
   tall?: boolean;
+  /** all of a painted area and not a word */
+  area?: boolean;
 }
 
 interface Piece {
@@ -46,12 +48,19 @@ export interface PageWords {
   width: number;
   height: number;
   exact?: Promise<void>;
+  /** what the looks of stamps, comments and fields show on the page; after exactWords() */
+  looks?: PageWords;
+  /** words in patterns, once for each time the page paints with one, and the area when it is known; after exactWords() */
+  patterns?: { text: string; area?: Box }[];
 }
 
 export interface Hit {
   page: number; // from 1
   text: string;
+  /** none for a word in a pattern that has no area pulp can tell */
   boxes: Box[];
+  /** it repeats in a pattern */
+  pattern?: boolean;
 }
 
 const read = new WeakMap<File, Map<number, Promise<PageWords>>>();
@@ -139,17 +148,44 @@ interface Glyph {
   /** where it starts and ends on its baseline, in points of the page */
   from: number[];
   to: number[];
+  /** where the next letter is due */
+  next: number[];
+  /** as high as the letters */
+  up: [number, number];
 }
 
-/** Every letter the page draws, in its order, from the drawing steps themselves. */
-async function glyphsOn(pg: PDFPageProxy): Promise<Glyph[]> {
-  const { OPS, Util } = await loadPdfjs();
-  const { fnArray, argsArray } = await pg.getOperatorList();
+interface Drawn {
+  own: Glyph[];
+  looks: Glyph[];
+  /** the words of a pattern, and the corners of what is painted with it */
+  patterns: { text: string; corners?: number[][] }[];
+}
+
+/** Every letter the page draws, in its order, from the drawing steps themselves: the same ones its picture is made of. */
+async function drawnOn(pg: PDFPageProxy): Promise<Drawn> {
+  return drawnIn(await loadPdfjs(), pg, await pg.getOperatorList());
+}
+
+function drawnIn(pdfjs: Awaited<ReturnType<typeof loadPdfjs>>, pg: PDFPageProxy, { fnArray, argsArray }: Awaited<ReturnType<PDFPageProxy["getOperatorList"]>>): Drawn {
+  const { OPS, Util } = pdfjs;
   const still = [1, 0, 0, 1, 0, 0];
-  let now = { ctm: still, size: 0, unit: 0.001, letter: 0, word: 0, wide: 1, lead: 0, rise: 0 };
+  // fill and stroke: the words of the pattern that paints
+  const fresh = { ctm: still, size: 0, unit: 0.001, letter: 0, word: 0, wide: 1, lead: 0, rise: 0, fill: "", stroke: "" };
+  let now = { ...fresh };
   const saved: (typeof now)[] = [];
   let [line, at] = [still, still];
-  const out: Glyph[] = [];
+  const drawn: Drawn = { own: [], looks: [], patterns: [] };
+  let out = drawn.own;
+  let path: number[][] = [];
+  const wordsOf = (color: any[]) => { // eslint-disable-line @typescript-eslint/no-explicit-any
+    if (color[0] !== "TilingPattern") return "";
+    const inner = drawnIn(pdfjs, pg, color[2]);
+    return [written(inner.own, (spot) => spot).text, ...inner.patterns.map((p) => p.text)].join("\n").trim();
+  };
+  const fills = [OPS.fill, OPS.eoFill, OPS.fillStroke, OPS.eoFillStroke, OPS.closeFillStroke, OPS.closeEOFillStroke];
+  const strokes = [OPS.stroke, OPS.closeStroke, OPS.fillStroke, OPS.eoFillStroke, OPS.closeFillStroke, OPS.closeEOFillStroke];
+  const curves = [OPS.curveTo, OPS.curveTo2, OPS.curveTo3];
+  const masks = [OPS.paintImageMaskXObject, OPS.paintImageMaskXObjectGroup, OPS.paintImageMaskXObjectRepeat, OPS.paintSolidColorImageMask];
   const by = (m: number[], x: number, y: number): number[] => Util.transform(m, [1, 0, 0, 1, x, y]);
   const newLine = (x: number, y: number) => (line = at = by(line, x, y));
   const go = (x: number) => (at = by(at, x * now.wide, 0));
@@ -159,7 +195,13 @@ async function glyphsOn(pg: PDFPageProxy): Promise<Glyph[]> {
   };
   for (const [i, fn] of fnArray.entries()) {
     const a = argsArray[i];
-    if (fn === OPS.beginAnnotation) break; // comments and fields come after the page's own text
+    if (fn === OPS.beginAnnotation) {
+      // comments and fields come after the page's own text, each with a clean start
+      saved.length = 0;
+      now = { ...fresh, ctm: Util.transform(a[2], a[3]) };
+      out = drawn.looks;
+    }
+    if (now.fill && (fn === OPS.showText || masks.includes(fn))) drawn.patterns.push({ text: now.fill });
     if (fn === OPS.save || fn === OPS.paintFormXObjectBegin) saved.push({ ...now });
     if (fn === OPS.restore || fn === OPS.paintFormXObjectEnd) now = saved.pop() ?? now;
     else if (fn === OPS.paintFormXObjectBegin && a[0]) now.ctm = Util.transform(now.ctm, a[0]);
@@ -179,6 +221,20 @@ async function glyphsOn(pg: PDFPageProxy): Promise<Glyph[]> {
     else if (fn === OPS.setFont) setFont(a[0], a[1]);
     else if (fn === OPS.setGState) {
       for (const [key, value] of a[0]) if (key === "Font") setFont(value[0], value[1]);
+    } else if (fn === OPS.setFillColorN) now = { ...now, fill: wordsOf(a) };
+    else if (fn === OPS.setStrokeColorN) now = { ...now, stroke: wordsOf(a) };
+    else if (fn === OPS.setFillRGBColor || fn === OPS.setFillTransparent) now.fill = "";
+    else if (fn === OPS.setStrokeRGBColor || fn === OPS.setStrokeTransparent) now.stroke = "";
+    else if (fn === OPS.constructPath && (now.fill || now.stroke)) {
+      const [steps, xy, [x0, y0, x1, y1]] = a as [number[], number[], number[]];
+      const corners = [[x0, y0], [x1, y0], [x0, y1], [x1, y1]].filter((c) => c.every(Number.isFinite));
+      // the corners leave the bends out
+      if (steps.some((step) => curves.includes(step))) for (let k = 0; k < xy.length; k += 2) corners.push([xy[k], xy[k + 1]]);
+      path.push(...corners.map(([x, y]) => by(now.ctm, x, y).slice(4)));
+    } else if (fills.includes(fn) || strokes.includes(fn) || fn === OPS.endPath) {
+      if (now.fill && fills.includes(fn) && path.length) drawn.patterns.push({ text: now.fill, corners: path });
+      if (now.stroke && strokes.includes(fn)) drawn.patterns.push({ text: now.stroke });
+      path = [];
     } else if (fn === OPS.showText) {
       for (const g of a[0] as (number | null | { unicode: string; width: number; isSpace: boolean })[]) {
         if (typeof g === "number") go((-g * now.size) / 1000);
@@ -186,19 +242,52 @@ async function glyphsOn(pg: PDFPageProxy): Promise<Glyph[]> {
           const spot = () => by(Util.transform(now.ctm, at), 0, now.rise).slice(4);
           const from = spot();
           go(g.width * now.unit * now.size);
-          out.push({ text: g.unicode, from, to: spot() });
+          const to = spot();
           go(now.letter + (g.isSpace ? now.word : 0));
+          const m = Util.transform(now.ctm, at);
+          out.push({ text: g.unicode, from, to, next: spot(), up: [m[2] * now.size, m[3] * now.size] });
         }
       }
     }
   }
-  return out;
+  return drawn;
 }
 
-async function measure(file: File, page: number, { pieces, width, height }: PageWords) {
+/** Letters as a text, each one a piece of its own. `place`: from points to where the piece should be. */
+function written(glyphs: Glyph[], place: (spot: number[]) => number[]): Pick<PageWords, "text" | "pieces"> {
+  const pieces: Piece[] = [];
+  let text = "";
+  let last: Glyph | undefined;
+  for (const g of glyphs) {
+    const [size, dx, dy] = [Math.hypot(...g.up), g.from[0] - (last ?? g).next[0], g.from[1] - (last ?? g).next[1]];
+    if (last && Math.hypot(dx, dy) > size * 0.15 && !/\s$/.test(text)) text += Math.abs(dx * g.up[0] + dy * g.up[1]) > size * size * 0.5 ? "\n" : " ";
+    last = g;
+    const str = g.text.normalize("NFKC");
+    if (!str) continue;
+    const [[x, y], [x1, y1], [x2, y2]] = [g.from, g.to, [g.from[0] + g.up[0], g.from[1] + g.up[1]]].map(place);
+    pieces.push({ start: text.length, str, family: "", ends: Array.from({ length: str.length + 1 }, (_, i) => i / str.length), o: [x, y], along: [x1 - x, y1 - y], up: [x2 - x, y2 - y], again: false });
+    text += str;
+  }
+  return { text, pieces };
+}
+
+async function measure(file: File, page: number, words: PageWords) {
+  const { pieces, width, height } = words;
   const pg = await (await openDoc(file)).getPage(page);
   const vp = pg.getViewport({ scale: 1 });
-  const glyphs = (await glyphsOn(pg)).filter((g) => !/^[\s\p{Cf}]*$/u.test(g.text));
+  const { own, looks, patterns } = await drawnOn(pg);
+  const share = (spot: number[]) => {
+    const [x, y] = vp.convertToViewportPoint(spot[0], spot[1]);
+    return [x / width, y / height];
+  };
+  words.looks = { ...written(looks, share), held: [], width, height };
+  words.patterns = patterns.map(({ text, corners }) => {
+    if (!corners) return { text };
+    const [xs, ys] = [0, 1].map((k) => corners.map((c) => Math.min(1, Math.max(0, share(c)[k]))));
+    const [x, y] = [xs, ys].map((all) => all.reduce((a, b) => Math.min(a, b)));
+    return { text, area: { x, y, w: xs.reduce((a, b) => Math.max(a, b)) - x, h: ys.reduce((a, b) => Math.max(a, b)) - y, area: true } };
+  });
+  const glyphs = own.filter((g) => !/^[\s\p{Cf}]*$/u.test(g.text));
   pg.cleanup(); // the pictures that came along
   let next = 0;
   for (const p of pieces) {
@@ -326,24 +415,42 @@ export function wordRule(query: string, loose = false): Rule | null {
 }
 
 /** Every place in the document that a rule matches, page by page. `exact` is for blacking words out:
- * exact boxes, and only what a picture of the page shows. */
+ * exact boxes, and all that a picture of the page shows and only that: stamps and patterns too. */
 export async function findAll(file: File, pages: number, rules: Rule[], signal?: AbortSignal, onPage?: (done: number) => void, exact = false): Promise<Hit[]> {
   const hits: Hit[] = [];
   for (let page = 1; page <= pages; page++) {
     signal?.throwIfAborted();
-    const words = await pageWords(file, page);
+    const words = await (exact ? exactWords : pageWords)(file, page);
     for (const { regex, accept } of rules) {
-      for (const m of words.text.matchAll(regex)) {
-        const around = words.text.slice(Math.max(0, m.index - 90), m.index + m[0].length + 90);
-        if (accept && !accept(m[0].trim(), around)) continue;
-        if (exact) await exactWords(file, page);
-        const boxes = boxesFor(words, m.index, m.index + m[0].length);
-        if (boxes.length) hits.push({ page, text: m[0].replace(/\s+/g, " ").trim(), boxes });
+      const matches = (text: string) => [...text.matchAll(regex)].filter((m) => !accept || accept(m[0].trim(), text.slice(Math.max(0, m.index - 90), m.index + m[0].length + 90)));
+      const add = (found: string, boxes: Box[]) => hits.push({ page, text: found.replace(/\s+/g, " ").trim(), boxes });
+      const places = (from: PageWords, m: RegExpMatchArray) => boxesFor(from, m.index!, m.index! + m[0].length);
+      for (const m of matches(words.text)) {
+        const boxes = places(words, m);
+        if (boxes.length) add(m[0], boxes);
       }
+      const fields: Box[] = [];
       for (const { text, typed, box } of words.held) {
         if (exact && !typed) continue;
-        for (const m of text.matchAll(regex)) if (!accept || accept(m[0].trim(), text)) hits.push({ page, text: m[0].replace(/\s+/g, " ").trim(), boxes: [box] });
+        for (const m of matches(text)) {
+          add(m[0], [box]);
+          fields.push(box);
+        }
       }
+      if (!exact) continue;
+      for (const m of matches(words.looks!.text)) {
+        // a field that is marked is black from edge to edge
+        const boxes = places(words.looks!, m).filter((b) => !fields.some((f) => b.x + b.w / 2 > f.x && b.x + b.w / 2 < f.x + f.w && b.y + b.h / 2 > f.y && b.y + b.h / 2 < f.y + f.h));
+        if (boxes.length) add(m[0], boxes);
+      }
+      const painted = new Map<string, Hit>();
+      for (const { text, area } of words.patterns!)
+        for (const [found] of matches(text)) {
+          const key = `${!!area} ${found}`;
+          if (!painted.has(key)) painted.set(key, { page, text: found.replace(/\s+/g, " ").trim(), boxes: [], pattern: true });
+          if (area) painted.get(key)!.boxes.push(area);
+        }
+      hits.push(...painted.values());
     }
     onPage?.(page / pages);
   }
