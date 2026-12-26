@@ -6,6 +6,7 @@
 import { createCanvas, loadImage, type Canvas } from "@napi-rs/canvas";
 import { PDFDocument } from "pdf-lib";
 import { blackBoxes, pixelsOf, type Mark } from "@/lib/marks";
+import { bareJpeg, jpegTurned } from "@/lib/ops";
 import { setPdfjs } from "@/lib/pdf";
 import { onlyPictures, picturePdf, sharpness } from "@/lib/picture-pdf";
 import { findAll, wordRule, type Rule } from "@/lib/text";
@@ -108,11 +109,13 @@ interface PreparedImageInput {
 }
 
 async function prepareEmbeddableImage(input: ImageInput): Promise<PreparedImageInput> {
-  if (isJpeg(input.name, input.bytes)) return { format: "jpeg", bytes: input.bytes };
-  if (isPng(input.name, input.bytes)) return { format: "png", bytes: input.bytes };
-  const image = await loadImage(Buffer.from(input.bytes));
+  const jpeg = isJpeg(input.name, input.bytes);
+  if (jpeg && !jpegTurned(input.bytes)) return { format: "jpeg", bytes: bareJpeg(input.bytes) };
+  if (!jpeg && isPng(input.name, input.bytes)) return { format: "png", bytes: input.bytes };
+  const image = await loadImage(Buffer.from(input.bytes)); // the right way up
   const canvas = createCanvas(image.width, image.height);
   canvas.getContext("2d").drawImage(image, 0, 0);
+  if (jpeg) return { format: "jpeg", bytes: jpegOf(canvas, 94) };
   return { format: "png", bytes: new Uint8Array(canvas.toBuffer("image/png")) };
 }
 

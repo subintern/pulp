@@ -5,7 +5,7 @@ import { zipSync } from "fflate";
 import { decodePDFRawStream, degrees, PDFDict, PDFDocument, PDFHexString, PDFName, PDFNumber, PDFPageLeaf, PDFRawStream, PDFString, rgb, StandardFonts, type PDFFont, type PDFPage } from "pdf-lib";
 import { encryptPdf } from "@/lib/encrypt";
 import type { Jobs } from "@/lib/engine";
-import { bareJpeg, OPS, photosWithData, shownToPage } from "@/lib/ops";
+import { bareJpeg, jpegTurned, OPS, photosWithData, shownToPage } from "@/lib/ops";
 import { Say } from "@/lib/say";
 import { rowsToPdf } from "@/lib/table-pdf";
 import { pagesFrom } from "@/lib/take-pages";
@@ -14,29 +14,6 @@ import { writePdf } from "@/lib/write-pdf";
 type Handlers = { [K in keyof Jobs]: (args: Jobs[K]["in"], progress: (done: number, total: number) => void) => Promise<Jobs[K]["out"]> };
 
 const A4: [number, number] = [595.28, 841.89];
-
-/** Phone photos carry their rotation in EXIF, which PDF viewers ignore. */
-function jpegTurned(b: Uint8Array): boolean {
-  const v = new DataView(b.buffer, b.byteOffset, b.byteLength);
-  let o = 2;
-  while (o + 4 < v.byteLength) {
-    const marker = v.getUint16(o);
-    if (marker === 0xffe1 && v.getUint32(o + 4) === 0x45786966) {
-      const t = o + 10;
-      const le = v.getUint16(t) === 0x4949;
-      const dir = t + v.getUint32(t + 4, le);
-      const n = v.getUint16(dir, le);
-      for (let i = 0; i < n; i++) {
-        const e = dir + 2 + i * 12;
-        if (v.getUint16(e, le) === 0x0112) return v.getUint16(e + 8, le) > 1;
-      }
-      return false;
-    }
-    if ((marker & 0xff00) !== 0xff00 || marker === 0xffda) return false;
-    o += 2 + v.getUint16(o + 2);
-  }
-  return false;
-}
 
 /** The most pixels Safari on a phone draws. A photo with more is made smaller. */
 const MOST = 4096 * 4096;

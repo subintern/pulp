@@ -62,6 +62,16 @@ describe("canvas-backed operations", () => {
     expect(Array.from(images[0]!.bytes.slice(0, 4))).toEqual([0x89, 0x50, 0x4e, 0x47]);
   });
 
+  test("a phone photo stands upright and leaves its camera data behind", async () => {
+    const jpeg = createCanvas(80, 60).toBuffer("image/jpeg", 90);
+    // EXIF with one entry: the picture is turned by a quarter
+    const exif = [0xff, 0xe1, 0, 34, ...Buffer.from("Exif\0\0MM"), 0, 42, 0, 0, 0, 8, 0, 1, 1, 0x12, 0, 3, 0, 0, 0, 1, 0, 6, 0, 0, 0, 0, 0, 0];
+    const photo = new Uint8Array([...jpeg.subarray(0, 2), ...exif, ...jpeg.subarray(2)]);
+    const pdf = await imagesToPdf([{ name: "IMG_0001.jpg", bytes: photo }]);
+    expect((await PDFDocument.load(pdf)).getPage(0).getSize()).toEqual({ width: 60, height: 80 });
+    expect(Buffer.from(pdf).includes("Exif")).toBe(false);
+  });
+
   test("creates enhanced scans and inverted PDFs", async () => {
     const scan = await scanImagesToPdf([{ name: "sample.png", bytes: samplePng() }], "enhance");
     expect((await PDFDocument.load(scan)).getPageCount()).toBe(1);
