@@ -181,6 +181,8 @@ export function Desk({ children }: { children: ReactNode }) {
     try { localStorage.setItem(NIGHT, v ? "1" : "0"); } catch { /* keep the setting in memory */ }
   }, []);
   useEffect(() => setFind(null), [file]);
+  // words picked in one file are never handed to another
+  useEffect(() => void (intent.current = null), [table.active, table.docs.length]);
 
   const toast = useCallback((text: string, action?: ToastState["action"]) => setToast({ id: Date.now(), text, action }), []);
   useEffect(() => {
@@ -255,6 +257,7 @@ export function Desk({ children }: { children: ReactNode }) {
 
   const undo = useCallback(() => {
     pending.current = null;
+    intent.current = null;
     setTable((t) => {
       const d = t.docs[t.active];
       const last = d?.past.at(-1);
@@ -311,6 +314,8 @@ export function Desk({ children }: { children: ReactNode }) {
     async (to: string, then?: string) => {
       setFinder(false);
       setWanted(then ?? null);
+      // picked words wait while the file is unlocked; any other way on gives them up
+      if (to !== "unlock" && to !== intent.current?.tool) intent.current = null;
       if (to === live.current.slug) {
         setDone(null);
         return;
