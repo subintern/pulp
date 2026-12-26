@@ -477,6 +477,14 @@ export function Desk({ children }: { children: ReactNode }) {
     return () => removeEventListener("keydown", key);
   }, []);
 
+  // the service worker leads here when a page is not stored and there is no connection
+  useEffect(() => {
+    const missed = new URLSearchParams(location.search).get("offline");
+    if (missed === null) return;
+    history.replaceState(history.state, "", "/");
+    toast(`No connection, so “${TOOLS.find((t) => t.slug === missed)?.name ?? "that page"}” could not be loaded. Try again when you are online.`);
+  }, [toast]);
+
   // ?src=https://… lets another subintern product (docshare) hand over a file.
   // The bytes come straight to this browser.
   useEffect(() => {

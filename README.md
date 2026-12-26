@@ -8,7 +8,7 @@ The one claim the whole project is built around: **no file bytes ever leave the 
 
 |  | what it is |
 |---|---|
-| **web** (`app/`, `components/`) | 33 tools at [pulp.subintern.com](https://pulp.subintern.com). Next.js 16, installable as a PWA, works offline. |
+| **web** (`app/`, `components/`) | 33 tools at [pulp.subintern.com](https://pulp.subintern.com). Next.js 16, installable as a PWA. Installed, it works offline, apart from Word, Excel, HEIC photos and reading scans, which fetch a library first. |
 | **cli** (`cli/`) | The same operations as shell commands. Built for humans *and* for agents with a bash tool. See [`cli/README.md`](cli/README.md). |
 
 Portable ops and the PII ruleset live in **`lib/`**, written as `bytes in → bytes out` so both surfaces import the same behavior. Headless runtime adapters live under `cli/src/`: pdf.js for text and page geometry, `@napi-rs/canvas` for browser-canvas equivalents, and local executables for Ghostscript compression, Tesseract OCR, and faithful LibreOffice conversion.

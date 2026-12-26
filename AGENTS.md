@@ -23,7 +23,8 @@ uploads. Read `specs/00-overview.md` first.
   nothing is uploaded — but it does touch bytes outside a browser. Don't let
   that leak back into the web app.)
 - pdf.js and pdf-lib load only after a file arrives (`import()` in `lib/pdf.ts`, `Desk`,
-  `Pages`; tool pages are separate route chunks). The front page ships neither.
+  `Pages`; tool pages are separate route chunks). The front page ships neither. Only the installed
+  app fetches everything ahead (`stock()` in `public/sw.js`), so that it works offline.
 - Copy is plain and short: say what a person gets, not which engine does it. Keep a precise
   fact only where it changes a decision (the encryption strength, dpi, "text becomes a picture").
 
