@@ -211,8 +211,13 @@ function EditText({ file, info }: { file: File; info: DocInfo }) {
         } catch (e) {
           ctx.signal.throwIfAborted();
           if (notLoaded(e)) throw e;
-          const missing = /^(.*) isn't in this text's font/.exec(refusal(e))?.[1].replace(/^invalid_argument: /, "");
+          const why = refusal(e);
+          const missing = /^(.*) isn't in this text's font/.exec(why)?.[1].replace(/^invalid_argument: /, "");
           if (missing) throw new Say(`No font here has ${missing}. Use other letters.`);
+          const misspelt = /^(.*) would be misspelt$/.exec(why)?.[1];
+          if (misspelt) throw new Say(`pulp can’t join ${misspelt} with the letters beside it yet. Use other letters.`);
+          const beside = /^runs into (.*)$/.exec(why)?.[1];
+          if (beside) throw new Say(`The new text is too long: it would cover ${beside}. Make it shorter.`);
         }
       }
       if (!next) {

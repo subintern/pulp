@@ -12,6 +12,8 @@ export interface TextLine {
   font: string;
   /** why the engine cannot change it */
   blocked: string | null;
+  /** written, but invisible on the page */
+  hidden: boolean;
 }
 
 interface TextJobs {
@@ -19,7 +21,7 @@ interface TextJobs {
   lines: { in: { bytes: Uint8Array; page: number }; out: TextLine[] };
   edit: {
     in: { bytes: Uint8Array; edits: { page: number; index: number; text: string }[] };
-    out: { bytes: Uint8Array; report: { edits: { page: number; id: number; otherFonts: { font: string; chars: string }[] }[] } };
+    out: { bytes: Uint8Array; report: { edits: { page: number; id: number; otherFonts: { font: string; chars: string }[] }[]; /** old words the file still has outside its pages */ left: string[] } };
   };
 }
 

@@ -2,7 +2,7 @@
 
 `public/pdf-text/` holds a WebAssembly build of [reader-ops](https://github.com/anomalyco/darkline)
 (MIT or Apache-2.0, Copyright (c) 2026 Anomaly), pinned to commit
-`0f479720ffbe32039a055c2c94c9f0a32ace676d`, behind the small wrapper in `src/lib.rs`. It changes the
+`0f479720ffbe32039a055c2c94c9f0a32ace676d`, behind the small wrapper in `src/`. It changes the
 real text of a PDF in its own font. Only "Change the text" loads it.
 
 - `build.sh` rebuilds it (Linux, about two minutes) and refreshes the licence files.
