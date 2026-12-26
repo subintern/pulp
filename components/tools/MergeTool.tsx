@@ -1,12 +1,12 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useDesk } from "@/components/Desk";
+import { useDesk, useKept } from "@/components/Desk";
 import { cardsOf, ChosenPages, PageDeck, TileButton, type Card } from "@/components/PageDeck";
 import { Sheet } from "@/components/Pages";
 import { Act, Layout, PanelHead, useJob, Workspace } from "@/components/Workspace";
 import { Icon, Note, Segment } from "@/components/ui";
-import { baseName, kindOf, type DocInfo } from "@/lib/files";
+import { baseName, fileId, kindOf, type DocInfo } from "@/lib/files";
 import { formatSize } from "@/lib/pdf";
 import { bytesOf, engine } from "@/lib/engine";
 import { explain } from "@/lib/say";
@@ -23,13 +23,18 @@ function Join() {
   // every open PDF and photo joins, except the ones left out here (they stay open)
   const [out, setOut] = useState<Set<File>>(new Set());
   const files = useMemo(() => desk.files.filter((f) => !out.has(f) && ["pdf", "image"].includes(kindOf(f))), [desk.files, out]);
-  const order = (next: File[]) => setFiles([...next, ...desk.files.filter((f) => !next.includes(f))]);
   const job = useJob();
   const [view, setView] = useState<"files" | "pages">("files");
   const [infos, setInfos] = useState<Map<File, DocInfo>>(new Map());
-  const [cards, setCards] = useState<Card[] | null>(null);
+  // pages the visitor turned, moved or deleted, in their order; null: every page as it came
+  const [cards, setCards] = useKept<Card[] | null>("merge.cards", null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const drag = useRef<number | null>(null);
+  const order = (next: File[]) => {
+    const list = [...next, ...desk.files.filter((f) => !next.includes(f))];
+    setFiles(list);
+    setCards((old) => old && old.toSorted((a, b) => list.indexOf(a.file) - list.indexOf(b.file)));
+  };
 
   // photos join as one page each: turn them into PDFs as they arrive
   useEffect(() => {
@@ -49,8 +54,6 @@ function Join() {
   useEffect(() => {
     let live = true;
     void Promise.all(files.filter((f) => kindOf(f) === "pdf").map(async (f) => [f, await getInfo(f)] as const)).then((all) => live && setInfos(new Map(all)));
-    setCards(null); // a new list of files starts a new page order
-    setSelected(new Set());
     return () => {
       live = false;
     };
@@ -61,7 +64,13 @@ function Join() {
     const i = infos.get(f);
     return i && (i.locked || i.restricted || i.broken);
   });
-  const all = cards ?? files.flatMap((f, i) => cardsOf(f, infos.get(f)?.sizes ?? [], `${i}-`));
+  // a file without cards goes in front of the files that come after it
+  const all = (cards ?? []).filter((c) => files.includes(c.file));
+  files.forEach((f, i) => {
+    if (all.some((c) => c.file === f)) return;
+    const at = all.findIndex((c) => files.indexOf(c.file) > i);
+    all.splice(at < 0 ? all.length : at, 0, ...cardsOf(f, infos.get(f)?.sizes ?? [], `${fileId(f)}-`));
+  });
   const kept = all.filter((c) => !c.gone);
 
   const move = (from: number, to: number) => {
@@ -102,6 +111,7 @@ function Join() {
           <ol className="grid grid-cols-1 gap-2.5 p-3 sm:p-5">
             {files.map((f, i) => {
               const info = infos.get(f);
+              const pages = kept.filter((c) => c.file === f).length;
               return (
                 <li
                   key={`${f.name}-${f.size}-${f.lastModified}-${files.indexOf(f)}`}
@@ -125,7 +135,7 @@ function Join() {
                   <div className="min-w-0 flex-1">
                     <div className="truncate text-[15.5px] font-semibold">{f.name}</div>
                     <div className="text-[13.5px] tabular-nums text-muted-foreground">
-                      {info ? (info.locked || info.restricted ? "Locked" : info.broken ? "Does not open" : `${info.pages} ${info.pages === 1 ? "page" : "pages"}`) : "Reading"}, {formatSize(f.size)}
+                      {info ? (info.locked || info.restricted ? "Locked" : info.broken ? "Does not open" : `${pages} ${pages === 1 ? "page" : "pages"}`) : "Reading"}, {formatSize(f.size)}
                     </div>
                   </div>
                   <span className="flex max-sm:-mr-3 max-sm:flex-col">
