@@ -66,34 +66,6 @@ async function readRuns(file: File, page: number): Promise<Run[]> {
   return runs;
 }
 
-const plain = (s: string) => s.normalize("NFKC").replace(/\s/g, "");
-
-/** What a page writes, in its order, and which letters of it are invisible: scanner apps and pulp’s own Word tool lay the words behind a picture that way. */
-async function readInk(file: File, page: number) {
-  const { OPS } = await loadPdfjs();
-  const pg = await (await openDoc(file)).getPage(page + 1);
-  const { fnArray, argsArray } = await pg.getOperatorList();
-  let text = "";
-  let ink = ""; // one sign per letter: + shows, - does not
-  let mode = 0;
-  const saved: number[] = [];
-  for (const [i, fn] of fnArray.entries()) {
-    if (fn === OPS.save || fn === OPS.paintFormXObjectBegin) saved.push(mode);
-    else if (fn === OPS.restore || fn === OPS.paintFormXObjectEnd) mode = saved.pop() ?? mode;
-    else if (fn === OPS.setTextRenderingMode) mode = argsArray[i][0] as number;
-    else if (fn === OPS.showText) {
-      for (const g of argsArray[i][0] as (number | null | { unicode: string })[]) {
-        if (!g || typeof g === "number") continue;
-        const letters = plain(g.unicode);
-        text += letters;
-        ink += (mode === 3 ? "-" : "+").repeat(letters.length);
-      }
-    }
-  }
-  pg.cleanup(); // the pictures that came along
-  return { text, ink };
-}
-
 interface PageLines {
   runs: Run[];
   /** every line seen on the page is among them */
@@ -112,15 +84,9 @@ async function readLines(file: File, page: number, [w, h]: [number, number]): Pr
     if (notLoaded(e)) throw e;
     return { runs: seen, all: true, behind: false }; // the older way still works on this file
   }
-  const { text, ink } = seen.length ? await readInk(file, page) : { text: "", ink: "" };
   const runs: Run[] = [];
-  let from = 0;
   for (const l of lines) {
-    // both go through the page in its own order; a line that is not found again counts as hidden when anything is
-    const words = plain(l.text);
-    const start = text.indexOf(words, from);
-    if (start >= 0) from = start + words.length;
-    if (l.blocked || (start < 0 ? ink : ink.slice(start, from)).includes("-")) continue; // new words behind a picture would not show
+    if (l.blocked || l.hidden) continue; // new words behind a picture would not show
     const [x0, y0, x1, y1] = l.rect;
     const box = { left: x0 / w, top: y0 / h, width: (x1 - x0) / w, height: (y1 - y0) / h };
     const middle = box.top + box.height / 2;
@@ -132,7 +98,7 @@ async function readLines(file: File, page: number, [w, h]: [number, number]): Pr
     const [x, y] = [b.left * w, (b.top + b.height / 2) * h];
     return lines.some(({ rect: [x0, y0, x1, y1] }) => x > x0 - 0.02 * w && x < x1 && y > y0 && y < y1);
   });
-  return { runs, all: listed && runs.length === lines.length, behind: ink.includes("-") && !ink.includes("+") };
+  return { runs, all: listed && runs.length === lines.length, behind: listed && lines.length > 0 && lines.every((l) => l.hidden) };
 }
 
 /** The connection dropped: that says nothing about the PDF, so it is no reason for the older way. */
