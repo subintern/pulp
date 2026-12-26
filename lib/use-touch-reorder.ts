@@ -1,42 +1,67 @@
 "use client";
 
 import { useEffect, useRef, useState, type TouchEvent as Touching } from "react";
+import { flushSync } from "react-dom";
+
+/** This close to the top or bottom, in pixels, the list scrolls along. */
+const EDGE = 70;
 
 /**
  * Touch fallback for HTML5 drag-and-drop reordering (which doesn't fire on
  * touch devices). Long-press (~250ms) lifts an item, moving the finger live-
  * reorders, lifting the finger drops. Items must spread `bind(i)` and the
- * move handler receives (from, to) indices.
+ * move handler receives (from, to) indices; it returns false when the item
+ * stays where it is until the drop. `onEnd` gets the index of the dropped item,
+ * or null when the drag was broken off.
  *
  * Mouse drag-and-drop is untouched — these handlers only respond to touch.
  * Scroll suppression uses a native non-passive document listener because
  * React's synthetic touchmove is passive (preventDefault is a no-op there).
  */
-export function useTouchReorder(onMove: (from: number, to: number) => void) {
+export function useTouchReorder(onMove: (from: number, to: number) => boolean | void, onEnd?: (at: number | null) => void) {
   const [lifted, setLifted] = useState<number | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const current = useRef<number | null>(null);
-  const onMoveRef = useRef(onMove);
-  onMoveRef.current = onMove;
+  const latest = useRef({ onMove, onEnd });
+  latest.current = { onMove, onEnd };
 
+  const dragging = lifted !== null;
   useEffect(() => {
-    if (lifted === null) return;
+    if (!dragging) return;
+    // on a wide screen the stage scrolls, else the page does, under the bar with the main button
+    const stage = matchMedia("(min-width: 1024px)").matches ? document.querySelector(".stage") : null;
+    const { top, bottom } = stage?.getBoundingClientRect() ?? { top: 0, bottom: document.querySelector(".act")?.getBoundingClientRect().top ?? innerHeight };
+    let finger: { x: number; y: number } | null = null;
+    const follow = () => {
+      const from = current.current;
+      if (!finger || from === null) return;
+      const el = document.elementFromPoint(finger.x, Math.min(finger.y, bottom - 1))?.closest<HTMLElement>("[data-reorder-idx]");
+      if (!el) return;
+      const over = Number(el.dataset.reorderIdx);
+      // drawn at once: the next look at what is under the finger needs the new order
+      flushSync(() => {
+        if (latest.current.onMove(from, over) === false) return;
+        current.current = over;
+        setLifted(over);
+      });
+    };
+    const scroll = () => {
+      const past = finger ? Math.min(0, finger.y - top - EDGE) + Math.max(0, finger.y - bottom + EDGE) : 0;
+      if (past) {
+        (stage ?? window).scrollBy({ top: Math.max(-EDGE, Math.min(EDGE, past)) / 5, behavior: "instant" });
+        follow();
+      }
+      frame = requestAnimationFrame(scroll);
+    };
+    let frame = requestAnimationFrame(scroll);
     const onTouchMove = (e: TouchEvent) => {
       if (current.current === null) return;
       e.preventDefault(); // we're dragging, not scrolling
-      const t = e.touches[0];
-      const el = document
-        .elementFromPoint(t.clientX, t.clientY)
-        ?.closest("[data-reorder-idx]") as HTMLElement | null;
-      if (!el) return;
-      const over = parseInt(el.dataset.reorderIdx!, 10);
-      if (over !== current.current) {
-        onMoveRef.current(current.current, over);
-        current.current = over;
-        setLifted(over);
-      }
+      finger = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+      follow();
     };
-    const end = () => {
+    const end = (e: TouchEvent) => {
+      latest.current.onEnd?.(e.type === "touchend" ? current.current : null);
       current.current = null;
       setLifted(null);
     };
@@ -44,11 +69,12 @@ export function useTouchReorder(onMove: (from: number, to: number) => void) {
     document.addEventListener("touchend", end);
     document.addEventListener("touchcancel", end);
     return () => {
+      cancelAnimationFrame(frame);
       document.removeEventListener("touchmove", onTouchMove);
       document.removeEventListener("touchend", end);
       document.removeEventListener("touchcancel", end);
     };
-  }, [lifted]);
+  }, [dragging]);
 
   const letGo = () => {
     if (timer.current) clearTimeout(timer.current);

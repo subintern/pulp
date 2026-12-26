@@ -772,6 +772,7 @@ html.dark[data-palette="kanagawa"] {
   border: 1px solid transparent;
   background: transparent;
   touch-action: manipulation;
+  overflow-anchor: none; /* a tile that changes places must not take the view with it */
   user-select: none;
   -webkit-user-select: none;
   -webkit-touch-callout: none;

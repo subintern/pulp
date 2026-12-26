@@ -62,8 +62,6 @@ export function PageDeck({
     next.splice(to, 0, ...next.splice(from, 1));
     onChange(next);
   };
-  const { bind, lifted } = useTouchReorder(move);
-
   const change = (i: number, patch: Partial<Card>) => onChange(cards.map((c, j) => (j === i ? { ...c, ...patch } : c)));
   const toggle = (id: string) => {
     const next = new Set(selected);
@@ -75,12 +73,26 @@ export function PageDeck({
     change(i, { gone: true });
     toast(`Page ${i + 1} deleted`, { label: "Undo", run: () => onChange(cards) });
   };
-  const dropBlock = (target: number) => {
+  // the chosen pages move together, once they are dropped
+  const together = (i: number) => selected.size > 1 && selected.has(cards[i].id);
+  const dropBlock = (from: number, target: number) => {
     const block = cards.filter((c) => selected.has(c.id));
     const rest = cards.filter((c) => !selected.has(c.id));
-    rest.splice(cards.slice(0, target).filter((c) => !selected.has(c.id)).length, 0, ...block);
+    // like a single page: going back it lands in front of the target, going on behind it
+    rest.splice(cards.slice(0, target > from ? target + 1 : target).filter((c) => !selected.has(c.id)).length, 0, ...block);
     onChange(rest);
   };
+  const { bind, lifted } = useTouchReorder(
+    (from, to) => {
+      if (!together(from)) return move(from, to);
+      setOver(from === to ? null : to);
+      return false;
+    },
+    (from) => {
+      if (from !== null && over !== null) dropBlock(from, over);
+      setOver(null);
+    }
+  );
   const onKey = (e: KeyboardEvent, i: number) => {
     if (e.key === " " || e.key === "Enter") toggle(cards[i].id);
     else if (e.key === "r") change(i, { turn: cards[i].turn + 90 });
@@ -110,14 +122,15 @@ export function PageDeck({
               setLift(i);
             }}
             onDragEnter={() => {
-              if (drag.current === null || drag.current === i) return;
-              if (selected.size > 1 && selected.has(cards[drag.current].id)) return setOver(i);
+              if (drag.current === null) return;
+              if (drag.current === i) return setOver(null);
+              if (together(drag.current)) return setOver(i);
               move(drag.current, i);
               drag.current = i;
               setLift(i);
             }}
             onDragOver={(e) => drag.current !== null && e.preventDefault()}
-            onDrop={() => over !== null && dropBlock(over)}
+            onDrop={() => drag.current !== null && over !== null && dropBlock(drag.current, over)}
             onDragEnd={() => {
               drag.current = null;
               setLift(null);
