@@ -4,7 +4,7 @@
 // details, and people pass them along themselves: there is no server for files.
 
 import { deflateSync, inflateSync, strFromU8, strToU8 } from "fflate";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { saveName, useDesk } from "@/components/Desk";
 import { Drop } from "@/components/Drop";
 import { Empty, Pages } from "@/components/Pages";
@@ -76,6 +76,28 @@ function Share({ file }: { file: File | null }) {
     setStatus("");
   };
   useEffect(() => () => pcRef.current?.close(), []);
+
+  // codes and transfer live only as long as this page: leaving waits for Cancel
+  const { setBusy, pending, toast } = desk;
+  const running = job.running;
+  const live = running || !!myCode;
+  const stay = useCallback(() => toast("Press Cancel first: leaving ends the connection and its codes"), [toast]);
+  useEffect(() => {
+    if (!live) return;
+    // again whenever a job ends, because that frees the desk
+    setBusy(true);
+    pending.current = async () => {
+      stay();
+      return false;
+    };
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    addEventListener("beforeunload", warn);
+    return () => {
+      setBusy(false);
+      pending.current = null;
+      removeEventListener("beforeunload", warn);
+    };
+  }, [live, running, setBusy, pending, stay]);
 
   // ── SENDER ────────────────────────────────────────────────────────────────
   const createInvite = () => {
@@ -252,7 +274,23 @@ function Share({ file }: { file: File | null }) {
     role === "receive" ? (
       <Act job={job} label="Make the reply code" onRun={() => void receive()} disabled={!theirCode.trim()} />
     ) : !file ? undefined : myCode ? (
-      <Act job={job} label="Connect and send" onRun={() => void connectAndSend()} disabled={!theirCode.trim()} />
+      <Act
+        job={job}
+        label="Connect and send"
+        onRun={() => void connectAndSend()}
+        disabled={!theirCode.trim()}
+        extra={
+          <button
+            className="btn mb-2 w-full"
+            onClick={() => {
+              job.cancel();
+              end();
+            }}
+          >
+            Cancel
+          </button>
+        }
+      />
     ) : (
       <Act job={job} label="Make an invite code" onRun={() => void createInvite()} />
     );
@@ -269,6 +307,7 @@ function Share({ file }: { file: File | null }) {
           { value: "receive", label: "Receive" },
         ]}
         onChange={(r) => {
+          if (live) return stay();
           setRole(r);
           job.cancel();
           end();
