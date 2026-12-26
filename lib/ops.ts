@@ -7,8 +7,9 @@
 //
 // Everything runs in the browser. No file bytes leave the device.
 
-import type { PDFDocument, PDFPage, PDFRawStream, PDFRef } from "pdf-lib";
+import type { PDFDict, PDFDocument, PDFObject, PDFPage, PDFRawStream, PDFRef } from "pdf-lib";
 import { loadPdfLib } from "@/lib/pdf";
+import { Say } from "@/lib/say";
 
 export interface OpContext {
   onProgress?: (msg: string) => void;
@@ -366,22 +367,104 @@ export const OPS: Record<string, Op> = {
     desc: "bake form fields so they can't be edited",
     defaults: {},
     run: async (bytes) => {
-      const { PDFDict, PDFDocument, PDFName } = await loadPdfLib();
+      const lib = await loadPdfLib();
+      const { PDFArray, PDFDict, PDFDocument, PDFDropdown, PDFHexString, PDFName, PDFNumber, PDFOptionList, PDFRef, PDFSignature, PDFStream, PDFString, PDFTextField } = lib;
       const doc = await PDFDocument.load(bytes, { ignoreEncryption: true, updateMetadata: false });
+      const { context } = doc;
       const form = doc.getForm();
-      form.updateFieldAppearances();
-      // pdf-lib stops at a field that draws nothing, such as an empty signature or a box without a
-      // tick, and takes "Off" for a box whose value it cannot find: both get the look they have now.
-      // Any other failure has to be heard, because the fields would still be open.
-      const off = PDFName.of("Off");
-      const nothing = doc.context.register(doc.context.formXObject([]));
-      for (const field of form.getFields())
-        for (const widget of field.acroField.getWidgets()) {
-          const looks = widget.getAppearances()?.normal;
-          if (!looks) widget.setNormalAppearance(nothing);
-          else if (looks instanceof PDFDict && !looks.has(off)) looks.set(off, looks.get(widget.getAppearanceState() ?? off) ?? nothing);
+      const root = form.acroForm.dict;
+      const name = (key: string) => PDFName.of(key);
+      const failed = (field: string) =>
+        new Say(`pulp cannot draw the field “${field}”, so no field was locked. In the app you filled the form in with, print it to a new PDF and use that one.`);
+
+      // The boxes come from the pages, because the form's own list can miss some. A box that is not
+      // on the page now (hidden, or only there in print) is taken out and not drawn.
+      const unseen = 1 | 2 | 32; // invisible, hidden, no view
+      const boxes = new Map<PDFDict, PDFPage>();
+      const gone: PDFObject[] = [];
+      for (const page of doc.getPages()) {
+        const notes = page.node.Annots()?.asArray() ?? [];
+        const rest = notes.filter((ref) => {
+          const box = context.lookup(ref);
+          if (!(box instanceof PDFDict) || box.lookup(name("Subtype")) !== name("Widget")) return true;
+          const flags = box.lookup(name("F"));
+          if (!(flags instanceof PDFNumber && flags.asNumber() & unseen)) boxes.set(box, page);
+          gone.push(ref);
+          return false;
+        });
+        if (rest.length < notes.length) page.node.set(name("Annots"), context.obj(rest));
+      }
+
+      const valueOf = (box: PDFDict) => box.lookup(name("V")) ?? box.lookupMaybe(name("Parent"), PDFDict)?.lookup(name("V"));
+      const looksOf = (box: PDFDict) => box.lookupMaybe(name("AP"), PDFDict)?.get(name("N"));
+
+      // Fields without a look get one, and so do all with words in them if the file says their looks are out of date.
+      const old = root.lookup(name("NeedAppearances")) === lib.PDFBool.True;
+      for (const field of form.getFields()) {
+        const seen = field.acroField.getWidgets().filter((w) => boxes.has(w.dict));
+        const choice = field instanceof PDFDropdown || field instanceof PDFOptionList;
+        const stale = old && (choice || field instanceof PDFTextField);
+        if (field instanceof PDFSignature || !seen.some((w) => stale || !context.lookup(looksOf(w.dict)))) continue;
+        try {
+          // as readers show them: stars for a password, and a choice in its words, not its code
+          if (field instanceof PDFTextField && field.isPassword()) field.setText("*".repeat(field.getText()?.length ?? 0));
+          if (choice) {
+            const options = field.acroField.getOptions();
+            const words = field.acroField.getValues().map((v) => options.find((o) => o.value.decodeText() === v.decodeText())?.display ?? v);
+            field.acroField.dict.set(name("V"), context.obj(words));
+          }
+          field.defaultUpdateAppearances(form.getDefaultFont());
+        } catch {
+          throw failed(field.getName());
         }
-      form.flatten({ updateFieldAppearances: false });
+      }
+
+      for (const [box, page] of boxes) {
+        let ref = looksOf(box);
+        const states = context.lookup(ref);
+        if (states instanceof PDFDict) {
+          const state = box.lookup(name("AS")) ?? valueOf(box) ?? name("Off");
+          ref = state instanceof PDFName ? states.get(state) : undefined;
+        }
+        const look = context.lookup(ref);
+        if (!(ref instanceof PDFRef && look instanceof PDFStream)) {
+          // an empty signature or a box without a tick draws nothing, but words must not get lost
+          const value = valueOf(box);
+          if ((value instanceof PDFString || value instanceof PDFHexString) && value.decodeText()) throw failed(value.decodeText());
+          continue;
+        }
+        const numbers = (key: string) => look.dict.lookupMaybe(name(key), PDFArray)?.asArray().map((n) => context.lookup(n, PDFNumber).asNumber());
+        // a look is fitted into its box, wherever its own corner lies, as readers do it
+        const rect = box.lookup(name("Rect"), PDFArray).asRectangle();
+        const [x0, y0, x1, y1] = numbers("BBox") ?? [0, 0, rect.width, rect.height];
+        const [a, b, c, d, e, f] = numbers("Matrix") ?? [1, 0, 0, 1, 0, 0];
+        const xs = [a * x0 + c * y0, a * x0 + c * y1, a * x1 + c * y0, a * x1 + c * y1].map((x) => x + e);
+        const ys = [b * x0 + d * y0, b * x0 + d * y1, b * x1 + d * y0, b * x1 + d * y1].map((y) => y + f);
+        const [left, low] = [Math.min(...xs), Math.min(...ys)];
+        const [kx, ky] = [Math.abs(rect.width) / (Math.max(...xs) - left), Math.abs(rect.height) / (Math.max(...ys) - low)];
+        if (!Number.isFinite(kx) || !Number.isFinite(ky)) continue; // a look without a size shows nothing
+        look.dict.set(name("Type"), name("XObject"));
+        look.dict.set(name("Subtype"), name("Form"));
+        const layer = box.get(name("OC"));
+        if (layer) look.dict.set(name("OC"), layer); // what a layer hides stays in that layer
+        page.pushOperators(
+          lib.pushGraphicsState(),
+          lib.concatTransformationMatrix(kx, 0, 0, ky, Math.min(rect.x, rect.x + rect.width) - left * kx, Math.min(rect.y, rect.y + rect.height) - low * ky),
+          lib.drawObject(page.node.newXObject("FlatWidget", ref)),
+          lib.popGraphicsState()
+        );
+      }
+
+      const remove = (refs: PDFObject[] = []) => {
+        for (const ref of refs) {
+          const field = context.lookup(ref);
+          if (ref instanceof PDFRef) context.delete(ref);
+          if (field instanceof PDFDict) remove(field.lookupMaybe(name("Kids"), PDFArray)?.asArray());
+        }
+      };
+      remove(root.lookupMaybe(name("Fields"), PDFArray)?.asArray());
+      remove(gone);
+      root.set(name("Fields"), context.obj([]));
       return doc.save();
     },
   },
