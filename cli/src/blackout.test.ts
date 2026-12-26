@@ -328,6 +328,14 @@ test("a word is found however it is written", async () => {
   expect((await found(page("BT /F1 12 Tf 72 700 Td (Mr M E H T A, Mehta, Mehtab) Tj ET"), "Mehta")).map((m) => m.text)).toEqual(["M E H T A", "Mehta", "Mehta"]);
 });
 
+test("short names are found with any apostrophe or hyphen, and broken at the end of a line", () => {
+  const all = (name: string, text: string) => [...text.matchAll(wordRule(name, true)!.regex)].map((m) => m[0]);
+  expect(all("D'Cruz", "Ms D\u2019Cruz, D'Cruz")).toEqual(["D\u2019Cruz", "D'Cruz"]);
+  expect(all("O\u2019Neil", "O'Neil")).toEqual(["O'Neil"]);
+  expect(all("Li-Wu", "Li\u2011Wu, Li-\nWu, Li Wu")).toEqual(["Li\u2011Wu", "Li-\nWu"]);
+  expect(all("Verma", "Ver-\nma and Verma, Ver\nma")).toEqual(["Ver-\nma", "Verma"]);
+});
+
 test("a number is found however it is grouped", async () => {
   const lines = ["482177301195", "4821-7730-1195", "4821\\2407730\\2401195", "Rs 500 of 1500 or 1,500"];
   expect((await found(page(lines.map((l, i) => `BT /F1 12 Tf 72 ${700 - i * 60} Td (${l}) Tj ET`).join(" ")), "4821 7730 1195")).length).toBe(3);

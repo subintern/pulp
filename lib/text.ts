@@ -433,20 +433,23 @@ export interface Rule {
 }
 
 const IN_WORD = /[\p{Alphabetic}\p{N}]/u;
+/** Signs that look the same and are typed one for the other. */
+const LIKE = ["['`\u00b4\u02b9\u02bb\u02bc\u2018\u2019\u201b\u2032\uff07]", "[-\u2010\u2011\u2012\u2013\u2014\u2015\u2212\ufe63\uff0d]"].map((signs) => ({ signs, any: new RegExp(signs, "u") }));
 
 /** Plain words as a search: any case, any spacing between the words. `loose` is for taking words
  * out: they are also found spread out, and six letters or digits broken at a line's end or grouped otherwise. */
 export function wordRule(query: string, loose = false): Rule | null {
   const parts = query.trim().split(/\s+/).filter(Boolean);
   if (!parts.length) return null;
-  const plain = (c: string) => c.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const plain = (text: string) => [...text].map((c) => LIKE.find((l) => l.any.test(c))?.signs ?? c.replace(/[.*+?^${}()|[\]\\]/, "\\$&")).join("");
   if (!loose) return { regex: new RegExp(parts.map(plain).join("\\s+"), "giu") };
   // an accent is one sign with its letter or two
   const spelled = (signs: string[], between: string) => signs.map((c) => `(?:${[...new Set([c, c.normalize("NFD")])].map(plain).join("|")})[\\u0300-\\u036f]*`).join(between);
   const signs = [...parts.join(" ").normalize("NFC")];
   const letters = signs.filter((c) => IN_WORD.test(c));
   if (letters.length < 6) {
-    const closed = parts.map((p) => spelled([...p.normalize("NFC")], "[\\u00ad\\u200b-\\u200d\\u2060\\ufeff]*")).join("\\s+");
+    // whole, or broken at a line's end
+    const closed = parts.map((p) => spelled([...p.normalize("NFC")], `[\\u00ad\\u200b-\\u200d\\u2060\\ufeff]*(?:(?:${LIKE[1].signs}|\\u00ad|(?<=${LIKE[1].signs}))\\s*\\n\\s*)?`)).join("\\s+");
     if (letters.length < 3) return { regex: new RegExp(closed, "giu") };
     // or every letter on its own: M E H T A
     return { regex: new RegExp(`${closed}|(?<![\\p{Alphabetic}\\p{N}])${spelled(letters, "\\s+")}(?![\\p{Alphabetic}\\p{N}])`, "giu") };
