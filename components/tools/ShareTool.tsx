@@ -336,6 +336,7 @@ function Share({ file }: { file: File | null }) {
       )}
       <Note>Paste the reply within a minute or so: later the devices may not connect. Keep both pages open and both screens on until the file has arrived.</Note>
       <Note>The file goes from one device to the other, encrypted. Google’s public address service helps them find each other and never sees the file.</Note>
+      <Note>A code contains this device’s internet address, so send it only to the person it is for.</Note>
     </Layout>
   );
 }
