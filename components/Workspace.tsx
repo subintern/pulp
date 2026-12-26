@@ -134,15 +134,22 @@ export function Act({ job, label, onRun, disabled, why, extra }: { job: Job; lab
  */
 export function Layout({ stage, mode = "strip", reading = mode === "strip", children, act }: { stage: ReactNode; mode?: "strip" | "flow"; reading?: boolean; children: ReactNode; act?: ReactNode }) {
   const { night } = useDesk();
+  const panel = useRef<HTMLElement>(null);
   return (
     <main className="desk-main" data-mode={mode}>
       <div className="stage-frame">
+        {/* the pages can hold hundreds of Tab stops; shows only while it has the focus */}
+        <div className="pointer-events-none absolute left-3 top-3 z-20">
+          <button className="btn opacity-0 focus:pointer-events-auto focus:opacity-100" onClick={() => panel.current?.querySelector("h1")?.focus()}>
+            Skip the pages
+          </button>
+        </div>
         <div className="stage" role="region" aria-label="Document" tabIndex={0} data-night={night || undefined}>
           {stage}
         </div>
         {reading && <StageTools />}
       </div>
-      <section className="panel">
+      <section ref={panel} className="panel">
         <div className="panel-body">{children}</div>
         {act}
       </section>
