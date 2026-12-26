@@ -40,6 +40,7 @@ pulp redact in.pdf --match "account number" --ignore-case
 pulp redact in.pdf --box "1:0.1,0.2,0.3,0.05"
 pulp unlock locked.pdf --password hunter2
 pulp encrypt in.pdf --password hunter2
+printf '%s' "$PW" | pulp encrypt in.pdf --password-stdin   # not in the shell history or `ps`
 pulp create notes.md [--theme dark]
 pulp csv table.csv -o table.pdf
 pulp excel-to-pdf workbook.xlsx [--sheet Data]

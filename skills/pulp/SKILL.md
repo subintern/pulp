@@ -61,8 +61,8 @@ pulp ocr scan.pdf --max-parallel 4 # override the default two workers
 | `pulp invert <in.pdf> [--grayscale]` | Make a rasterized light-on-dark PDF. |
 | `pulp redact <in.pdf> --match TEXT [...]` | Black out matching text runs for good. Every page becomes a picture, so no text can be selected afterwards. |
 | `pulp redact <in.pdf> --box "PAGE:X,Y,W,H"` | The same for normalized page coordinates. |
-| `pulp unlock <in.pdf> --password PW` | Remove a known password by rebuilding pages as images. |
-| `pulp encrypt <in.pdf> --password PW [--owner-password PW]` | Password-protect (RC4-128). |
+| `pulp unlock <in.pdf> [--password PW]` | Remove a known password, or a protection against changes, by rebuilding pages as images. |
+| `pulp encrypt <in.pdf> --password PW [--owner-password PW]` | Password-protect (RC4-128). 1 to 32 keyboard characters without accents. |
 | `pulp create <in.md\|in.txt\|->` | Markdown/text to PDF; supports dark paper. |
 | `pulp csv <in.csv> [-o out.pdf]` | Render a CSV as a landscape table PDF with a repeating header row. |
 | `pulp excel-to-pdf`, `pdf-to-excel`, `pdf-to-word`, `word-to-pdf` | Local Office conversion; Word→PDF needs LibreOffice. |
@@ -112,6 +112,8 @@ Step syntax: `op:key=value;key=value`, comma-separated. Any write op above is a 
 - **`encrypt` is RC4-128** (the PDF spec's standard r3 handler). It deters casual opening;
   it is **not** protection against a determined attacker. Say so if the user's threat model
   sounds serious.
+- **A password in the command stays in the shell history and shows in `ps`.** `unlock` and `encrypt`
+  also read it from stdin with `--password-stdin` (line 2: the owner password).
 - **`redact` is permanent; `edit-text` is an overlay.** Use redaction for secrets.
 - Pulp parallelizes independent page and file work only. It keeps shared PDF mutations and workflow steps serial.
 

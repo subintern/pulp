@@ -406,6 +406,10 @@ export async function scan(
 // --- password ---------------------------------------------------------------
 
 export async function encrypt(bytes: Uint8Array, password: string, ownerPassword?: string): Promise<Uint8Array> {
+  // other letters are stored in a way that no reader opens
+  if ([password, ownerPassword ?? password].some((p) => !p || p.length > 32 || /[^ -~]/.test(p))) {
+    throw new Error("use 1 to 32 English letters, digits, spaces or keyboard symbols per password");
+  }
   return await encryptPdf(bytes, password, ownerPassword ?? null);
 }
 

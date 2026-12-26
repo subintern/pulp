@@ -62,8 +62,9 @@ ${A.b("write")}  ${A.d("(default output is <name>-<command>.pdf; override with -
   invert <in.pdf> [--grayscale]
   redact <in.pdf> --match TEXT [...]                  ${A.d("black boxes; every page becomes a picture")}
   redact <in.pdf> --box "PAGE:X,Y,W,H" [...]          ${A.d("normalized 0..1 coordinates")}
-  unlock <in.pdf> --password PW                       ${A.d("rebuilds pages as images")}
+  unlock <in.pdf> [--password PW]                     ${A.d("rebuilds pages as images")}
   encrypt <in.pdf> --password PW [--owner-password PW]
+  encrypt | unlock <in.pdf> --password-stdin          ${A.d("not kept in the shell history; owner password on line 2")}
   create <in.md|in.txt|-> [--mode markdown|text] [--theme light|dark]
   csv <in.csv> [-o out.pdf]
   excel-to-pdf <in.xlsx> [--sheet NAME]
@@ -124,6 +125,13 @@ function pullVals(args: string[], ...names: string[]): string[] {
     args.splice(i, 2);
   }
   return values;
+}
+
+/** The lines after --password-stdin, or what --password says, which the shell history and `ps` show too. */
+async function pullPassword(): Promise<string[] | undefined> {
+  if (pullFlag(argv, "--password-stdin")) return (await Bun.stdin.text()).split(/\r?\n/);
+  const given = pullVal(argv, "--password");
+  return given === undefined ? undefined : [given];
 }
 
 /** Every remaining `--key value` pair becomes an op param, numbers coerced. */
@@ -502,7 +510,7 @@ async function main() {
 
     case "unlock": {
       const input = argv.shift() ?? fail("usage: pulp unlock <in.pdf> --password PW");
-      const password = pullVal(argv, "--password") ?? fail("--password is required");
+      const [password] = (await pullPassword()) ?? [""]; // one that is only protected against changes needs none
       const bytes = await readIn(input);
       const output = await unlockPdf(bytes, password, (page, total) =>
         note(`rebuilding page ${page} / ${total}`)
@@ -514,8 +522,8 @@ async function main() {
 
     case "encrypt": {
       const input = argv.shift() ?? fail("usage: pulp encrypt <in.pdf> --password PW");
-      const password = pullVal(argv, "--password") ?? fail("--password is required");
-      const owner = pullVal(argv, "--owner-password");
+      const [password, second] = (await pullPassword()) ?? fail("--password or --password-stdin is required");
+      const owner = pullVal(argv, "--owner-password") ?? (second || undefined);
       const out = await encrypt(await readIn(input), password, owner);
       await writeOut(out, outFlag ?? defaultOut(input, "encrypted"));
       note("RC4-128 (PDF standard handler r3) — deters casual opening, not a determined attacker");
