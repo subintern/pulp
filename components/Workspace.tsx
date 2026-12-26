@@ -268,7 +268,7 @@ function Locked({ slug, info }: { slug: string; info: DocInfo }) {
               ? "This PDF needs its password. Enter it once, then carry on here."
               : `This PDF ${info.locked ? "needs its password" : "is protected against changes"}. pulp can only work on an open copy, and its pages are pictures: the text in it can’t be selected or changed.`}
           </Note>
-          <ToolRow card tool={tool("unlock")} then={reads ? slug : undefined} />
+          <ToolRow card tool={tool("unlock")} then={slug} />
         </>
       )}
     </Layout>
