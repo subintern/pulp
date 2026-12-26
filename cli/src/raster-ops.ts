@@ -39,12 +39,13 @@ async function renderPage(
   return { canvas, width, height };
 }
 
-function encoded(canvas: Canvas, format: "png" | "jpeg", quality = 0.92): Uint8Array {
-  return new Uint8Array(
-    format === "png"
-      ? canvas.toBuffer("image/png")
-      : canvas.toBuffer("image/jpeg", quality)
-  );
+/** `quality` runs from 1 to 100: the native canvas reads a browser's 0.92 as quality 1, a blocky smear. */
+function jpegOf(canvas: Canvas, quality: number): Uint8Array {
+  return new Uint8Array(canvas.toBuffer("image/jpeg", quality));
+}
+
+function encoded(canvas: Canvas, format: "png" | "jpeg"): Uint8Array {
+  return format === "png" ? new Uint8Array(canvas.toBuffer("image/png")) : jpegOf(canvas, 92);
 }
 
 export async function pdfToImages(
@@ -172,7 +173,7 @@ export async function invertPdf(
     return {
       width: base.width,
       height: base.height,
-      jpeg: new Uint8Array(canvas.toBuffer("image/jpeg", 0.92)),
+      jpeg: jpegOf(canvas, 92),
     };
   });
 
@@ -235,7 +236,7 @@ export async function scanImagesToPdf(
         clampByte((blue * brightness - 128) * contrast + 128),
       ];
     });
-    return new Uint8Array(canvas.toBuffer("image/jpeg", 0.9));
+    return jpegOf(canvas, 90);
   });
 
   const output = await PDFDocument.create();
@@ -271,7 +272,7 @@ export async function unlockPdf(
     return {
       width: base.width,
       height: base.height,
-      jpeg: new Uint8Array(canvas.toBuffer("image/jpeg", 0.95)),
+      jpeg: jpegOf(canvas, 95),
     };
   });
 
@@ -445,7 +446,7 @@ export async function redactPdf(
     return {
       width: base.width,
       height: base.height,
-      jpeg: new Uint8Array(canvas.toBuffer("image/jpeg", 0.95)),
+      jpeg: jpegOf(canvas, 95),
     };
   });
 

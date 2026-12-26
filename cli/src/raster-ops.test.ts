@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { chmod, mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { createCanvas } from "@napi-rs/canvas";
+import { createCanvas, loadImage } from "@napi-rs/canvas";
 import { PDFDict, PDFDocument, PDFName, PDFString, StandardFonts } from "pdf-lib";
 import { encryptPdf } from "@/lib/encrypt";
 import { hasEmbeddedFiles } from "@/lib/ops";
@@ -110,6 +110,40 @@ describe("canvas-backed operations", () => {
     const unlocked = await unlockPdf(encrypted, "hunter2");
     expect((await PDFDocument.load(unlocked)).isEncrypted).toBe(false);
     expect(await allText(unlocked)).toBe("");
+  });
+
+  test("JPEG output stays close to a clean render in every operation", async () => {
+    // Mean error over the pixels of thin lines. The lowest JPEG quality smears them into blocks.
+    const doc = await PDFDocument.create();
+    const drawing = doc.addPage([300, 200]);
+    for (let i = 0; i < 24; i++) {
+      drawing.drawLine({ start: { x: 20 + i * 11, y: 30 }, end: { x: 25 + i * 11, y: 170 }, thickness: 1 + (i % 3) });
+    }
+    const source = await doc.save();
+    const rgba = async (bytes: Uint8Array) => {
+      const image = await loadImage(Buffer.from(bytes));
+      const context = createCanvas(600, 400).getContext("2d");
+      context.drawImage(image, 0, 0, 600, 400);
+      return context.getImageData(0, 0, 600, 400).data;
+    };
+    const png = async (pdf: Uint8Array) => rgba((await pdfToImages(pdf, { dpi: 144 }))[0]!.bytes);
+    const clean = await png(source);
+    const error = (got: Uint8ClampedArray, inverted = false) => {
+      let sum = 0;
+      let count = 0;
+      for (let i = 0; i < clean.length; i += 4) {
+        if (clean[i] === 255) continue;
+        sum += Math.abs((inverted ? 255 - clean[i]! : clean[i]!) - got[i]!);
+        count++;
+      }
+      return sum / count;
+    };
+    const scanned = await scanImagesToPdf([{ name: "p.png", bytes: (await pdfToImages(source, { dpi: 144 }))[0]!.bytes }], "original");
+    expect(scanned.byteLength).toBeGreaterThan(15_000);
+    expect(error(await png(await unlockPdf(await encryptPdf(source, "pw"), "pw")))).toBeLessThan(8);
+    expect(error(await png(await redactPdf(source, { boxes: [{ page: 1, x: 0, y: 0, width: 0.01, height: 0.01 }] }).then((r) => r.bytes)))).toBeLessThan(8);
+    expect(error(await png(await invertPdf(source)), true)).toBeLessThan(8);
+    expect(error(await rgba((await pdfToImages(source, { format: "jpeg", dpi: 144 }))[0]!.bytes))).toBeLessThan(8);
   });
 
   test("runs asynchronous Tesseract workers with stable page results", async () => {
