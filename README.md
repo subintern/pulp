@@ -27,7 +27,7 @@ npm run dev
 - **size & conversion** — compress (real Ghostscript, compiled to WASM), images→pdf, pdf→images, word/excel↔pdf, csv→pdf, create (markdown→pdf), scan (photos → clean document)
 - **text** — extract text, OCR (on-device), edit text in place, compare two PDFs
 - **privacy & security** — privacy scan (PII detection), redact (find names and numbers, review, black out for good, then check the new file), inspect/strip metadata, encrypt (RC4-128), unlock, fingerprint
-- **plumbing** — workflow (chain tools into one pipeline), share (device-to-device over WebRTC, no server)
+- **plumbing** — workflow (chain tools into one pipeline), share (device-to-device over WebRTC: the file passes no server, only the devices' addresses are looked up through Google's STUN)
 
 Notable: compression is **actual Ghostscript** running as WASM in a worker, not a re-encode hack — typically ~90% off an image-heavy scan. The privacy scanner is India-aware (Aadhaar, PAN, GST, IFSC) alongside Luhn-validated cards and context-gated bank accounts.
 

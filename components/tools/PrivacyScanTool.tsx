@@ -46,7 +46,7 @@ function PrivacyScan({ file, info }: Ready) {
   return (
     <Layout stage={<Pages file={file} />} act={<Act job={job} label={found ? "Check again" : "Check this PDF"} disabled={locked} why="Unlock it first." onRun={run} />}>
       <PanelHead slug="privacy-scan" title={found ? (found.length ? `${found.length} ${found.length === 1 ? "thing" : "things"} to look at` : allPictures ? "No text to check" : "Nothing found") : undefined} />
-      {!found && <Note>Looks for Aadhaar, PAN, GST, IFSC, passport, card and bank numbers, phones, emails, addresses on the web, birth dates and text too small to see.</Note>}
+      {!found && <Note>Looks for Aadhaar, PAN, GST, IFSC, Indian passport, bank and phone numbers, other phone numbers that start with +, cards, emails, addresses on the web, birth dates and text too small to see.</Note>}
       {!found && info && !info.hasText && <Note>Only words that are text can be checked, not pictures of words.</Note>}
       {scan && (
         <Note>
