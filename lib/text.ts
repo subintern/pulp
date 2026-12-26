@@ -34,6 +34,8 @@ interface Piece {
   again: boolean;
   /** its letters stand below each other, as in Japanese: “up” is to their right */
   down?: boolean;
+  /** Extra reach in points when the letters have a stroked outline. */
+  outline?: number;
 }
 
 /** How far letters reach below and above their baseline, and the middle of that. */
@@ -119,7 +121,8 @@ async function readPage(file: File, page: number): Promise<PageWords> {
         ends: /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc]/.test(it.str) ? null : undefined,
         family: styles[it.fontName]?.fontFamily ?? "sans-serif",
         o: [(d[4] - upx * aside) / vp.width, (d[5] - upy * aside) / vp.height],
-        along: [((ax / run) * long) / vp.width, ((ay / run) * long) / vp.height],
+        // pdf.js reports advances in PDF units, but the viewport includes /UserUnit.
+        along: [((ax / run) * long * pg.userUnit) / vp.width, ((ay / run) * long * pg.userUnit) / vp.height],
         up: [upx / vp.width, upy / vp.height],
         again,
         down,
@@ -167,6 +170,7 @@ interface Glyph {
   next: number[];
   /** as high as the letters */
   up: [number, number];
+  outline: number;
 }
 
 interface Drawn {
@@ -186,7 +190,7 @@ function drawnIn(pdfjs: Awaited<ReturnType<typeof loadPdfjs>>, pg: PDFPageProxy,
   const still = [1, 0, 0, 1, 0, 0];
   // fill and stroke: the words of the pattern that paints
   // down: how letters below each other move on, unless one has its own way
-  const fresh = { ctm: still, size: 0, unit: 0.001, down: null as number[] | null, letter: 0, word: 0, wide: 1, lead: 0, rise: 0, fill: "", stroke: "" };
+  const fresh = { ctm: still, size: 0, unit: 0.001, down: null as number[] | null, letter: 0, word: 0, wide: 1, lead: 0, rise: 0, fill: "", stroke: "", mode: 0, pen: 1, join: 0, miter: 10 };
   let now = { ...fresh };
   const saved: (typeof now)[] = [];
   let [line, at] = [still, still];
@@ -234,9 +238,18 @@ function drawnIn(pdfjs: Awaited<ReturnType<typeof loadPdfjs>>, pg: PDFPageProxy,
     else if (fn === OPS.setWordSpacing) now.word = a[0];
     else if (fn === OPS.setHScale) now.wide = a[0] / 100;
     else if (fn === OPS.setTextRise) now.rise = a[0];
+    else if (fn === OPS.setTextRenderingMode) now.mode = a[0] & 3;
+    else if (fn === OPS.setLineWidth) now.pen = a[0];
+    else if (fn === OPS.setLineJoin) now.join = a[0];
+    else if (fn === OPS.setMiterLimit) now.miter = a[0];
     else if (fn === OPS.setFont) setFont(a[0], a[1]);
     else if (fn === OPS.setGState) {
-      for (const [key, value] of a[0]) if (key === "Font") setFont(value[0], value[1]);
+      for (const [key, value] of a[0]) {
+        if (key === "Font") setFont(value[0], value[1]);
+        else if (key === "LW") now.pen = value;
+        else if (key === "LJ") now.join = value;
+        else if (key === "ML") now.miter = value;
+      }
     } else if (fn === OPS.setFillColorN) now = { ...now, fill: wordsOf(a) };
     else if (fn === OPS.setStrokeColorN) now = { ...now, stroke: wordsOf(a) };
     else if (fn === OPS.setFillRGBColor || fn === OPS.setFillTransparent) now.fill = "";
@@ -252,6 +265,14 @@ function drawnIn(pdfjs: Awaited<ReturnType<typeof loadPdfjs>>, pg: PDFPageProxy,
       if (now.stroke && strokes.includes(fn)) drawn.patterns.push({ text: now.stroke });
       path = [];
     } else if (fn === OPS.showText) {
+      // CanvasGraphics divides the pen by the text matrix scale before stroking.
+      // A sharp join can reach the miter limit, well outside the advance box.
+      let outline = 0;
+      if (now.mode === 1 || now.mode === 2) {
+        const [a, b, c, d] = Util.transform(now.ctm, at);
+        const extent = Math.max(Math.hypot(a * now.wide, c), Math.hypot(b * now.wide, d));
+        outline = (now.pen * (now.join === 0 ? now.miter : 1) * pg.userUnit * extent) / (2 * (Math.hypot(at[0], at[1]) || 1));
+      }
       for (const g of a[0] as (number | null | { unicode: string; width: number; isSpace: boolean; vmetric?: number[] })[]) {
         if (typeof g === "number") go((-g * now.size) / 1000);
         else if (g) {
@@ -264,7 +285,7 @@ function drawnIn(pdfjs: Awaited<ReturnType<typeof loadPdfjs>>, pg: PDFPageProxy,
           const to = spot();
           go(now.letter + (g.isSpace ? now.word : 0));
           const m = Util.transform(now.ctm, at);
-          out.push({ text: g.unicode, from, to, next: spot(), up: v ? [m[0] * now.size * now.wide, m[1] * now.size * now.wide] : [m[2] * now.size, m[3] * now.size] });
+          out.push({ text: g.unicode, from, to, next: spot(), outline, up: v ? [m[0] * now.size * now.wide, m[1] * now.size * now.wide] : [m[2] * now.size, m[3] * now.size] });
         }
       }
     }
@@ -284,7 +305,7 @@ function written(glyphs: Glyph[], place: (spot: number[]) => number[]): Pick<Pag
     const str = g.text.normalize("NFKC");
     if (!str) continue;
     const [[x, y], [x1, y1], [x2, y2]] = [g.from, g.to, [g.from[0] + g.up[0], g.from[1] + g.up[1]]].map(place);
-    pieces.push({ start: text.length, str, family: "", ends: Array.from({ length: str.length + 1 }, (_, i) => i / str.length), o: [x, y], along: [x1 - x, y1 - y], up: [x2 - x, y2 - y], again: false });
+    pieces.push({ start: text.length, str, family: "", outline: g.outline, ends: Array.from({ length: str.length + 1 }, (_, i) => i / str.length), o: [x, y], along: [x1 - x, y1 - y], up: [x2 - x, y2 - y], again: false });
     text += str;
   }
   return { text, pieces };
@@ -310,7 +331,9 @@ async function measure(file: File, page: number, words: PageWords) {
   const glyphs = own.filter((g) => !/^[\s\p{Cf}]*$/u.test(g.text));
   pg.cleanup(); // the pictures that came along
   let next = 0;
+  const widest = glyphs.reduce((width, g) => Math.max(width, g.outline), 0);
   for (const p of pieces) {
+    if (widest) p.outline = widest; // if the individual letters cannot be placed
     if (p.ends === null || !p.str.trim()) continue;
     p.ends = null;
     const [ax, ay] = [p.along[0] * width, p.along[1] * height];
@@ -328,6 +351,7 @@ async function measure(file: File, page: number, words: PageWords) {
     const ends: number[] = [];
     let i = first;
     let end = 0;
+    let outline = 0;
     while (ends.length < p.str.length) {
       const k = ends.length;
       if (/\s/.test(p.str[k])) {
@@ -336,6 +360,7 @@ async function measure(file: File, page: number, words: PageWords) {
       }
       const letters = i < glyphs.length && lettersOf(glyphs[i], p.str, k);
       if (!letters) break;
+      outline = Math.max(outline, glyphs[i].outline);
       const start = place(glyphs[i].from).t;
       end = place(glyphs[i].to).t;
       for (let c = 0; c < letters.length; c++) ends.push(start + ((end - start) * c) / letters.length);
@@ -343,6 +368,7 @@ async function measure(file: File, page: number, words: PageWords) {
     }
     // pdf.js gets the length of letters below each other wrong when they are narrow
     if (ends.length !== p.str.length || (!p.down && Math.abs(end - 1) > 0.1)) continue;
+    if (widest) p.outline = outline;
     p.ends = [...ends, end];
     next = i;
   }
@@ -381,10 +407,11 @@ export function boxesFor({ pieces, width, height }: PageWords, start: number, en
         xs.push(p.o[0] + p.along[0] * r + p.up[0] * u);
         ys.push(p.o[1] + p.along[1] * r + p.up[1] * u);
       }
-    const box: Box = { x: Math.min(...xs), y: Math.min(...ys), w: 0, h: 0 };
+    const pad = p.outline ?? 0;
+    const box: Box = { x: Math.min(...xs) - pad / width, y: Math.min(...ys) - pad / height, w: 0, h: 0 };
     if (Math.abs(p.along[1] * height) > Math.abs(p.along[0] * width)) box.tall = true;
-    box.w = Math.max(...xs) - box.x;
-    box.h = Math.max(...ys) - box.y;
+    box.w = Math.max(...xs) + pad / width - box.x;
+    box.h = Math.max(...ys) + pad / height - box.y;
     const last = out.at(-1);
     if (last && !last.tall && !box.tall && Math.abs(last.y - box.y) < box.h * 0.3 && box.x - (last.x + last.w) < box.h && box.x >= last.x) {
       const [right, bottom] = [Math.max(last.x + last.w, box.x + box.w), Math.max(last.y + last.h, box.y + box.h)];

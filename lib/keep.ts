@@ -14,6 +14,7 @@ export interface Kept {
   docs: (State & { past: State[]; saved?: File })[];
   active: number;
   marks: Marks;
+  draft?: number;
 }
 
 /** What waits to be blacked out: for each file its lists. */
@@ -48,6 +49,8 @@ interface View {
   saved: boolean[];
   /** the same for the row of marks; 0: nothing is marked */
   marks?: number;
+  /** Which document was made from the text still in the editor. */
+  draft?: number;
 }
 
 const KEY = "pulp-tab";
@@ -127,6 +130,7 @@ async function write({ docs }: Table): Promise<void> {
     });
     const roomy = total([...files, ...open.flatMap((o) => o?.file ?? [])]) <= LIMIT;
     const { passwordOf } = await import("@/lib/doc");
+    if (current !== revision) return; // closing the last file removed its key
     const own = await tab(true);
     if (!own || current !== revision) return;
     const head = new TextEncoder().encode(JSON.stringify({
@@ -161,19 +165,19 @@ async function writeMarks(): Promise<void> {
 }
 
 /** Stores the files and marks when they changed, and again now and then: a row a day old counts as left behind. */
-export async function keep(table: Table, marks: Marks): Promise<void> {
+export async function keep(table: Table, marks: Marks, draft?: number): Promise<void> {
   if (!available()) return;
   const now = Date.now();
   const files = table.docs.map((d) => d.file);
   const same = files.length > 0 && files.length === written.files.length && files.every((f, i) => f === written.files[i]) && now - written.at < DAY / 4;
-  if (!same) written = { at: now, files };
+  if (!same) written = { at: Math.max(now, written.at + 1), files };
   const json = marks.flat(2).length ? JSON.stringify(marks) : "";
   const other = json !== marked.json || (!!json && !same);
   if (other) marked = { at: json ? Math.max(now, marked.at + 1) : 0, json };
   // at once: from here on a reload takes no older files or marks for these
-  const view: View = { at: written.at, active: table.active, saved: table.docs.map((d) => d.saved === d.file), marks: marked.at };
+  const view: View = { at: written.at, active: table.active, saved: table.docs.map((d) => d.saved === d.file), marks: marked.at, draft };
   sessionStorage.removeItem(VIEW);
-  sessionStorage.setItem(VIEW, JSON.stringify(view));
+  if (files.length) sessionStorage.setItem(VIEW, JSON.stringify(view));
   const mine = revision + 1;
   try {
     await Promise.all([same || write(table), other && writeMarks()]);
@@ -253,5 +257,5 @@ export async function restoreKept(): Promise<Kept | null> {
   marked = notes ? { at: notes.at, json: new TextDecoder().decode(await opened(notes, own.key)) } : { at: 0, json: "" };
   // stored already: a second reload right after this one must not meet a half-written copy
   written = { at: row.at, files: docs.map((d) => d.file) };
-  return { docs: docs.map((d, i) => (view.saved[i] ? { ...d, saved: d.file } : d)), active: view.active, marks: marked.json ? JSON.parse(marked.json) : [] };
+  return { docs: docs.map((d, i) => (view.saved[i] ? { ...d, saved: d.file } : d)), active: view.active, draft: view.draft, marks: marked.json ? JSON.parse(marked.json) : [] };
 }

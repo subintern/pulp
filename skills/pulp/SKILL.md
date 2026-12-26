@@ -59,7 +59,7 @@ pulp ocr scan.pdf --max-parallel 4 # override the default two workers
 | `pulp pdf-to-images <in.pdf> [--dpi 144] [--format png\|jpeg]` | Render pages to image files. |
 | `pulp scan-images <images...> [--preset enhance]` | Turn document photos into an enhanced A4 scan. |
 | `pulp invert <in.pdf> [--grayscale]` | Make a rasterized light-on-dark PDF. |
-| `pulp redact <in.pdf> --match TEXT [...]` | Black out matching text runs for good. Every page becomes a picture, so no text can be selected afterwards. |
+| `pulp redact <in.pdf> --match TEXT [...]` | Black out matching text runs for good. Each page becomes a picture. Both forms of `redact` write `blacked-out.pdf` unless you supply `-o`. |
 | `pulp redact <in.pdf> --box "PAGE:X,Y,W,H"` | The same for normalized page coordinates. |
 | `pulp unlock <in.pdf> [--password PW]` | Remove a known password, or a protection against changes, by rebuilding pages as images. |
 | `pulp encrypt <in.pdf> --password PW [--owner-password PW]` | Password-protect (RC4-128). 1 to 32 keyboard characters without accents. |

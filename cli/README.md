@@ -36,7 +36,7 @@ pulp images-to-pdf a.jpg b.png
 pulp pdf-to-images in.pdf --dpi 300 --out-dir pages/
 pulp scan-images photo1.jpg photo2.jpg --preset enhance
 pulp invert in.pdf [--grayscale]
-pulp redact in.pdf --match "account number" --ignore-case
+pulp redact in.pdf --match "account number" --ignore-case  # redact defaults to blacked-out.pdf
 pulp redact in.pdf --box "1:0.1,0.2,0.3,0.05"
 pulp unlock locked.pdf --password hunter2
 pulp encrypt in.pdf --password hunter2

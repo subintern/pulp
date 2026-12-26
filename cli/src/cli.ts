@@ -22,6 +22,7 @@ import {
   type WorkflowStep,
 } from "./core.ts";
 import type { OpParams } from "@/lib/ops";
+import { NAMELESS } from "@/lib/marks";
 import { DEFAULT_MAX_PARALLEL, mapPool, parseMaxParallel } from "./concurrency.ts";
 
 const A = {
@@ -61,7 +62,7 @@ ${A.b("write")}  ${A.d("(default output is <name>-<command>.pdf; override with -
   pdf-to-images <in.pdf> [--format png|jpeg] [--dpi 144] [--out-dir DIR]
   scan-images <a.jpg> [...] [--preset enhance|grayscale|bw|original]
   invert <in.pdf> [--grayscale]
-  redact <in.pdf> --match TEXT [...]                  ${A.d("black boxes; every page becomes a picture")}
+  redact <in.pdf> --match TEXT [...]                  ${A.d(`every page becomes a picture; default: ${NAMELESS}`)}
   redact <in.pdf> --box "PAGE:X,Y,W,H" [...]          ${A.d("normalized 0..1 coordinates")}
   unlock <in.pdf> [--password PW]                     ${A.d("rebuilds pages as images")}
   encrypt <in.pdf> --password PW [--owner-password PW]
@@ -543,7 +544,7 @@ async function main() {
       const boxes = pullVals(argv, "--box").map(parseRedactionBox);
       if (!matches.length && !boxes.length) fail("at least one --match or --box is required");
       noExtra(argv[0]);
-      const to = outPath(defaultOut(input, "redacted"), "; to keep what is blacked out there, redact that file");
+      const to = outPath(NAMELESS, "; to keep what is blacked out there, redact that file");
       const bytes = await readUnlocked(input);
       const result = await redactPdf(
         bytes,

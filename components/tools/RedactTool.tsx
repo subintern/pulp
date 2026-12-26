@@ -9,7 +9,7 @@ import { Act, Layout, PanelHead, useJob, Workspace } from "@/components/Workspac
 import { Icon, Note } from "@/components/ui";
 import type { DocInfo } from "@/lib/files";
 import { encodeCanvas } from "@/lib/doc";
-import { allBlack, blackBoxes, marksKey, nameWithout, notesKey, pixelsOf, type Mark } from "@/lib/marks";
+import { allBlack, blackBoxes, marksKey, NAMELESS, notesKey, pixelsOf, type Mark } from "@/lib/marks";
 import { NOT_KEPT, onlyPictures, pack, PHOTO, picturePdf, sharpness, type Saved } from "@/lib/picture-pdf";
 import { onPages } from "@/lib/raster";
 import { PATTERNS } from "@/lib/scanner";
@@ -138,7 +138,8 @@ function Redact({ file, info }: { file: File; info: DocInfo }) {
     if (!drawing || drawing.w < 0.004 || drawing.h < 0.004) return;
     const mark: Mark = { id: nextMark++, page: at + 1, boxes: [drawing], text: "", on: true };
     setMarks((m) => [...m, mark]);
-    void under(file, at + 1, drawing).then((text) => setMarks((all) => all.map((m) => (m.id === mark.id ? { ...m, text } : m))));
+    // Labelling a hand-drawn box is optional, even when the text layer is unreadable.
+    void under(file, at + 1, drawing).then((text) => setMarks((all) => all.map((m) => (m.id === mark.id ? { ...m, text } : m))), () => {});
   };
   const flip = (ids: number[], value: boolean) => setMarks((all) => all.map((m) => (ids.includes(m.id) ? { ...m, on: value } : m)));
 
@@ -168,12 +169,14 @@ function Redact({ file, info }: { file: File; info: DocInfo }) {
       const pages = await onPages(file, ctx, { scale: (page) => sharpness(info.sizes[page - 1]), label: "Blacking out" }, async (canvas, page, size) => {
         const g = canvas.getContext("2d")!;
         g.fillStyle = "#000";
-        for (const b of blackOn(page)) g.fillRect(...pixelsOf(b, canvas.width, canvas.height));
+        const boxes = blackOn(page);
+        const covered = new Set(boxes.flatMap((b) => b.of));
+        if (on.some((m) => m.page === page && !covered.has(m.id))) throw new Say(NOT_KEPT);
+        for (const b of boxes) g.fillRect(...pixelsOf(b, canvas.width, canvas.height));
         return { ...size, ...(await pack(g, canvas.width, canvas.height, () => encodeCanvas(canvas, "image/jpeg", PHOTO / 100))) };
       });
       ctx.progress("Checking the new file");
-      const words = await Promise.all(on.map((m) => m.text || under(file, m.page, m.boxes[0])));
-      const next = new File([picturePdf(pages)], nameWithout(file.name, words), { type: "application/pdf" });
+      const next = new File([picturePdf(pages)], NAMELESS, { type: "application/pdf" });
       const checked = await onlyPictures(next, (picture, page) => {
         ctx.signal.throwIfAborted();
         ctx.progress("Checking the new file", page / info.pages);

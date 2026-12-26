@@ -17,7 +17,7 @@ import {
 } from "react";
 import Bot from "./Bot";
 import { download } from "@/lib/pdf";
-import { keep, moving, restoreKept } from "@/lib/keep";
+import { keep, keepText, keptText, moving, restoreKept } from "@/lib/keep";
 import { ACCEPT, baseName, fileId, kindOf, type DocInfo } from "@/lib/files";
 import { explain, notLoaded } from "@/lib/say";
 import { marksKey, NAMELESS, notesKey, waitsForBlack } from "@/lib/marks";
@@ -270,6 +270,8 @@ export function Desk({ children }: { children: ReactNode }) {
   const commit = useCallback<DeskValue["commit"]>((next, { edit, from, ...rest }) => {
     if (live.current.file !== file || live.current.slug !== slug) return;
     const before = file;
+    if (edit === "create") draftSource = next;
+    if (edit === "redact" && draftSource && filesOf(live.current.table.docs[live.current.table.active]).includes(draftSource)) forgetDraft();
     setTable((t) => {
       if (from) {
         // made out of several files: it takes their place, and undo brings them back
@@ -291,6 +293,10 @@ export function Desk({ children }: { children: ReactNode }) {
   }, [file, slug]);
 
   const undo = useCallback(() => {
+    if (live.current.file && isMarked(live.current.file)) {
+      toast("Black out the marked places or remove the marks before undoing an earlier edit.");
+      return;
+    }
     pending.current = null;
     intent.current = null;
     setTable((t) => {
@@ -306,7 +312,7 @@ export function Desk({ children }: { children: ReactNode }) {
       return { ...t, docs };
     });
     setDone(null);
-  }, [pending]);
+  }, [pending, toast]);
 
   const shut = useCallback((f: File) => {
     pending.current = null;
@@ -335,7 +341,7 @@ export function Desk({ children }: { children: ReactNode }) {
     const marked = live.current.file;
     const kept = await settle();
     if (kept === false) return;
-    if (marked && isMarked(marked)) {
+    if ((marked && isMarked(marked)) || (live.current.file && isMarked(live.current.file))) {
       // marked, but Black out is not open to burn it in, as after the browser's Back
       setDone(null);
       toast("Not saved: the marked places are not black yet. Black them out, or take the marks off.");
@@ -403,6 +409,13 @@ export function Desk({ children }: { children: ReactNode }) {
     restoreKept()
       .then((was) => {
         if (!was?.docs.length) return;
+        if (was.draft !== undefined && !draftSource) {
+          const text = keptText();
+          if (text && (!kept.has("create.text") || kept.get("create.text") === text)) {
+            kept.set("create.text", text);
+            draftSource = was.docs[was.draft]?.file;
+          }
+        }
         was.docs.forEach((d, i) => was.marks[i]?.forEach((list, k) => list.length && kept.set(marksOf(d.file)[k], list)));
         // a file opened in the meantime stays the open one
         setTable((t) => ({ docs: [...was.docs, ...t.docs], active: t.docs.length ? was.docs.length + t.active : was.active }));
@@ -413,7 +426,12 @@ export function Desk({ children }: { children: ReactNode }) {
   useEffect(() => moving(false), [slug]); // arrived; after the look above, which needs to know
   useEffect(() => {
     if (!settled) return; // the stored files are read first
-    const store = () => void keep(table, table.docs.map((d) => marksOf(d.file).map((key) => (kept.get(key) as unknown[] | undefined) ?? []))).catch(() => {}); // storage full or blocked: only the reload safety is lost
+    const store = () => {
+      const source = draftSource;
+      const draft = source && table.docs.findIndex((d) => filesOf(d).includes(source));
+      const marks = table.docs.map((d) => marksOf(d.file).map((key) => (kept.get(key) as unknown[] | undefined) ?? []));
+      void keep(table, marks, draft).catch(() => {}); // storage full or blocked: only the reload safety is lost
+    };
     store();
     keepMarks = store;
     const t = setInterval(store, 60 * 60 * 1000);
@@ -427,6 +445,7 @@ export function Desk({ children }: { children: ReactNode }) {
     const gone = held.current.filter((f) => !now.includes(f));
     held.current = now;
     if (!gone.length) return;
+    if (draftSource && gone.includes(draftSource)) forgetDraft();
     for (const [key, v] of kept) {
       // with the last file closed, the signature goes too: the next one here may be someone else
       if (gone.some((f) => key.endsWith(`.${fileId(f)}`)) || (!now.length && key.startsWith("sign."))) kept.delete(key);
@@ -665,6 +684,13 @@ export function useInfo(file: File | null): DocInfo | null {
 }
 
 const kept = new Map<string, unknown>();
+// A finished draft belongs to the document it made. A later draft is independent.
+let draftSource: File | undefined;
+function forgetDraft() {
+  draftSource = undefined;
+  kept.delete("create.text");
+  keepText("");
+}
 const marksOf = (file: File) => [marksKey(file), notesKey(file)];
 /** Stores what is marked, for a reload; the desk sets it. */
 let keepMarks = () => {};
@@ -681,6 +707,10 @@ export function useKept<T>(key: string, initial: T): [T, (v: T | ((old: T) => T)
       const old = kept.has(key) ? (kept.get(key) as T) : first.current;
       const next = typeof v === "function" ? (v as (old: T) => T)(old) : v;
       kept.set(key, next); // at once: the tool may be gone before it is drawn again
+      if (key === "create.text" && draftSource && next !== old) {
+        draftSource = undefined;
+        keepMarks();
+      }
       if (key.startsWith("redact.")) keepMarks();
       setValue(() => next);
     },

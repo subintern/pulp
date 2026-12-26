@@ -138,6 +138,16 @@ describe("CLI contract", () => {
     expect((await PDFDocument.load(await Bun.file(there).arrayBuffer())).getPageCount()).toBe(1);
   });
 
+  test("redact does not carry the input name into the output, even for a drawn box", async () => {
+    const directory = await temporaryDirectory();
+    const input = join(directory, "Asha-Rao.pdf");
+    await Bun.write(input, await createPdf("Asha Rao"));
+    const child = Bun.spawn(["bun", "run", join(import.meta.dir, "cli.ts"), "redact", input, "--box", "1:0,0,1,1"], { cwd: directory });
+    expect(await child.exited).toBe(0);
+    expect(await Bun.file(join(directory, "blacked-out.pdf")).exists()).toBe(true);
+    expect(await Bun.file(join(directory, "Asha-Rao-redacted.pdf")).exists()).toBe(false);
+  });
+
   test("a mistyped option writes nothing", async () => {
     const directory = await temporaryDirectory();
     const input = join(directory, "in.pdf");

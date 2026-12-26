@@ -3,7 +3,7 @@
 
 import { createCanvas, loadImage } from "@napi-rs/canvas";
 import { expect, test } from "bun:test";
-import { allBlack, blackBoxes, marksKey, NAMELESS, nameWithout, pixelsOf, waitsForBlack, type Mark } from "@/lib/marks";
+import { allBlack, blackBoxes, marksKey, pixelsOf, waitsForBlack, type Mark } from "@/lib/marks";
 import { setPdfjs } from "@/lib/pdf";
 import { onlyPictures, pack, PHOTO, picturePdf, sharpness, type Saved } from "@/lib/picture-pdf";
 import { findAll, wordRule } from "@/lib/text";
@@ -336,12 +336,16 @@ test("short names are found with any apostrophe or hyphen, and broken at the end
   expect(all("Verma", "Ver-\nma and Verma, Ver\nma")).toEqual(["Ver-\nma", "Verma"]);
 });
 
-test("a blacked out word is not in the name of the saved file", () => {
-  expect(nameWithout("Offer Verma.pdf", ["Verma"])).toBe("Offer.pdf");
-  expect(nameWithout("ve\u0301rma_offer-2024 (1).PDF", ["Mr V\u00e9rma"])).toBe("offer-2024 1.pdf");
-  expect(nameWithout("RaoOffer 98480-12345.pdf", ["Rao", "9848012345"])).toBe(NAMELESS);
-  expect(nameWithout("MehtaPAN_letter.pdf", ["M E H T A"])).toBe("letter.pdf");
-  expect(nameWithout("Annual report.v2.pdf", ["Verma", ""])).toBe("Annual report.v2.pdf");
+for (const { name, extra, pen } of [
+  { name: "scaled PDF units", extra: "/UserUnit 4 /CropBox [40 400 300 540]", pen: "" },
+  { name: "thick outlines", extra: "", pen: "24 w 2 Tr" },
+]) test(`the saved picture does not depend on the covered word with ${name}`, async () => {
+  const result = async (word: string) => {
+    const input = page(`BT /F1 28 Tf ${pen} 100 470 Td (${word}) Tj ET`, { page: extra });
+    return (await redactPdf(input, { matches: [word] })).bytes;
+  };
+  // Same letters and advance, different ink at both ends.
+  expect(Buffer.compare(await result("SECRET"), await result("RESECT"))).toBe(0);
 });
 
 test("a number is found however it is grouped", async () => {
