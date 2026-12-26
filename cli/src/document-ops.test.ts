@@ -11,6 +11,7 @@ import {
   pdfToWord,
   repairPdf,
 } from "./document-ops.ts";
+import { openPdf } from "./pdf-runtime.ts";
 
 async function textPdf(text: string): Promise<Uint8Array> {
   const doc = await PDFDocument.create();
@@ -84,7 +85,9 @@ describe("portable document operations", () => {
       { find: "Pulp", replace: "CLI" },
     ]);
     expect(result.edits).toBe(1);
-    expect((await PDFDocument.load(result.bytes)).getPageCount()).toBe(1);
+    const { items } = await (await (await openPdf(result.bytes)).getPage(1)).getTextContent();
+    // the old word is gone, not covered
+    expect(items.map((item) => ("str" in item ? item.str : "")).join("").trim()).toBe("Hello CLI");
   });
 
   test("converts Excel to PDF and PDF to Excel", async () => {

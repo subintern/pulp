@@ -5,6 +5,7 @@ import { rmSync } from "node:fs";
 import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
+import init, { add_face, edit_lines, page_lines } from "@/public/pdf-text/pulp_pdf.js";
 import { rowsToPdf } from "@/lib/table-pdf";
 import { loadHeadlessPdfjs, openPdf } from "./pdf-runtime.ts";
 import { DEFAULT_MAX_PARALLEL, mapPool } from "./concurrency.ts";
@@ -363,22 +364,34 @@ export interface EditResult {
   edits: number;
 }
 
-function replaceText(
-  text: string,
-  replacement: TextReplacement
-): { text: string; changed: boolean } {
-  if (replacement.regex) {
-    const expression = new RegExp(replacement.find, replacement.ignoreCase ? "gi" : "g");
-    const next = text.replace(expression, replacement.replace);
-    return { text: next, changed: next !== text };
-  }
-  if (!replacement.find) throw new Error("replacement search text cannot be empty");
+function replaceText(text: string, replacement: TextReplacement): string {
   const flags = replacement.ignoreCase ? "gi" : "g";
+  if (replacement.regex) return text.replace(new RegExp(replacement.find, flags), replacement.replace);
+  if (!replacement.find) throw new Error("replacement search text cannot be empty");
   const escaped = replacement.find.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const next = text.replace(new RegExp(escaped, flags), replacement.replace);
-  return { text: next, changed: next !== text };
+  return text.replace(new RegExp(escaped, flags), replacement.replace);
 }
 
+/** A file of the web tool's text engine: packed into a compiled pulp, else from the repo. */
+function enginePart(name: string) {
+  const packed = (globalThis as typeof globalThis & { __PULP_TEXT_ENGINE__?: Record<string, string> }).__PULP_TEXT_ENGINE__;
+  return Bun.file(packed?.[name] ?? new URL(`../../public/pdf-text/${name}`, import.meta.url));
+}
+
+let faces = false;
+
+/** The fonts for letters that the file's own fonts lack, as in engine/worker.js. */
+async function loadFaces() {
+  for (const family of ["LiberationSans", "LiberationSerif", "LiberationMono", "Carlito", "Caladea"]) {
+    for (const style of ["Regular", "Bold", "Italic", "BoldItalic"]) {
+      const file = `${family}-${style}.ttf.z`;
+      add_face(file, new Uint8Array(await enginePart(`faces/${file}`).arrayBuffer()));
+    }
+  }
+  faces = true;
+}
+
+/** Changes the words themselves, so the old ones are gone from the page. All edits or none. */
 export async function editPdfText(
   bytes: Uint8Array,
   replacements: TextReplacement[],
@@ -386,49 +399,54 @@ export async function editPdfText(
 ): Promise<EditResult> {
   if (!replacements.length) throw new Error("at least one replacement is required");
   const source = await openPdf(bytes);
-  const doc = await PDFDocument.load(bytes);
-  const font = await doc.embedFont(StandardFonts.Helvetica);
+  const { OPS } = await loadHeadlessPdfjs();
+  await init({ module_or_path: await enginePart("pulp_pdf_bg.wasm").arrayBuffer() });
   const pageNumbers = Array.from({ length: source.numPages }, (_, index) => index + 1);
-  const extracted = await mapPool(pageNumbers, maxParallel, async (pageNumber) => {
+  const found = await mapPool(pageNumbers, maxParallel, async (pageNumber) => {
     const active = replacements.filter((replacement) => !replacement.page || replacement.page === pageNumber);
-    if (!active.length) return { pageNumber, active, items: [] };
-    const page = await source.getPage(pageNumber);
-    const content = await page.getTextContent();
-    return { pageNumber, active, items: content.items };
-  });
-  let edits = 0;
-
-  for (const { pageNumber, active, items } of extracted) {
-    if (!active.length) continue;
-    const target = doc.getPages()[pageNumber - 1]!;
-    for (const item of items) {
-      if (!("str" in item) || !item.str) continue;
-      let next = item.str;
-      let changed = false;
-      for (const replacement of active) {
-        const result = replaceText(next, replacement);
-        next = result.text;
-        changed ||= result.changed;
+    if (!active.length) return [];
+    const lines = JSON.parse(page_lines(bytes, pageNumber - 1)) as { id: number; text: string; blocked: string | null }[];
+    const changed = lines.flatMap(({ id, text, blocked }) => {
+      const next = active.reduce(replaceText, text);
+      if (next === text) return [];
+      if (blocked) throw new Error(`can't change "${text.trim()}" on page ${pageNumber}: ${blocked}`);
+      return [{ page: pageNumber - 1, index: id, text: next }];
+    });
+    if (changed.length) {
+      const { fnArray, argsArray } = await (await source.getPage(pageNumber)).getOperatorList();
+      if (fnArray.some((fn, i) => fn === OPS.setTextRenderingMode && argsArray[i][0] === 3)) {
+        throw new Error(`page ${pageNumber} has invisible words behind a picture, so new words would not show`);
       }
-      if (!changed) continue;
-      const transform = item.transform as number[];
-      const x = transform[4]!;
-      const y = transform[5]!;
-      const size = Math.hypot(transform[0]!, transform[1]!);
-      const originalWidth = item.width as number;
-      const nextWidth = next ? font.widthOfTextAtSize(next, size) : 0;
-      target.drawRectangle({
-        x: x - 1,
-        y: y - size * 0.25,
-        width: Math.max(originalWidth, nextWidth) + 2,
-        height: size * 1.3,
-        color: rgb(1, 1, 1),
-      });
-      if (next) target.drawText(next, { x, y, size, font, color: rgb(0, 0, 0) });
-      edits++;
     }
+    return changed;
+  });
+  const edits = found.flat();
+  if (!edits.length) return { bytes, edits: 0 };
+
+  const list = JSON.stringify(edits);
+  const make = () => ({ bytes: edit_lines(bytes, list).take(), edits: edits.length });
+  try {
+    return make();
+  } catch (error) {
+    if (faces || !/font/.test((error as Error).message)) throw refusal(error);
   }
-  return { bytes: await doc.save(), edits };
+  await loadFaces();
+  try {
+    return make();
+  } catch (error) {
+    throw refusal(error);
+  }
+}
+
+/** The engine wraps its reason and the page in JSON. */
+function refusal(error: unknown): Error {
+  const { message } = error as Error;
+  try {
+    const { page, why } = JSON.parse(message) as { page: number; why: string };
+    return new Error(`can't change the text on page ${page + 1}: ${why.replace(/^invalid_argument: /, "")}`);
+  } catch {
+    return new Error(`can't change the text of this PDF: ${message}`);
+  }
 }
 
 export class MissingLibreOffice extends Error {

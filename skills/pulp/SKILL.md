@@ -66,7 +66,7 @@ pulp ocr scan.pdf --max-parallel 4 # override the default two workers
 | `pulp create <in.md\|in.txt\|->` | Markdown/text to PDF; supports dark paper. |
 | `pulp csv <in.csv> [-o out.pdf]` | Render a CSV as a landscape table PDF with a repeating header row. |
 | `pulp excel-to-pdf`, `pdf-to-excel`, `pdf-to-word`, `word-to-pdf` | Local Office conversion; Word→PDF needs LibreOffice. |
-| `pulp edit-text <in.pdf> --replace "old=new"` | Search/replacement overlay matching the web editor. |
+| `pulp edit-text <in.pdf> --replace "old=new"` | Changes the words of a line in the PDF itself, as the web editor does. Stops when the PDF does not allow it. |
 | `pulp workflow <in.pdf> --steps "..."` | Chain ops with no intermediate files (see below). |
 
 ## Agent rules
@@ -117,7 +117,7 @@ Step syntax: `op:key=value;key=value`, comma-separated; write a comma or semicol
   sounds serious.
 - **A password in the command stays in the shell history and shows in `ps`.** `unlock` and `encrypt`
   also read it from stdin with `--password-stdin` (line 2: the owner password).
-- **`redact` is permanent; `edit-text` is an overlay.** Use redaction for secrets.
+- **Use `redact` for secrets.** `edit-text` changes the words on the page, but copies in links, form fields or properties stay.
 - Pulp parallelizes independent page and file work only. It keeps shared PDF mutations and workflow steps serial.
 
 ## Parity

@@ -5,8 +5,9 @@
 // @napi-rs/canvas selects its platform .node file indirectly. Bun only embeds
 // native addons that are directly referenced, so this script creates a tiny
 // temporary entrypoint importing the current platform binding before cli.ts.
+// The files of the text engine are only read by name, so it packs them in too.
 
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { createRequire } from "node:module";
@@ -39,12 +40,16 @@ const outfile = resolve(cliRoot, process.argv[2] ?? "dist/pulp");
 await mkdir(resolve(outfile, ".."), { recursive: true });
 const temporaryDirectory = await mkdtemp(join(tmpdir(), "pulp-compile-"));
 const entrypoint = join(temporaryDirectory, "entry.ts");
+const engineRoot = resolve(cliRoot, "../public/pdf-text");
+const engineParts = ["pulp_pdf_bg.wasm", ...(await readdir(join(engineRoot, "faces"))).map((name) => `faces/${name}`)];
 
 try {
   await writeFile(
     entrypoint,
     `import nativeCanvasBinding from ${JSON.stringify(bindingPath)};\n` +
       `globalThis.__PULP_CANVAS_NATIVE_BINDING__ = nativeCanvasBinding;\n` +
+      engineParts.map((name, i) => `import part${i} from ${JSON.stringify(join(engineRoot, name))} with { type: "file" };\n`).join("") +
+      `globalThis.__PULP_TEXT_ENGINE__ = { ${engineParts.map((name, i) => `${JSON.stringify(name)}: part${i}`).join(", ")} };\n` +
       `await import(${JSON.stringify(join(cliRoot, "src/cli.ts"))});\n`
   );
   const result = await Bun.build({
