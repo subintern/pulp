@@ -305,6 +305,18 @@ export async function findAll(file: File, pages: number, rules: Rule[], signal?:
   return hits;
 }
 
+/** "page 3", "pages 2–4, 7" */
+export function pagesOf(list: number[]): string {
+  const runs: [number, number][] = [];
+  for (const n of list) {
+    const last = runs.at(-1);
+    if (last && last[1] === n - 1) last[1] = n;
+    else runs.push([n, n]);
+  }
+  const some = runs.slice(0, 6).map(([a, b]) => (a === b ? `${a}` : `${a}–${b}`));
+  return `page${list.length > 1 ? "s" : ""} ${some.join(", ")}${runs.length > 6 ? "…" : ""}`;
+}
+
 // --- taking the text out ------------------------------------------------------
 
 // letters a font never named come back as control characters, which Word files cannot hold

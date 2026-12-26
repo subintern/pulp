@@ -41,24 +41,35 @@ export function openDoc(file: File): Promise<PDFDocumentProxy> {
   return opening;
 }
 
+/** Is there next to nothing to read on this page: fewer letters than a sentence, or only a stamp
+ * or page number that the page beside it has too? `texts`: the text of the pages. */
+export function textless(texts: string[], at: number): boolean {
+  const letters = texts[at].replace(/\s+/g, "");
+  if (letters.length < 20) return true;
+  const bare = (s: string | undefined) => s?.replace(/\s+/g, "").replace(/\d+/g, "#");
+  return letters.length < 60 && [at - 1, at + 1].some((i) => bare(texts[i]) === bare(texts[at]));
+}
+
 export function getInfo(file: File): Promise<DocInfo> {
   const hit = infos.get(file);
   if (hit) return hit;
   const reading = (async (): Promise<DocInfo> => {
     const doc = await openDoc(file);
     const sizes: [number, number][] = [];
-    let chars = 0;
+    const texts: string[] = []; // until a page has text of its own
+    let hasText = false;
     for (let i = 1; i <= doc.numPages; i++) {
       const page = await doc.getPage(i);
       const vp = page.getViewport({ scale: 1 });
       sizes.push([vp.width, vp.height]);
-      if (i <= 3 && chars < 20) {
-        const { items } = await page.getTextContent();
-        for (const it of items) if ("str" in it) chars += it.str.trim().length;
-      }
+      if (hasText) continue;
+      const { items } = await page.getTextContent();
+      texts.push(items.map((it) => ("str" in it ? it.str : "")).join(" "));
+      hasText = i > 1 && !textless(texts, i - 2);
     }
+    hasText ||= texts.length > 0 && !textless(texts, texts.length - 1);
     const allowed = await doc.getPermissions();
-    return { pages: doc.numPages, sizes, locked: false, restricted: allowed !== null, hasText: chars >= 20, broken: false };
+    return { pages: doc.numPages, sizes, locked: false, restricted: allowed !== null, hasText, broken: false };
   })().catch((e): DocInfo => {
     const locked = (e as Error).name === "PasswordException";
     return { pages: 0, sizes: [], locked, restricted: false, hasText: false, broken: !locked };

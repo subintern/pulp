@@ -2,6 +2,7 @@
 
 // PDF in, something else out: pictures, Word, Excel or plain text.
 
+import type { ReactNode } from "react";
 import { useDesk, useKept } from "@/components/Desk";
 import { ToolRow } from "@/components/Finder";
 import { Pages } from "@/components/Pages";
@@ -9,20 +10,48 @@ import { Act, Layout, PanelHead, useJob, Workspace, type Ready } from "@/compone
 import { Note, Segment } from "@/components/ui";
 import { baseName } from "@/lib/files";
 import { engine, type JobContext } from "@/lib/engine";
-import { encodeCanvas, openDoc, rasterPage } from "@/lib/doc";
+import { encodeCanvas, openDoc, rasterPage, textless } from "@/lib/doc";
 import { loadDocx, loadXLSX } from "@/lib/office";
 import { loadScript } from "@/lib/cdn";
 import { tableOf, type Column } from "@/lib/spreadsheet";
-import { lineText, pageLines, plainText } from "@/lib/text";
+import { lineText, pageLines, pagesOf, pageWords, plainText } from "@/lib/text";
 import { tool } from "@/lib/tools";
 
 function NoText({ info }: { info: Ready["info"] }) {
   if (!info || info.hasText) return null;
   return (
     <div className="grid gap-3">
-      <Note>The pages of this PDF are pictures, so there is no text to take out.</Note>
+      <Note>pulp finds no text to take out here, or only a stamp or page number. If the pages are pictures of text, this can read them:</Note>
       <ToolRow card tool={tool("ocr")} />
     </div>
+  );
+}
+
+/** What an export made, and the text of each page as the PDF holds it. */
+interface Made {
+  output: File;
+  title: string;
+  text?: string;
+  note?: string;
+  texts: string[];
+}
+
+/** The pages that gave no text, or letters nobody can read, and the tool that reads them from the picture. */
+function unread(texts: string[]): ReactNode {
+  const pages = texts.map((_, i) => i + 1);
+  const bare = pages.filter((n) => textless(texts, n - 1));
+  // a font that does not say which letters it holds gives control and private characters
+  const odd = pages.filter((n) => !bare.includes(n) && (texts[n - 1].match(/[\0-\x08\x0e-\x1f\x7f-\x9f\ue000-\uf8ff\ufffd]/g)?.length ?? 0) > texts[n - 1].length * 0.1); // eslint-disable-line no-control-regex
+  if (!bare.length && !odd.length) return null;
+  return (
+    <>
+      {bare.length > 0 && `There is little or no text on ${pagesOf(bare)}. If you see more there, it is a picture. `}
+      {odd.length > 0 && `The PDF does not say which letters are on ${pagesOf(odd)}, so the text from there is wrong or has gaps. `}
+      This tool reads pages the way you see them:
+      <span className="mt-3 block">
+        <ToolRow card tool={tool("ocr")} />
+      </span>
+    </>
   );
 }
 
@@ -74,19 +103,21 @@ export function PdfToWordTool() {
   return <Workspace slug="pdf-to-word">{(r) => <Export {...r} slug="pdf-to-word" label="Make the Word file" note="You get the text line by line, one page break per page. Pictures and layout stay behind." make={toWord} />}</Workspace>;
 }
 
-async function toWord(file: File, ctx: JobContext): Promise<{ output: File; title: string }> {
+async function toWord(file: File, ctx: JobContext): Promise<Made> {
   ctx.progress("Loading the Word writer");
   const docx = await loadDocx();
   const doc = await openDoc(file);
   const paras: unknown[] = [];
+  const texts: string[] = [];
   for (let n = 1; n <= doc.numPages; n++) {
     ctx.signal.throwIfAborted();
     ctx.progress(`Page ${n} of ${doc.numPages}`, (n - 1) / doc.numPages);
+    texts.push((await pageWords(file, n)).text);
     for (const line of await pageLines(file, n)) paras.push(new docx.Paragraph({ children: [new docx.TextRun(lineText(line))] }));
     if (n < doc.numPages) paras.push(new docx.Paragraph({ children: [new docx.PageBreak()] }));
   }
   const blob: Blob = await docx.Packer.toBlob(new docx.Document({ sections: [{ children: paras }] }));
-  return { output: new File([blob], `${baseName(file.name)}.docx`, { type: blob.type }), title: "Your Word file is ready" };
+  return { output: new File([blob], `${baseName(file.name)}.docx`, { type: blob.type }), title: "Your Word file is ready", texts };
 }
 
 // --- excel ---
@@ -101,16 +132,18 @@ function format(v: number, indian: boolean): string {
   return Math.abs(v) < 1e7 ? "##\\,##\\,##0.00" : "##\\,##\\,##\\,##0.00";
 }
 
-async function toExcel(file: File, ctx: JobContext): Promise<{ output: File; title: string; note?: string }> {
+async function toExcel(file: File, ctx: JobContext): Promise<Made> {
   ctx.progress("Loading the Excel writer");
   const XLSX = await loadXLSX();
   const doc = await openDoc(file);
   const book = XLSX.utils.book_new();
   let columns: Column[] = [];
   let digits = false;
+  const texts: string[] = [];
   for (let n = 1; n <= doc.numPages; n++) {
     ctx.signal.throwIfAborted();
     ctx.progress(`Page ${n} of ${doc.numPages}`, (n - 1) / doc.numPages);
+    texts.push((await pageWords(file, n)).text);
     const table = tableOf(await pageLines(file, n, true), columns);
     columns = table.columns;
     const rows = table.rows.map((row) => row.map((v) => (typeof v === "object" ? { t: "n", v: v.v, z: format(v.v, v.indian) } : v)));
@@ -130,6 +163,7 @@ async function toExcel(file: File, ctx: JobContext): Promise<{ output: File; tit
     output: new File([XLSX.write(book, { type: "array", bookType: "xlsx" })], `${baseName(file.name)}.xlsx`, { type }),
     title: doc.numPages === 1 ? "Your sheet is ready" : `${doc.numPages} sheets, ready`,
     note: digits ? "Compare the columns with the PDF before you rely on them. Amounts with two decimals are numbers where their format is clear. Everything else is text, and a sum skips it." : undefined,
+    texts,
   };
 }
 
@@ -144,27 +178,30 @@ function textFile(file: File, pages: string[]) {
   return { text, output: new File([text], `${baseName(file.name)}.txt`, { type: "text/plain" }) };
 }
 
-async function toText(file: File, ctx: JobContext) {
+async function toText(file: File, ctx: JobContext): Promise<Made> {
   const doc = await openDoc(file);
   const pages: string[] = [];
+  const texts: string[] = [];
   for (let n = 1; n <= doc.numPages; n++) {
     ctx.signal.throwIfAborted();
     ctx.progress(`Page ${n} of ${doc.numPages}`, (n - 1) / doc.numPages);
+    texts.push((await pageWords(file, n)).text);
     pages.push(await plainText(file, n));
   }
   const words = pages.join(" ").split(/\s+/).filter(Boolean).length;
-  return { ...textFile(file, pages), title: `${words.toLocaleString("en")} words` };
+  return { ...textFile(file, pages), title: `${words.toLocaleString("en")} words`, texts };
 }
 
-function Export({ file, info, slug, label, note, make }: Ready & { slug: string; label: string; note?: string; make: (file: File, ctx: JobContext) => Promise<{ output: File; title: string; text?: string; note?: string }> }) {
+function Export({ file, info, slug, label, note, make }: Ready & { slug: string; label: string; note?: string; make: (file: File, ctx: JobContext) => Promise<Made> }) {
   const desk = useDesk();
   const job = useJob();
   const empty = info !== null && !info.hasText;
   return (
     <Layout stage={<Pages file={file} />} act={<Act job={job} label={label} disabled={empty} onRun={() => job.start(async (ctx) => {
-      const result = await make(file, ctx);
+      const { texts, note: said, ...made } = await make(file, ctx);
       ctx.signal.throwIfAborted();
-      desk.finish({ slug, ...result });
+      const missing = unread(texts);
+      desk.finish({ slug, ...made, note: missing ? <>{said && <span className="mb-3 block">{said}</span>}{missing}</> : said });
     })} />}>
       <PanelHead slug={slug} />
       {!empty && note && <Note>{note}</Note>}
@@ -265,7 +302,7 @@ function Ocr({ file, info }: Ready) {
       <PanelHead slug="ocr" />
       {info?.hasText ? (
         <>
-          <Note>This PDF already has text. Copying it out is quicker and has no reading mistakes.</Note>
+          <Note>This PDF already has text on at least one page. Copying it out is quicker and has no reading mistakes. Read it here for pages that are pictures.</Note>
           <ToolRow card tool={tool("extract-text")} />
         </>
       ) : (

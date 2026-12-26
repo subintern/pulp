@@ -14,7 +14,7 @@ import { pdfText, warmPdfText, type Place } from "@/lib/pdf-text";
 import { pagePictures } from "@/lib/raster";
 import { PATTERNS } from "@/lib/scanner";
 import { Say } from "@/lib/say";
-import { exactWords, findAll, pageWords, wordRule, wordsInside, type Box, type Hit, type Rule } from "@/lib/text";
+import { exactWords, findAll, pagesOf, pageWords, wordRule, wordsInside, type Box, type Hit, type Rule } from "@/lib/text";
 
 interface Mark {
   id: number;
@@ -66,18 +66,6 @@ async function wordless(file: File, pages: number): Promise<number[]> {
   const out: number[] = [];
   for (let n = 1; n <= pages; n++) if ((await pageWords(file, n)).text.replace(/\s/g, "").length < 20) out.push(n);
   return out;
-}
-
-/** "page 3", "pages 2–4, 7" */
-function pagesOf(list: number[]): string {
-  const runs: [number, number][] = [];
-  for (const n of list) {
-    const last = runs.at(-1);
-    if (last && last[1] === n - 1) last[1] = n;
-    else runs.push([n, n]);
-  }
-  const some = runs.slice(0, 6).map(([a, b]) => (a === b ? `${a}` : `${a}–${b}`));
-  return `page${list.length > 1 ? "s" : ""} ${some.join(", ")}${runs.length > 6 ? "…" : ""}`;
 }
 
 /** A little wider than the letters, so no edge of a glyph shows. Measured by the height of
