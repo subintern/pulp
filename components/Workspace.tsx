@@ -322,6 +322,7 @@ function Result({ done }: { done: Done }) {
   const save = async () => {
     if (!out) return desk.save();
     download(out, out.name, out.type);
+    done.onSaved?.();
     desk.toast(`Saved ${out.name}`);
   };
   const ext = name.split(".").pop()!.toLowerCase();
@@ -373,7 +374,11 @@ function Result({ done }: { done: Done }) {
       {done.note && <Note>{done.note}</Note>}
       <div className="flex flex-wrap gap-2.5">
         {done.text ? (
-          <button className="btn" onClick={async () => desk.toast((await copyText(done.text!)) ? "Copied" : "Select the text and copy it yourself: this browser blocked it")}>
+          <button className="btn" onClick={async () => {
+            const copied = await copyText(done.text!);
+            if (copied) done.onSaved?.();
+            desk.toast(copied ? "Copied" : "Select the text and copy it yourself: this browser blocked it");
+          }}>
             <Icon name="copy" size={17} />
             Copy text
           </button>

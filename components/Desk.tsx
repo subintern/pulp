@@ -51,6 +51,8 @@ export interface Done {
   output?: File;
   /** text to show in place of the pages */
   text?: string;
+  /** the visitor has the output now, saved or copied */
+  onSaved?: () => void;
 }
 
 interface Arrival {

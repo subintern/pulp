@@ -8,7 +8,7 @@ import { ToolRow } from "@/components/Finder";
 import { Pages } from "@/components/Pages";
 import { Act, Layout, PanelHead, useJob, Workspace, type Ready } from "@/components/Workspace";
 import { Note, Segment } from "@/components/ui";
-import { baseName } from "@/lib/files";
+import { baseName, fileId } from "@/lib/files";
 import { engine, type JobContext } from "@/lib/engine";
 import { encodeCanvas, openDoc, rasterPage, textless } from "@/lib/doc";
 import { loadDocx, loadXLSX } from "@/lib/office";
@@ -303,19 +303,37 @@ export function OcrTool() {
 function Ocr({ file, info }: Ready) {
   const desk = useDesk();
   const job = useJob();
+  // kept page by page: an error, Cancel or a look at another tool must not lose what was read
+  const [read, setRead] = useKept<{ pages: string[] }>(`ocr.${fileId(file)}`, { pages: [] });
+  // the desk asks before the tab closes while a list like this holds something
+  const [, setUnsaved] = useKept<string[]>(`ocr.unsaved.${fileId(file)}`, []);
+  const had = read.pages.length;
+
+  const show = (pages: string[], stopped: string) => {
+    const words = pages.join(" ").split(/\s+/).filter(Boolean).length;
+    desk.finish({
+      slug: "ocr",
+      ...textFile(file, pages),
+      title: words ? `${words.toLocaleString("en")} words found` : "No words found",
+      note: stopped + (words ? "Check names, numbers and amounts against the page. The reader does not know ₹ and may take it for a digit." : "") || undefined,
+      onSaved: () => setUnsaved([]),
+    });
+  };
   const run = () =>
     job.start(async (ctx) => {
-      ctx.progress("Loading the reader, first time only");
       const doc = await openDoc(file);
-      let page = 0;
+      const pages = [...read.pages];
+      if (pages.length === doc.numPages) return show(pages, "");
+      let page = pages.length + 1;
+      ctx.progress("Loading the reader");
       const reader = await startReader(ctx.signal, (m) => {
         if (m.status === "recognizing text") ctx.progress(`Reading page ${page} of ${doc.numPages}`, (page - 1 + m.progress) / doc.numPages);
       });
       const stop = () => void reader.terminate();
       ctx.signal.addEventListener("abort", stop);
+      let stopped = "";
       try {
-        const pages: string[] = [];
-        for (page = 1; page <= doc.numPages; page++) {
+        for (; page <= doc.numPages; page++) {
           ctx.signal.throwIfAborted();
           ctx.progress(`Reading page ${page} of ${doc.numPages}`, (page - 1) / doc.numPages);
           // about 2000 px across reads best; huge photo pages must not grow further
@@ -324,26 +342,30 @@ function Ocr({ file, info }: Ready) {
           ctx.signal.throwIfAborted();
           const { data } = await Promise.race([reader.recognize(canvas), new Promise<never>((_, no) => ctx.signal.addEventListener("abort", () => no(ctx.signal.reason)))]);
           pages.push(data.text.trim());
+          setRead({ pages: [...pages] });
+          if (pages.some(Boolean)) setUnsaved(["text"]);
         }
-        ctx.signal.throwIfAborted();
-        const words = pages.join(" ").split(/\s+/).filter(Boolean).length;
-        desk.finish({ slug: "ocr", ...textFile(file, pages), title: words ? `${words.toLocaleString("en")} words found` : "No words found" });
+      } catch (e) {
+        if (ctx.signal.aborted || !pages.length) throw e;
+        stopped = `Page ${page} of ${doc.numPages} could not be read, so the text ends before it. Go back to try again from there. `;
       } finally {
         ctx.signal.removeEventListener("abort", stop);
         stop();
       }
+      ctx.signal.throwIfAborted();
+      show(pages, stopped);
     });
   return (
-    <Layout stage={<Pages file={file} />} act={<Act job={job} label="Read the text" onRun={run} />}>
+    <Layout stage={<Pages file={file} />} act={<Act job={job} label={!had ? "Read the text" : had === info?.pages ? "Show the text again" : `Read on from page ${had + 1}`} onRun={run} />}>
       <PanelHead slug="ocr" />
-      {info?.hasText ? (
+      {info?.hasText && (
         <>
           <Note>This PDF already has text on at least one page. Copying it out is quicker and has no reading mistakes. Read it here for pages that are pictures.</Note>
           <ToolRow card tool={tool("extract-text")} />
         </>
-      ) : (
-        <Note>Reads printed English. The reader is downloaded once; your pages are not sent anywhere.</Note>
       )}
+      <Note>Reads printed English, line by line across the whole page, so columns come out mixed. The reader is downloaded when you start. Your pages are not sent anywhere.</Note>
+      <ToolRow card tool={tool("organize")} why="first, if a page lies on its side" then="ocr" />
     </Layout>
   );
 }
