@@ -11,7 +11,6 @@ import { Empty, Pages } from "@/components/Pages";
 import { copyText, FileCard, Layout, OpenWorkspace, PanelHead } from "@/components/Workspace";
 import { Field, Icon, Note, Segment } from "@/components/ui";
 import { kindOf } from "@/lib/files";
-import { download, formatSize } from "@/lib/pdf";
 
 const b64 = (u8: Uint8Array) => {
   let s = "";
@@ -160,8 +159,12 @@ function Share({ file }: { file: File | null }) {
             got = 0;
             setStatus(`Receiving ${meta!.name}`);
           } else if (m.done && meta) {
-            download(new Blob(received as unknown as BlobPart[], { type: meta.type }), meta.name, meta.type);
-            setStatus(`Saved ${meta.name}, ${formatSize(meta.size)}`);
+            desk.finish({
+              slug: "share",
+              title: "It arrived",
+              note: "Press Save to keep it: pulp does not keep a copy.",
+              output: new File(received as unknown as BlobPart[], meta.name, { type: meta.type }),
+            });
           }
         } else {
           const chunk = new Uint8Array(ev.data as ArrayBuffer);
@@ -213,7 +216,7 @@ function Share({ file }: { file: File | null }) {
 
   const stage =
     role === "receive" ? (
-      <Empty text="The file is saved here when it arrives." />
+      <Empty text="The file shows up here when it arrives." />
     ) : !file ? (
       <div className="p-4"><Drop title="Choose what to send" level={2} /></div>
     ) : kindOf(file) === "pdf" || kindOf(file) === "image" ? (

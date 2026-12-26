@@ -311,7 +311,9 @@ function Result({ done }: { done: Done }) {
   const [side, setSide] = useState<"before" | "after">("after");
   const out = done.output;
   const name = out?.name ?? saveName(file, desk.edits);
-  const next = suggest(desk.files, desk.active, info).filter((s) => s.slug !== done.slug && s.slug !== desk.wanted && !desk.edits.includes(s.slug));
+  // a file from another device is neither the open one nor made from it
+  const arrived = done.slug === "share" ? out : undefined;
+  const next = arrived ? [] : suggest(desk.files, desk.active, info).filter((s) => s.slug !== done.slug && s.slug !== desk.wanted && !desk.edits.includes(s.slug));
   if (desk.wanted) next.unshift({ slug: desk.wanted, why: "where you were" });
   const back = !!out || !desk.canUndo;
   const locked = desk.canUndo && desk.edits.at(-1) === "encrypt";
@@ -328,7 +330,9 @@ function Result({ done }: { done: Done }) {
   return (
     <Layout
       stage={
-        done.text !== undefined ? (
+        arrived ? (
+          <FileCard file={arrived} />
+        ) : done.text !== undefined ? (
           <TextStage text={done.text || "There is no text in this PDF."} />
         ) : (
           <>
