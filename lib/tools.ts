@@ -69,7 +69,7 @@ export const TOOLS: Tool[] = [
   { slug: "inspect", name: "Remove hidden info", about: "See the author, app and dates stored in the file, and clear them.", group: "protect", icon: "info", accepts: PDF, words: "metadata inspect properties author title date hidden info information strip clean remove anonymous" },
   { slug: "share", name: "Send to another device", about: "Goes straight from this browser to the other one.", group: "protect", icon: "send", accepts: ANY, opensLocked: true, words: "share send transfer device phone laptop airdrop peer friend" },
 
-  { slug: "ocr", name: "Read text from a scan", about: "Turns pictures of English text into text you can copy.", group: "read", icon: "scan-text", accepts: PDF, opensLocked: true, words: "ocr scan scanned recognise recognize text read copy photo searchable handwriting" },
+  { slug: "ocr", name: "Read text from a scan", about: "Turns pictures of English text into text you can copy.", group: "read", icon: "scan-text", accepts: PDF, opensLocked: true, words: "ocr scan scanned recognise recognize text read copy photo" },
   { slug: "extract-text", name: "Copy the text out", about: "Every word in the PDF as plain text.", group: "read", icon: "copy", accepts: PDF, opensLocked: true, words: "extract text copy txt plain words read get out" },
   { slug: "compare", name: "Compare two PDFs", about: "Shows the sentences that were added or removed.", group: "read", icon: "git-compare", accepts: PDF, many: true, opensLocked: true, words: "compare diff difference differences changes changed versions contract two" },
   { slug: "repair", name: "Fix a broken PDF", about: "Rebuilds a file that will not open.", group: "read", icon: "wrench", accepts: PDF, opensLocked: true, words: "repair fix broken damaged corrupt corrupted recover error open wont" },
@@ -98,6 +98,8 @@ const MISSING: { words: string[]; say: string; slug: string; why: string }[] = [
   { words: ["highlight", "annotate", "comment", "comments", "draw", "note"], say: "pulp can’t highlight or comment yet.", slug: "edit-text", why: "The closest is changing the text itself:" },
   { words: ["translate", "translation", "language"], say: "pulp can’t translate.", slug: "extract-text", why: "Copy the text out, then paste it into a translator:" },
   { words: ["summary", "summarise", "summarize", "ai", "chat", "ask"], say: "pulp can’t summarise.", slug: "extract-text", why: "Copy the text out and use it where you like:" },
+  { words: ["searchable"], say: "pulp can’t make a scan searchable yet.", slug: "ocr", why: "You can get its text as a separate file:" },
+  { words: ["handwriting", "handwritten"], say: "pulp can’t read handwriting.", slug: "ocr", why: "It reads printed English:" },
   { words: ["powerpoint", "ppt", "pptx", "slides", "slide", "presentation"], say: "pulp can’t open or make PowerPoint files.", slug: "pdf-to-images", why: "You can save the pages as pictures and place them on slides:" },
 ];
 

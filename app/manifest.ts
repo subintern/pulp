@@ -5,7 +5,7 @@ export default function manifest(): MetadataRoute.Manifest {
     name: "pulp — PDF tools that never upload",
     short_name: "pulp",
     description:
-      "Merge, split, compress, encrypt, and scan PDFs entirely in your browser. Works offline. No uploads, no accounts, no limits.",
+      "Merge, split, compress, encrypt, and scan PDFs entirely in your browser. Most tools work offline. No uploads, no accounts, no limits.",
     id: "/",
     start_url: "/",
     scope: "/",
