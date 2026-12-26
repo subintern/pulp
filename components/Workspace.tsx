@@ -205,9 +205,10 @@ export function Workspace({ slug, children }: { slug: string; children: (r: Read
   const info = useInfo(file);
 
   if (!file || arrival) return <ToolFront slug={slug} />;
-  if (done && done.slug === slug) return <Result key={done.title + file.size} done={done} />;
+  // before the result, too: the browser's way forward leads back to one that was made without the marks
   const marked = slug === "redact" ? undefined : (t.many ? desk.files : [file]).find(isMarked);
   if (marked) return <Marked slug={slug} file={marked} />;
+  if (done && done.slug === slug) return <Result key={done.title + file.size} done={done} />;
   const kind = kindOf(file);
   if (!t.accepts.includes(kind)) return <Mismatch slug={slug} kind={kind} />;
   if (kind === "pdf" && info && (info.locked ? !NEEDS_NO_PASSWORD.has(slug) : info.restricted && !t.opensLocked)) return <Locked slug={slug} info={info} />;
