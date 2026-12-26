@@ -378,13 +378,22 @@ export const OPS: Record<string, Op> = {
     desc: "bake form fields so they can't be edited",
     defaults: {},
     run: async (bytes) => {
-      const { PDFDocument } = await loadPdfLib();
+      const { PDFDict, PDFDocument, PDFName } = await loadPdfLib();
       const doc = await PDFDocument.load(bytes, { ignoreEncryption: true, updateMetadata: false });
-      try {
-        doc.getForm().flatten();
-      } catch {
-        // no form / already flat — a plain re-save is still a valid no-op
-      }
+      const form = doc.getForm();
+      form.updateFieldAppearances();
+      // pdf-lib stops at a field that draws nothing, such as an empty signature or a box without a
+      // tick, and takes "Off" for a box whose value it cannot find: both get the look they have now.
+      // Any other failure has to be heard, because the fields would still be open.
+      const off = PDFName.of("Off");
+      const nothing = doc.context.register(doc.context.formXObject([]));
+      for (const field of form.getFields())
+        for (const widget of field.acroField.getWidgets()) {
+          const looks = widget.getAppearances()?.normal;
+          if (!looks) widget.setNormalAppearance(nothing);
+          else if (looks instanceof PDFDict && !looks.has(off)) looks.set(off, looks.get(widget.getAppearanceState() ?? off) ?? nothing);
+        }
+      form.flatten({ updateFieldAppearances: false });
       return doc.save();
     },
   },
