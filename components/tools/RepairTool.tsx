@@ -27,7 +27,7 @@ function Repair({ file, info }: Ready) {
       desk.commit(new File([bytes as BlobPart], file.name, { type: "application/pdf" }), { slug: "repair", edit: "repair", title: `Rebuilt, ${pages} ${pages === 1 ? "page" : "pages"}` });
     });
   return (
-    <Layout stage={<Pages file={file} />} act={<Act job={job} label="Rebuild the file" disabled={info?.locked} why="Unlock it first." onRun={run} />}>
+    <Layout stage={<Pages file={file} />} act={<Act job={job} label="Rebuild the file" disabled={info?.locked || info?.restricted} why="Unlock it first." onRun={run} />}>
       <PanelHead slug="repair" />
       <Note>{info && !info.broken && !info.locked ? "This PDF opens fine here. Rebuild it if another app complains about it." : "Reads what is still there and writes a clean copy."}</Note>
     </Layout>
